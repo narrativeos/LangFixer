@@ -1,7 +1,8 @@
 <h1 align="center">LangFixer</h1>
 <!-- repo-class:start -->
-> Repo class: A (public main / dev happens here). Gap vs public face: 0 as of 2026-11-29.
-> Policy: jiulu-knowledge / Strategy / repo-split-convention.md | Public: https://atomgit.com/futuremeng/LangFixer
+> Repo class: A (public main / development happens in this repository). Measured 2026-11-29: 0 commits behind on every face - this repo is the only one where the public face, the mirror and the running service agree.
+> Faces: https://github.com/narrativeos/LangFixer (primary) | https://atomgit.com/futuremeng/LangFixer | https://gitea.jiulu.ltd/narrativeos/LangFixer (mirror)
+> Policy: jiulu-knowledge / Strategy / repo-split-convention.md
 <!-- repo-class:end -->
 
 <p align="center"><b>会教你为什么做错的语法检查器。</b><br>
