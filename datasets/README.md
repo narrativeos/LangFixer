@@ -3,18 +3,27 @@
 > **许可声明**：本目录数据文件为**第三方研究语料及其派生 gold**，各保留其原始许可，
 > **不在**本项目的 Apache-2.0 授权范围内，多数为**研究/非商业用途**：
 >
-> | 数据 | 来源 | 许可 |
-> |---|---|---|
-> | `jfleg/`、`jfleg_gold.json` | JFLEG（CoNLL-2014 谱系，keirks/jfleg） | 非商业研究语料（CC BY-NC-SA 口径，以上游为准） |
-> | `mucgec/`、`mucgec_gold.json` | [MuCGEC](https://github.com/HillZhang1999/MuCGEC) | Apache-2.0 |
-> | `cscd/`、`cscd_gold.json` | [twnlp/csc_data](https://huggingface.co/datasets/twnlp/csc_data)（CSCD + SIGHAN-2015/EC-Med/EC-LAW） | 研究用途（上游未明确授予商业再分发） |
-> | `nacgec/`、`nacgec_gold.json` | [twnlp/cgc_data](https://huggingface.co/datasets/twnlp/cgc_data)（NaCGEC） | 研究用途 |
-> | `*_gold.json`（cscdns / nlpcc23 / cctc / sig13 / sig14 / midu / ctc21） | [CTCDataset](https://github.com/kedarting/CTCDataset) 合集转换 | 各子集许可不一，研究用途 |
-> | `cec_dat_data/` | [ChineseErrorCorrector](https://github.com/TW-NLP/ChineseErrorCorrector) | MIT |
-> | `media_gold.json` | **自产**：多模态审校验收金集（专家正误表抽取，非第三方语料） | Apache-2.0（随本仓库）；**原图不入库** |
+> | 数据 | 来源 | 许可 | 商用 |
+> |---|---|---|---|
+> | `jfleg/`、`jfleg_gold.json` | JFLEG（CoNLL-2014 谱系，keirks/jfleg） | 非商业研究语料（CC BY-NC-SA 口径，以上游为准） | **no** |
+> | `mucgec/`、`mucgec_gold.json` | [MuCGEC](https://github.com/HillZhang1999/MuCGEC) | Apache-2.0 | **yes**（保留上游声明 + 执行其 `filter_sentences.txt` 去污染） |
+> | `cscd/`、`cscd_gold.json` | [twnlp/csc_data](https://huggingface.co/datasets/twnlp/csc_data)（CSCD + SIGHAN-2015/EC-Med/EC-LAW） | 研究用途（上游未明确授予商业再分发） | 需授权 |
+> | `nacgec/`、`nacgec_gold.json` | [twnlp/cgc_data](https://huggingface.co/datasets/twnlp/cgc_data)（NaCGEC） | 研究用途 | 需授权 |
+> | `*_gold.json`（cscdns / nlpcc23 / cctc / sig13 / sig14 / midu / ctc21） | [CTCDataset](https://github.com/kedarting/CTCDataset) 合集转换 | 各子集许可不一，研究用途 | **no** |
+> | `cec_dat_data/` | [ChineseErrorCorrector](https://github.com/TW-NLP/ChineseErrorCorrector) | MIT | yes |
+> | `lang8_hsk`（HF 镜像） | Lang-8 学员作文 / HSK 谱系 | 卡标 MIT | **待核**（见下） |
+> | `media_gold.json` | **自产**：多模态审校验收金集（专家正误表抽取，非第三方语料） | Apache-2.0（随本仓库）；**原图不入库** | yes |
 >
 > 仅用于本地评测与词表治理，**产品发行物（Docker 镜像 / 桌面安装包）不包含本目录**。
-> 商用部署前请逐集核对上游许可。本目录脚本（`*.py`）本身按 Apache-2.0 授权。
+> 本目录脚本（`*.py`）本身按 Apache-2.0 授权。
+>
+> **"商用"列的判据**（与 `jev-data/rights/dataset-rights.json` 同一套，该文件是唯一事实源）：
+> 两处判断不一致取严；**以原始发布方的授权范围为准，不以镜像仓或 HuggingFace 卡上的
+> license 标签为准**——镜像无权授出原发布方未持有的权利。因此 `lang8_hsk` 卡上标 MIT
+> 不等于可商用：Lang-8 原始语料长期以署名-非商业性使用口径发布，核清前**不进任何交付
+> 模型的训练分布**。同理 `csc_data`／`cgc_data` 的 MIT 标签只覆盖该派生包，不覆盖其底层
+> 新闻语料——本仓 `cec_datasets.md` 第 61 行"5 个 HF 数据集全部 MIT 或 Apache-2.0，
+> 可商用"的结论**以本表为准**（该处已加注）。
 
 ## jfleg/
 

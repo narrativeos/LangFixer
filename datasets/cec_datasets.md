@@ -58,7 +58,11 @@
    - 测试：CSCD（拼写 F1）+ NaCGEC（F0.5）+ MuCGEC（本地 cat_rule 召回）+ SIGHAN-2015/EC-LAW/MCSC（泛化 F1）
 2. **数据去污染**：MuCGEC 的 `filter_sentences.txt`（7,137 句）要求从训练集剔除
    （其 test 来自 NLPCC18/CGED/Lang8 采样）；CSCD/NaCGEC 的 test 段同样不可混入训练。
-3. **许可证**：上述 5 个 HF 数据集全部为 MIT 或 Apache-2.0，可商用；使用时保留版权声明。
+3. **许可证**：上述 5 个 HF 数据集卡上标注为 MIT 或 Apache-2.0；使用时保留版权声明。
+   **但"卡上标注可商用"不等于"取得商用授权"**——`csc_data`／`cgc_data` 的底层是新闻语料，
+   `lang8_hsk` 的 Lang-8 原始语料长期为非商业口径，镜像卡无权授出原发布方未持有的权利。
+   商用状态以 `jev-data/rights/dataset-rights.json` 与本目录 README 的"商用"列为准
+   （本条旧版直接判"可商用"，已改）。
 4. **格式差异**：csc_data/cgc_data 为平行文本（无字级标签）；COT 数据 output 含 think 块，
    推理侧需自动剥离（参考源项目 `openai_infer.py` 的 think 块正则剥离
    + `错误类型：`/`修改原因：` 字段抽取）。
