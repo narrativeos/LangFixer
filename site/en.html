@@ -106,7 +106,15 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:78
 .dl ul{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
 .dl a.dl-a{border:1px solid var(--hairline);border-radius:10px;padding:9px 14px;font-weight:650;color:var(--ink);font-size:14.5px;text-align:center}
 .dl a.dl-a:hover{border-color:var(--accent);color:var(--accent-ink);text-decoration:none;background:var(--accent-soft)}
-.dl-note{margin-top:22px;color:var(--ink-3);font-size:14px}
+.dl-note{margin-top:18px;color:var(--ink-3);font-size:14px}
+.dl-switch{margin-top:40px;display:inline-flex;align-items:center;border:1px solid var(--hairline);background:var(--surface);border-radius:999px;padding:4px}
+.dl-switch .lbl{font-size:13.5px;font-weight:650;color:var(--ink-3);padding:0 6px 0 14px}
+.dl-switch button{border:0;background:transparent;border-radius:999px;padding:7px 16px;font:inherit;font-weight:650;font-size:14px;color:var(--ink-2);cursor:pointer}
+.dl-switch button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.dl-switch button:hover:not([aria-pressed="true"]){color:var(--ink);text-decoration:underline}
+.dl-hint{margin-top:24px;max-width:880px;display:flex;gap:12px;align-items:flex-start;border:1px solid #c7d2fe;background:var(--accent-soft);border-radius:14px;padding:16px 20px;font-size:15px;color:var(--ink-2)}
+.dl-hint .ico{font-size:18px;line-height:1.5}
+.dl-hint b{color:var(--accent-ink)}
 
 /* footer */
 footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-3);font-size:14px}
@@ -140,7 +148,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       <a href="#features">Features</a>
       <a href="#positioning">Positioning</a>
       <a href="/app/">Try online</a>
-      <a href="https://github.com/narrativeos/LangFixer/releases">Download</a>
+      <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">Download</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
       <a href="/" lang="zh-CN">中文</a>
     </div>
@@ -155,7 +163,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <p class="sub">Beyond flagging errors in Chinese, English and Japanese text, it explains why each mistake happens and offers knowledge-point lessons and levelled practice — the goal is not to fix this sentence, but to eliminate this class of mistakes.</p>
     <div class="cta">
       <a class="btn btn-dark" href="/app/">Open the web app</a>
-      <a class="btn btn-ghost" href="https://github.com/narrativeos/LangFixer/releases">Download the desktop app</a>
+      <a class="btn btn-ghost dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">Download the desktop app</a>
     </div>
     <p class="meta">The desktop app runs <b>fully offline</b> · Your text stays local by default · Feedback you accept feeds training data — it gets <b>better with use</b></p>
   </div>
@@ -258,6 +266,11 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   <div class="wrap">
     <p class="eyebrow">Get LangFixer</p>
     <h2>Open it in a browser, or install a fully offline desktop app.</h2>
+    <div class="dl-switch" role="group" aria-label="Choose download source">
+      <span class="lbl">Desktop download source</span>
+      <button type="button" data-src="atomgit" aria-pressed="true">AtomGit (faster in China)</button>
+      <button type="button" data-src="github" aria-pressed="false">GitHub</button>
+    </div>
     <div class="dl-grid">
       <div class="dl reveal">
         <h3>Web app</h3>
@@ -270,18 +283,19 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         <h3>macOS</h3>
         <p class="os">Tauri 2 · Apple silicon and Intel</p>
         <ul>
-          <li><a class="dl-a" href="https://github.com/narrativeos/LangFixer/releases/latest">Download from GitHub Releases →</a></li>
+          <li><a class="dl-a dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases" data-label-atomgit="Download from AtomGit →" data-label-github="Download from GitHub Releases →">Download from AtomGit →</a></li>
         </ul>
       </div>
       <div class="dl reveal">
         <h3>Windows</h3>
         <p class="os">Tauri 2 · installer</p>
         <ul>
-          <li><a class="dl-a" href="https://github.com/narrativeos/LangFixer/releases/latest">Download from GitHub Releases →</a></li>
+          <li><a class="dl-a dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases" data-label-atomgit="Download from AtomGit →" data-label-github="Download from GitHub Releases →">Download from AtomGit →</a></li>
         </ul>
       </div>
     </div>
-    <p class="dl-note">In mainland China the <a href="https://atomgit.com/futuremeng/LangFixer/releases">AtomGit mirror</a> may be faster. For team self-hosting (Axum API + Docker) see the repository README.</p>
+    <p class="dl-hint"><span class="ico">🔁</span><span>Downloading from <b id="dlSrcName">AtomGit</b> — <span id="dlSrcTip">the mainland-China mirror with a faster direct connection, and installers identical to GitHub Releases. Prefer the original? Click “GitHub” above; your choice is remembered.</span></span></p>
+    <p class="dl-note">For team self-hosting (Axum API + Docker) see the repository README.</p>
   </div>
 </section>
 
@@ -308,7 +322,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         <a href="/app/">Web app</a>
         <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
         <a href="https://atomgit.com/futuremeng/LangFixer">AtomGit mirror</a>
-        <a href="https://github.com/narrativeos/LangFixer/releases">Releases</a>
+        <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">Releases</a>
         <a href="https://github.com/narrativeos/LangFixer/issues">Issues</a>
         <a href="https://github.com/narrativeos/LangFixer/blob/main/LICENSE">Apache-2.0</a>
       </div>
@@ -324,6 +338,34 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   const els=document.querySelectorAll('.reveal');
   const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target);}});
   for(const el of els)io.observe(el);
+}
+{
+  // Download source toggle: defaults to the AtomGit mirror, GitHub one click away; choice persisted in localStorage.
+  const KEY='langfixer-dl-source';
+  const URLS={atomgit:'https://atomgit.com/futuremeng/LangFixer/releases',github:'https://github.com/narrativeos/LangFixer/releases/latest'};
+  const TIPS={
+    atomgit:'the mainland-China mirror with a faster direct connection, and installers identical to GitHub Releases. Prefer the original? Click “GitHub” above; your choice is remembered.',
+    github:'the original GitHub Releases. From mainland China the “AtomGit” mirror is usually faster — the installers are identical on both sources.'
+  };
+  let src='atomgit';
+  try{if(localStorage.getItem(KEY)==='github')src='github';}catch(e){}
+  const btns=[...document.querySelectorAll('.dl-switch button')];
+  const name=document.getElementById('dlSrcName');
+  const tip=document.getElementById('dlSrcTip');
+  function applyDL(s){
+    src=s;
+    for(const a of document.querySelectorAll('a.dl-src')){
+      a.href=URLS[s];
+      const lb=a.dataset[s==='atomgit'?'labelAtomgit':'labelGithub'];
+      if(lb)a.textContent=lb;
+    }
+    for(const b of btns)b.setAttribute('aria-pressed',b.dataset.src===src?'true':'false');
+    if(name)name.textContent=src==='atomgit'?'AtomGit':'GitHub';
+    if(tip)tip.textContent=TIPS[src];
+    try{localStorage.setItem(KEY,src);}catch(e){}
+  }
+  for(const b of btns)b.addEventListener('click',()=>applyDL(b.dataset.src));
+  applyDL(src);
 }
 </script>
 </body>
