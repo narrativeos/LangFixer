@@ -5,7 +5,10 @@
 - cat：analyze_jfleg 的完整分类（用于看总体分布）
 - cat_rule：规则引擎可及性分类（spelling=词表可命中 / article / agreement /
   tense / preposition / gerund_inf / other），用于统计规则召回
-供 gec-en/tests/jfleg_eval.rs 使用。"""
+供 gec-en/tests/jfleg_eval.rs 使用。
+
+发版：改产 gold 后用 `datasets/registry_tool.py seal --name jfleg --gold jfleg_gold.json
+--lang en --beta 0.5` 封存新 manifest（旧版永不删；digest 不符旧报告会被量具拒跑）。"""
 import pathlib
 import json
 from difflib import SequenceMatcher

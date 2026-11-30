@@ -1,0 +1,31 @@
+{
+  "arms_banned": [],
+  "beta": 0.5,
+  "decon": {
+    "blocklist": "feature-model/prepare_l3_pool.load_blocklist",
+    "in_blocklist": 1010,
+    "pass": true,
+    "total": 1010
+  },
+  "digest": "sha256:9d59c3b3766c8edff838eb009b281668a3d20c48fea601f79229cdfb78460fe5",
+  "gold_file": "midu_gold.json",
+  "ids_file": "midu.v1.ids.json",
+  "lang": "zh",
+  "n_gold_edits": 550,
+  "n_gold_sentences": 505,
+  "n_sentences": 1010,
+  "name": "midu",
+  "notes": "第一批 registry 建立时自 midu_gold.json 封存；splits=['midu']",
+  "provenance": {
+    "builder": "registry_tool backfill @0db7b1c",
+    "built": "2026-11-30T03:22:45Z",
+    "source": "git 现存 gold 封存（backfill）"
+  },
+  "provider_contamination": "possible",
+  "sentence_ids": "stable",
+  "splits": [
+    "midu"
+  ],
+  "supersedes": null,
+  "version": "v1"
+}

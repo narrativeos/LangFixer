@@ -1,0 +1,31 @@
+{
+  "arms_banned": [],
+  "beta": 1.0,
+  "decon": {
+    "blocklist": "feature-model/prepare_l3_pool.load_blocklist",
+    "in_blocklist": 1000,
+    "pass": true,
+    "total": 1000
+  },
+  "digest": "sha256:7e128595daab40df42d9043887df95ce1333e55c8162d95fcd1c1eef93c260cc",
+  "gold_file": "sig13_gold.json",
+  "ids_file": "sig13.v1.ids.json",
+  "lang": "zh",
+  "n_gold_edits": 1456,
+  "n_gold_sentences": 978,
+  "n_sentences": 1000,
+  "name": "sig13",
+  "notes": "第一批 registry 建立时自 sig13_gold.json 封存；splits=['sig13']",
+  "provenance": {
+    "builder": "registry_tool backfill @0db7b1c",
+    "built": "2026-11-30T03:22:45Z",
+    "source": "git 现存 gold 封存（backfill）"
+  },
+  "provider_contamination": "",
+  "sentence_ids": "stable",
+  "splits": [
+    "sig13"
+  ],
+  "supersedes": null,
+  "version": "v1"
+}

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """将 CTCDataset（~/github/CTCDataset）中未污染的评测集转为标准 gold JSON：
 
+发版：产 gold 后用 `datasets/registry_tool.py seal --name <名> --gold <文件>
+--lang zh --beta <β>` 封存 manifest（或 backfill 首次入库；旧版永不删）。
+
 | gold 文件 | CTCDataset 来源 | split | 定位 | diff 口径 |
 |---|---|---|---|---|
 | `cscdns_gold.json`  | cscd-ns/test.jsonl | cscdns | 原生微博母语者文本（真实流量最佳代理） | difflib（历史口径） |
