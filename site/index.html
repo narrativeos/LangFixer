@@ -115,6 +115,15 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:76
 .dl-hint{margin-top:24px;max-width:880px;display:flex;gap:12px;align-items:flex-start;border:1px solid #c7d2fe;background:var(--accent-soft);border-radius:14px;padding:16px 20px;font-size:15px;color:var(--ink-2)}
 .dl-hint .ico{font-size:18px;line-height:1.5}
 .dl-hint b{color:var(--accent-ink)}
+.guard{margin-top:32px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--surface);padding:28px}
+.guard h3{font-size:19px}
+.g-why{margin-top:10px;color:var(--ink-2);font-size:15px;max-width:920px}
+.g-grid{margin-top:18px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.g-grid h4{margin:0 0 8px;font-size:16px}
+.g-grid ol{margin:0;padding-left:20px;color:var(--ink-2);font-size:14.5px}
+.g-grid li{margin-top:8px}
+.guard code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
+@media (max-width:900px){.g-grid{grid-template-columns:1fr}}
 
 /* footer */
 footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-3);font-size:14px}
@@ -300,6 +309,28 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       </div>
     </div>
     <p class="dl-hint"><span class="ico">🔁</span><span>当前从 <b id="dlSrcName">AtomGit</b> 下载,<span id="dlSrcTip">国内镜像直连更快,安装包与 GitHub Release 完全相同。想要 GitHub 原始地址,点上方的「GitHub」切换即可,选择会被记住。</span></span></p>
+    <div class="guard reveal" id="install-help">
+      <h3>🛡 首次下载或打开被系统拦截?正常现象,按下面放行。</h3>
+      <p class="g-why">桌面端安装包暂未购买付费的代码签名与公证——macOS 包为 ad-hoc 签名、未走 Apple 公证,Windows 包没有 Authenticode 证书。所以首次下载与打开时,<b>macOS Gatekeeper</b> 与 <b>Windows SmartScreen</b> 都会弹出拦截提示,这不代表文件有问题:软件完全开源、离线运行,构建在 CI 公开可复现;每个安装包都附 <code>.sig</code> 签名文件,应用内自动更新安装前会先校验它。</p>
+      <div class="g-grid">
+        <div>
+          <h4>macOS(dmg)</h4>
+          <ol>
+            <li>打开 <code>.dmg</code>,把 <b>LangFixer.app</b> 拖进「应用程序」文件夹。</li>
+            <li>首次打开:在「应用程序」里<b>右键(或按住 Control 点击)→ 打开</b>,对话框里再点「打开」;此后双击即可正常启动。也可走 系统设置 → 隐私与安全性 底部的「仍要打开」。</li>
+            <li>若提示「LangFixer 已损坏,无法打开」——这是浏览器附加的隔离属性在拦,<b>并非文件真的损坏</b>。终端执行 <code>xattr -dr com.apple.quarantine /Applications/LangFixer.app</code> 后再打开即可。</li>
+          </ol>
+        </div>
+        <div>
+          <h4>Windows(setup.exe / msi)</h4>
+          <ol>
+            <li>浏览器下载时若提示「通常不会下载」之类警告,选择「保留 / 仍要保存」。</li>
+            <li>运行时弹出蓝色 SmartScreen 栏「Windows 已保护你的电脑」:点左下角「<b>更多信息</b>」→「<b>仍要运行</b>」。</li>
+            <li>公司管控的电脑若被 IT 策略禁止运行未签名程序,不会出现上述按钮,需要走公司的软件白名单流程。</li>
+          </ol>
+        </div>
+      </div>
+    </div>
     <p class="dl-note">团队与机构自部署见仓库 README(Axum API + Docker)。</p>
   </div>
 </section>

@@ -115,6 +115,15 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:78
 .dl-hint{margin-top:24px;max-width:880px;display:flex;gap:12px;align-items:flex-start;border:1px solid #c7d2fe;background:var(--accent-soft);border-radius:14px;padding:16px 20px;font-size:15px;color:var(--ink-2)}
 .dl-hint .ico{font-size:18px;line-height:1.5}
 .dl-hint b{color:var(--accent-ink)}
+.guard{margin-top:32px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--surface);padding:28px}
+.guard h3{font-size:19px}
+.g-why{margin-top:10px;color:var(--ink-2);font-size:15px;max-width:920px}
+.g-grid{margin-top:18px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.g-grid h4{margin:0 0 8px;font-size:16px}
+.g-grid ol{margin:0;padding-left:20px;color:var(--ink-2);font-size:14.5px}
+.g-grid li{margin-top:8px}
+.guard code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
+@media (max-width:900px){.g-grid{grid-template-columns:1fr}}
 
 /* footer */
 footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-3);font-size:14px}
@@ -295,6 +304,28 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       </div>
     </div>
     <p class="dl-hint"><span class="ico">🔁</span><span>Downloading from <b id="dlSrcName">AtomGit</b> — <span id="dlSrcTip">the mainland-China mirror with a faster direct connection, and installers identical to GitHub Releases. Prefer the original? Click “GitHub” above; your choice is remembered.</span></span></p>
+    <div class="guard reveal" id="install-help">
+      <h3>🛡 Blocked by your OS on the first download or launch? That's expected — here's how to allow it.</h3>
+      <p class="g-why">The desktop installers are not code-signed or notarized yet: macOS builds are ad-hoc signed and skipped Apple notarization, and Windows builds carry no Authenticode certificate. So <b>macOS Gatekeeper</b> and <b>Windows SmartScreen</b> will both interrupt the first download or launch. That doesn't mean the files are unsafe: the app is fully open source, runs offline, and its builds are reproducible in public CI; every installer ships a <code>.sig</code> file that the in-app updater verifies before installing.</p>
+      <div class="g-grid">
+        <div>
+          <h4>macOS (dmg)</h4>
+          <ol>
+            <li>Open the <code>.dmg</code> and drag <b>LangFixer.app</b> into the Applications folder.</li>
+            <li>First launch: <b>right-click (or Control-click)</b> the app in Applications → <b>Open</b> → click Open in the dialog. Plain double-clicks work from then on. Alternatively, use System Settings → Privacy &amp; Security → “Open Anyway” at the bottom.</li>
+            <li>If it says “LangFixer is damaged and can't be opened” — that is the browser's quarantine flag blocking it, <b>not real damage</b>. Run <code>xattr -dr com.apple.quarantine /Applications/LangFixer.app</code> in Terminal, then open it.</li>
+          </ol>
+        </div>
+        <div>
+          <h4>Windows (setup.exe / msi)</h4>
+          <ol>
+            <li>If the browser warns the file is “not commonly downloaded”, choose Keep / Save anyway.</li>
+            <li>On the blue SmartScreen bar “Windows protected your PC”, click “<b>More info</b>” at the bottom left → “<b>Run anyway</b>”.</li>
+            <li>On company-managed machines, IT policy may block unsigned programs and hide those buttons — you'll need a whitelisting request instead.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
     <p class="dl-note">For team self-hosting (Axum API + Docker) see the repository README.</p>
   </div>
 </section>

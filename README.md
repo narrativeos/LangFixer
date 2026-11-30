@@ -24,7 +24,7 @@
 
 LangFixer 把语法纠错做成语法教学：指出错误之后，还回答「这个错为什么会犯」和「该怎么补」；你采纳的反馈会沉为训练数据，**越用越准**。个人装在自己机器上完全离线用；团队和机构自部署在内部网络，词表、术语与知识规则按自己的领域持续定制，文本默认不出域。
 
-**获取**：macOS / Windows / Linux 桌面安装包见 [GitHub Releases](https://github.com/narrativeos/LangFixer/releases)（Linux 为 AppImage；国内网络可走 [AtomGit 镜像](https://atomgit.com/futuremeng/LangFixer/releases)，直连更快，镜像暂以 macOS 包为主）· 浏览器打开 [langfixer.jiulu.ltd/app](https://langfixer.jiulu.ltd/app/) 即用，无需安装。
+**获取**：macOS / Windows / Linux 桌面安装包见 [GitHub Releases](https://github.com/narrativeos/LangFixer/releases)（Linux 为 AppImage；国内网络可走 [AtomGit 镜像](https://atomgit.com/futuremeng/LangFixer/releases)，直连更快，镜像暂以 macOS 包为主）· 浏览器打开 [langfixer.jiulu.ltd/app](https://langfixer.jiulu.ltd/app/) 即用，无需安装。安装包暂未做付费代码签名/公证，首次下载与打开会被 macOS Gatekeeper / Windows SmartScreen 拦截，属正常现象，放行方法见官网下载区[首次安装提示](https://langfixer.jiulu.ltd/#install-help)。
 
 ## 目录
 
