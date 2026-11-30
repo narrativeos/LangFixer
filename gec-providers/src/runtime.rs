@@ -132,6 +132,17 @@ impl EndpointRuntime {
         offline: bool,
         text: &str,
     ) -> Result<Vec<ExternalIssue>, ProviderError> {
+        self.proofread_with(offline, true, text).await
+    }
+
+    /// 同上，外加缓存开关：生产渠道设置里「句级缓存」关闭时上层传
+    /// `use_cache = false` 强制实调（测评臂与本方法共用同一本缓存账）。
+    pub async fn proofread_with(
+        &self,
+        offline: bool,
+        use_cache: bool,
+        text: &str,
+    ) -> Result<Vec<ExternalIssue>, ProviderError> {
         if offline {
             return Err(ProviderError::BlockedOffline);
         }
@@ -139,16 +150,15 @@ impl EndpointRuntime {
             return Err(ProviderError::BreakerOpen);
         }
         let key = Self::cache_key(text, &self.endpoint.scope);
-        if self.endpoint.gate_passed
-            && let Some(hit) = self.cache.lock().unwrap().get(&key)
-        {
+        let cache_read = use_cache && self.endpoint.gate_passed;
+        if cache_read && let Some(hit) = self.cache.lock().unwrap().get(&key) {
             return Ok(hit);
         }
         match self.adapter.proofread(text, &self.endpoint.scope).await {
             Ok(mut issues) => {
                 self.breaker.on_success();
                 apply_mapping(&mut issues, &self.identity.type_map);
-                if self.endpoint.gate_passed {
+                if cache_read {
                     self.cache.lock().unwrap().put(key, issues.clone());
                 }
                 Ok(issues)

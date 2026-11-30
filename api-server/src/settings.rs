@@ -103,6 +103,53 @@ pub struct AppSettings {
     /// 端点密钥与 `llm.api_key` 同款仅本地存储，GET 侧必须脱敏（has_key）。
     #[serde(default = "default_providers")]
     pub providers: gec_providers::ProviderRegistry,
+    /// 生产「外部审校渠道」（第五批，画布 provider-workflow C01–C03）：
+    /// 本地级联保持现状与第一优先，渠道是可选平级/分流位；默认关，
+    /// 旧配置文件无此段时同样回退默认。
+    #[serde(default)]
+    pub provider_channel: ProviderChannelSettings,
+}
+
+/// 外部审校渠道设置（设置界面「外部审校渠道」区块；端点上下线/E6 门仍由
+/// 端点管理负责，这里只放渠道接线与融合/兜底策略；画布 C01/C02/C03）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderChannelSettings {
+    /// 渠道总开关（默认关：既有链路零影响）
+    pub enabled: bool,
+    /// 渠道形态：`parallel`（全文平级渠道，默认）| `fallback`（灰区分流位）| `both`
+    pub form: String,
+    /// 勾选的端点实例 id（运行时只采纳已上线且过 E6 门的实例，其余点名跳过）
+    pub endpoints: Vec<String>,
+    /// 融合策略（C02）：`suggest`（建议并列，默认）| `consensus`（共识增强）| `gray_fill`（灰区补位）
+    pub strategy: String,
+    /// 兜底位分流（C03）：`llm_backfill`（LLM 兜底·provider 补位，默认）| `dual`（双跑）| `provider_first`（provider 优先·LLM 采样）
+    pub fallback_mode: String,
+    /// provider_first 档的 LLM 学习供给采样百分比（本批仅存储展示；
+    /// 跳过 ③ 前台 LLM 的引擎门控属后续批，采样不生效时学习供给仍是 100%）
+    pub llm_sample_pct: u8,
+    /// 单文档外呼句数上限（E4 护栏；触顶显式截断 + 缺口标注，不静默）
+    pub per_doc_limit: u32,
+    /// 每日外呼句数预算（E4；进程内日账，跨重启归零，与端点熔断同为运行态）
+    pub daily_budget: u32,
+    /// 句级结果缓存（复用端点运行时 gate_passed 缓存门：测评跑过的句子生产零成本）
+    pub cache: bool,
+}
+
+impl Default for ProviderChannelSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            form: "parallel".into(),
+            endpoints: Vec::new(),
+            strategy: "suggest".into(),
+            fallback_mode: "llm_backfill".into(),
+            llm_sample_pct: 10,
+            per_doc_limit: 2000,
+            daily_budget: 20000,
+            cache: true,
+        }
+    }
 }
 
 fn default_providers() -> gec_providers::ProviderRegistry {
@@ -219,6 +266,7 @@ impl AppSettings {
             media: MediaSettings::from_env(),
             doc_jobs: DocJobSettings::from_env(),
             db_backup_enabled: false,
+            provider_channel: ProviderChannelSettings::default(),
         }
     }
 
@@ -323,6 +371,7 @@ mod tests {
             l3: L3FeatureConfig::default(),
             embedding: EmbeddingConfig::default(),
             providers: gec_providers::ProviderRegistry::builtin(),
+            provider_channel: ProviderChannelSettings::default(),
             llm_model_id: "generic".into(),
             llm_dual_judge: false,
             llm_dual_model_id: "arm3".into(),

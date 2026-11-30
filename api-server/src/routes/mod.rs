@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod media;
 pub mod observability;
 pub mod optimization;
+pub mod provider_channel;
 pub mod providers;
 pub mod recheck;
 pub mod reflection_center;
@@ -183,6 +184,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         // provider 臂实调（第三批）：生产熔断/缓存门 + 离线 403 / 未上线 409 / 熔断 503
         .route("/gec/providers/call", axum::routing::post(providers::call))
+        // 生产外部审校渠道（第五批，画布 provider-workflow）：设置读写 + 后台渐进合并执行
+        .route(
+            "/gec/providers/channel",
+            axum::routing::get(provider_channel::get_settings)
+                .put(provider_channel::put_settings)
+                .post(provider_channel::run),
+        )
         .route(
             "/gec/providers/endpoints/:id/enabled",
             axum::routing::post(providers::set_enabled),

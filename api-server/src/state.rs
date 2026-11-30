@@ -126,6 +126,8 @@ pub struct AppState {
     /// 外部校对端点运行时（实例配置 + 熔断器 + 缓存门；`apply_settings` 变更时
     /// 按指纹保留熔断器重建，见 `ProvidersRuntime`；路由 `routes/providers`）
     pub providers: ProvidersRuntime,
+    /// 生产外部审校渠道：每日外呼日账（E4 日预算；运行态，跨重启/跨天归零）
+    pub provider_ledger: std::sync::Mutex<crate::routes::provider_channel::BudgetLedger>,
 }
 
 /// 外部校对端点运行时集合（EVAL_PROVIDERS.md 第二批）。
@@ -561,6 +563,7 @@ impl AppState {
             doc_job_cancel: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             detect_progress: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             providers,
+            provider_ledger: std::sync::Mutex::new(Default::default()),
         }
     }
 
