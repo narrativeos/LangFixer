@@ -70,6 +70,7 @@ import type {
   ValidateResponse,
   EvalRunRequest,
   EvalJob,
+  EvalCompareResponse,
   EvalLayersResponse,
   EvalReport,
   EvalReportSummary,
@@ -1649,6 +1650,16 @@ export const api = {
   getEvalReport(id: string): Promise<EvalReport> {
     if (inTauri) return tauri!.invoke('get_eval_report', { id }).then((r) => r as EvalReport)
     return http.get<EvalReport>(`/gec/eval/report/${id}`).then((r) => r.data)
+  },
+
+  /** GET /gec/eval/compare?ids=a,b — 并排对比（E5 门：gold 指纹不一致/缺失即 400；
+   *  附带 keys 侧文件时的基线增量列；桌面端不分发评测档案，明确报不支持） */
+  evalCompare(ids: string[]): Promise<EvalCompareResponse> {
+    if (inTauri)
+      return Promise.reject(new Error('桌面端不分发评测报告档案；请在 Web / 网关形态使用并排对比'))
+    return http
+      .get<EvalCompareResponse>('/gec/eval/compare', { params: { ids: ids.join(',') } })
+      .then((r) => r.data)
   },
 
   /** GET /gec/eval/layers — 各层贡献度报告（服务端直读报告档案，不需测评服务；

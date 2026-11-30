@@ -971,6 +971,8 @@ export interface ProviderEndpointView {
   breaker_state: 'closed' | 'open' | 'half-open'
   /** 评测臂名 */
   arm_name: string
+  /** 配置指纹（12 位 hex；配置变更即变，provider 臂缓存键与污染判定用） */
+  fingerprint: string
 }
 
 /** GET /gec/providers 响应 */
@@ -1410,6 +1412,12 @@ export interface EvalRunRequest {
   workers?: number
   /** 清空该配置的逐句缓存重跑 */
   fresh?: boolean
+  /** 第三批：同批多臂共用的批次 id（冒烟策略批次锁） */
+  batch_id?: string | null
+  /** 冒烟策略（同批次内锁定；换策略 = 新批次） */
+  smoke_policy?: 'smoke_then_full' | 'smoke_only' | 'full'
+  /** 冒烟抽样量（缺省 = 服务端 SMOKE_N） */
+  smoke_subset?: number | null
 }
 
 /** 评测任务进度（GET /gec/eval/job/:id） */
@@ -1424,8 +1432,17 @@ export interface EvalJob {
     l3_enabled?: boolean
     knowledge_enabled?: boolean
     embedding_configured?: boolean
+    /** provider 臂（provider:<identity>[@实例]）解析出的端点信息 */
+    provider?: {
+      identity: string
+      endpoint_id: string
+      fingerprint: string
+      arm_name: string
+    } | null
+    dataset?: { name: string; version: string; digest: string }
+    scorer?: Record<string, unknown>
   } | null
-  progress: { done: number; total: number }
+  progress: { done: number; total: number; phase?: 'smoke' | 'full' }
   report_id?: string | null
   error?: string | null
   created_at: string
@@ -1474,6 +1491,32 @@ export interface EvalReport {
     avg_llm_ms: number
     cumulative: { prefix: string; resolved: number; rate: number }[]
   }
+  /** 数据集封存物（registry 解析；digest = gold 指纹，E5 对比门） */
+  dataset?: {
+    name: string
+    version: string
+    digest: string
+    /** possible = 该数据集可能含目标 provider 的产出（E3 污染标注） */
+    provider_contamination?: string | null
+    n_gold_edits?: number
+  }
+  /** provider 臂报告附端点实调摘要；普通臂 = null */
+  provider?: {
+    identity: string
+    endpoint_id: string
+    fingerprint: string
+    arm_name: string
+    latency_ms_p50?: number | null
+    latency_ms_p95?: number | null
+    smoke_passed?: boolean
+  } | null
+  /** E3 缺口标注：实调失败/无法映射的句 */
+  provider_gaps?: { count: number; sentence_ids: string[] }
+  batch_id?: string | null
+  smoke_policy?: string
+  smoke_only?: boolean
+  /** 原始输出封存（逐句缓存文件名；打分器修正只重打分不回刷） */
+  cache_file?: string
   report_md?: string
 }
 
@@ -1492,6 +1535,47 @@ export interface EvalReportSummary {
   p_strict?: number
   r_strict?: number
   llm_reach?: number
+  version?: string | null
+  digest?: string | null
+  contamination?: string | null
+  fingerprint?: string | null
+  latency_ms_p95?: number | null
+  gaps?: number | null
+  smoke_only?: boolean | null
+  superseded_by?: string | null
+}
+
+/** GET /gec/eval/compare 并排行（C03 provider 矩阵；E5 门在 400 里报） */
+export interface EvalCompareEntry {
+  id: string
+  benchmark: string
+  split?: string | null
+  arm: string
+  mode: string
+  version?: string | null
+  digest: string
+  n_gold_edits?: number
+  f_beta?: number
+  p_strict?: number
+  r_strict?: number
+  contamination?: string | null
+  fingerprint?: string | null
+  latency_ms_p95?: number | null
+  smoke_only?: boolean | null
+  /** current 臂 = 基线 */
+  baseline?: boolean
+  /** 相对基线的严格键增量（keys 侧文件缺失时三项为 null） */
+  incremental_recall?: number | null
+  incremental_recall_n?: number
+  incremental_fp?: number | null
+  consistency?: number | null
+}
+
+/** GET /gec/eval/compare 响应 */
+export interface EvalCompareResponse {
+  comparable: boolean
+  digest: string
+  reports: EvalCompareEntry[]
 }
 
 /** GET /gec/eval/layers 响应（各层贡献度报告：api-server 直读报告档案，

@@ -4,6 +4,8 @@
 //! - `POST /gec/providers/endpoints` — upsert 端点（配置变更 ⇒ E6 门与上线态失效）
 //! - `POST /gec/providers/probe` — 样例句实调（N03：映射率预览 + can_go_live；
 //!   离线模式 403；探测不读写缓存、不进生产熔断）
+//! - `POST /gec/providers/call` — provider 臂实调（第三批：离线 403、端点不存在 404、
+//!   未上线 409；熔断打开 503（E3 跳闸语义：测评侧记缺口继续）；实调失败 502）
 //! - `POST /gec/providers/endpoints/:id/enabled` — 上下线（未过 E6 门拒绝上线）
 //! - `DELETE /gec/providers/endpoints/:id` — 删除（评测报告引用检查 → 409）
 //!
@@ -23,7 +25,8 @@ use crate::routes::ApiError;
 use crate::routes::settings::guard_settings_write;
 use crate::state::AppState;
 use gec_providers::{
-    BreakerConfig, CompatLayer, ProbeReport, ProofreadScope, ProviderEndpoint, endpoint_fingerprint,
+    BreakerConfig, CompatLayer, ExternalIssue, ProbeReport, ProofreadScope, ProviderEndpoint,
+    ProviderError, endpoint_fingerprint,
 };
 
 /// 身份视图（N01 分组 + N02 表单数据源；type_map 可调故直出）
@@ -56,6 +59,8 @@ pub struct EndpointView {
     pub breaker_state: String,
     /// 评测臂名（多实例形）
     pub arm_name: String,
+    /// 配置指纹（12 位 hex，`endpoint_fingerprint`；eval_server 算 provider 臂缓存键的唯一来源）
+    pub fingerprint: String,
 }
 
 #[derive(Serialize)]
@@ -98,6 +103,7 @@ pub async fn list(
                 gate_passed: ep.gate_passed,
                 breaker_state,
                 arm_name: ep.arm_name(),
+                fingerprint: endpoint_fingerprint(ep),
             }
         })
         .collect();
@@ -269,6 +275,7 @@ pub async fn upsert_endpoint(
     }
     state.apply_settings(next);
     let arm_name = ep.arm_name();
+    let fingerprint = endpoint_fingerprint(&ep);
     Ok(Json(EndpointView {
         id: ep.id,
         identity: ep.identity,
@@ -284,6 +291,7 @@ pub async fn upsert_endpoint(
         gate_passed: ep.gate_passed,
         breaker_state: "closed".into(),
         arm_name,
+        fingerprint,
     }))
 }
 
@@ -423,9 +431,120 @@ pub async fn set_enabled(
             .map(|r| r.breaker().state_name().to_string())
             .unwrap_or_else(|| "closed".into()),
         arm_name: ep.arm_name(),
+        fingerprint: endpoint_fingerprint(ep),
     };
     state.apply_settings(next);
     Ok(Json(view))
+}
+
+/// POST /gec/providers/call — provider 臂实调（第三批：eval_server 的 provider 臂走这条生产路径）。
+///
+/// 与探测不同：实调进生产熔断与缓存门（`EndpointRuntime::proofread` 内部），
+/// 离线模式与「未上线（E6 门/下线状态）」都在本入口硬拦。
+/// 响应双轨：`errors` 是转换后的 [`shared_model::Error`]（span 字节坐标直通），
+/// `issues` 是 [`ExternalIssue`] 原样封存（保留原始类型码等证据）。
+#[derive(Deserialize)]
+pub struct CallRequest {
+    pub endpoint_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub lang: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct CallResponse {
+    pub errors: Vec<shared_model::Error>,
+    pub issues: Vec<ExternalIssue>,
+    pub identity: String,
+    pub endpoint_id: String,
+    pub fingerprint: String,
+    pub arm_name: String,
+    pub latency_ms: u64,
+}
+
+/// [`ExternalIssue`] → [`shared_model::Error`]：span 同为**字节**偏移，坐标系一致直通。
+pub fn external_issue_to_error(
+    issue: &ExternalIssue,
+    lang: &str,
+    source: &str,
+) -> shared_model::Error {
+    shared_model::Error {
+        lang: lang.to_string(),
+        error_type: issue.error_type.clone().unwrap_or_else(|| "other".into()),
+        confidence: 1.0,
+        span: issue.span,
+        original: issue.src.clone(),
+        correction: Some(issue.reference.clone()),
+        message: format!("外部审校命中（原始类型码 {}）", issue.type_code),
+        category: None,
+        rule_id: None,
+        suggestions: Vec::new(),
+        issue_type: None,
+        source: Some(source.to_string()),
+        also_found_by: Vec::new(),
+    }
+}
+
+pub async fn call(
+    State(state): State<Arc<AppState>>,
+    Extension(ctx): Extension<AuthContext>,
+    Extension(cfg): Extension<Arc<GatewayConfig>>,
+    Json(req): Json<CallRequest>,
+) -> Result<Json<CallResponse>, ApiError> {
+    guard_settings_write(&ctx, &cfg)?;
+    if req.text.trim().is_empty() {
+        return Err(ApiError::BadRequest("待校文本不能为空".into()));
+    }
+    if state.settings.read().unwrap().offline_mode {
+        return Err(ApiError::Forbidden(
+            "离线模式（GEC_OFFLINE）已拦截外部端点调用；先关闭离线模式".into(),
+        ));
+    }
+    let id = req.endpoint_id.trim();
+    let ep = state
+        .settings
+        .read()
+        .unwrap()
+        .providers
+        .endpoint(id)
+        .cloned()
+        .ok_or_else(|| ApiError::NotFound(format!("端点 {id} 不存在")))?;
+    if !ep.enabled {
+        return Err(ApiError::Conflict(
+            "端点未上线（E6 门/下线状态），不可实调".into(),
+        ));
+    }
+    let rt = state
+        .providers
+        .get(id)
+        .ok_or_else(|| ApiError::NotFound(format!("端点 {id} 未接线（其引用身份缺失？）")))?;
+    let source = format!("provider:{}", ep.identity);
+    let started = std::time::Instant::now();
+    match rt.proofread(false, &req.text).await {
+        Ok(issues) => {
+            let lang = req.lang.unwrap_or_else(|| "zh".into());
+            let errors = issues
+                .iter()
+                .map(|i| external_issue_to_error(i, &lang, &source))
+                .collect();
+            let fingerprint = endpoint_fingerprint(&ep);
+            let arm_name = ep.arm_name();
+            Ok(Json(CallResponse {
+                errors,
+                issues,
+                identity: ep.identity,
+                endpoint_id: ep.id,
+                fingerprint,
+                arm_name,
+                latency_ms: started.elapsed().as_millis() as u64,
+            }))
+        }
+        Err(ProviderError::BreakerOpen) => Err(ApiError::ServiceUnavailable(format!(
+            "{source} 熔断器打开（连续失败冷却中）：E3 跳闸语义，测评侧记缺口继续"
+        ))),
+        // BlockedOffline 在实调内部不可达（离线已在入口拦截），落入 502 亦语义无碍
+        Err(e) => Err(ApiError::Upstream(format!("{source} 实调失败：{e}"))),
+    }
 }
 
 /// 评测报告引用检查：扫报告档案里恰好等于该端点臂名（短形/长形）的 config.arm。
@@ -450,10 +569,12 @@ fn referenced_reports(ep: &ProviderEndpoint) -> Vec<String> {
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        let arm = v
-            .get("config")
-            .and_then(|c| c.get("arm"))
-            .and_then(|a| a.as_str());
+        // 真实报告 JSON 把臂写在**顶层** "arm"；旧形才嵌在 config.arm——两处都查，顶层优先
+        let arm = v.get("arm").and_then(|a| a.as_str()).or_else(|| {
+            v.get("config")
+                .and_then(|c| c.get("arm"))
+                .and_then(|a| a.as_str())
+        });
         if matches!(arm, Some(a) if a == short || a == full) {
             hits.push(
                 path.file_stem()
@@ -488,4 +609,39 @@ pub async fn delete_endpoint(
     next.providers.endpoints.retain(|e| e.id != id);
     state.apply_settings(next);
     Ok(Json(serde_json::json!({ "deleted": id })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::external_issue_to_error;
+    use gec_providers::ExternalIssue;
+
+    #[test]
+    fn external_issue_to_error_maps_fields() {
+        let issue = ExternalIssue {
+            span: [6, 12],
+            src: "以经".into(),
+            reference: "已经".into(),
+            type_code: "101".into(),
+            error_type: Some("spelling".into()),
+        };
+        let err = external_issue_to_error(&issue, "zh", "provider:custom");
+        assert_eq!(err.lang, "zh");
+        assert_eq!(err.error_type, "spelling");
+        assert_eq!(err.confidence, 1.0);
+        assert_eq!(err.span, [6, 12], "span 字节坐标直通");
+        assert_eq!(err.original, "以经");
+        assert_eq!(err.correction.as_deref(), Some("已经"));
+        assert!(err.message.contains("101"), "{}", err.message);
+        assert_eq!(err.source.as_deref(), Some("provider:custom"));
+        assert!(err.suggestions.is_empty() && err.also_found_by.is_empty());
+        assert!(err.category.is_none() && err.rule_id.is_none() && err.issue_type.is_none());
+
+        // 未映射类型回落 "other"；lang 由调用方注入
+        let mut open = issue.clone();
+        open.error_type = None;
+        let err = external_issue_to_error(&open, "en", "provider:x");
+        assert_eq!(err.error_type, "other");
+        assert_eq!(err.lang, "en");
+    }
 }

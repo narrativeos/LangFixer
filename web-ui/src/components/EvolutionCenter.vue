@@ -24,9 +24,11 @@ import ProvidersPanel from './ProvidersPanel.vue'
 import type {
   EvalRunRequest,
   EvalJob,
+  EvalCompareEntry,
   EvalLayerStats,
   EvalReport,
   EvalReportSummary,
+  ProviderEndpointView,
   ReflectionCenterReport,
   ReflectionCenterSuggestion,
   ReflectionEvalLayer,
@@ -127,60 +129,77 @@ const armOptions = computed(() => [
   ...models.value,
 ])
 
-// ─────────────────────────── 任务轮询 ───────────────────────────
+// ─────────────────────── 任务轮询 ───────────────────────
 
 const job = ref<EvalJob | null>(null)
 const running = ref(false)
 let pollTimer: number | null = null
+let pollAborted = false
 
 async function startRun() {
   const ablation: { decision?: boolean; l3?: boolean; knowledge?: boolean } = {}
   if (ablDecision.value) ablation.decision = false
   if (ablL3.value) ablation.l3 = false
   if (ablKnowledge.value) ablation.knowledge = false
-  const body: EvalRunRequest = {
+  const base: EvalRunRequest = {
     ...form.value,
     split: form.value.split || null,
     ablation: Object.keys(ablation).length ? ablation : null,
   }
+  // 第三批：勾选 provider 臂 = 同批多臂（当前臂在前，串行执行）；batch_id 串联，
+  // 冒烟策略服务端批次锁同批拒改（409）；一次发起 = 新批次
+  const withProvider = providerSel.value.length > 0
+  const arms = withProvider
+    ? [...new Set([base.arm ?? 'current', ...providerSel.value])]
+    : [base.arm ?? 'current']
+  const batchId = withProvider
+    ? `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    : null
   running.value = true
+  pollAborted = false
   report.value = null
   try {
-    const r = await api.runEval(body)
-    job.value = {
-      id: r.job_id,
-      status: 'pending',
-      progress: { done: 0, total: body.subset ?? 0 },
-      created_at: new Date().toISOString(),
+    for (const arm of arms) {
+      const body: EvalRunRequest = { ...base, arm, smoke_policy: smokePolicy.value }
+      if (batchId) body.batch_id = batchId
+      const r = await api.runEval(body)
+      job.value = {
+        id: r.job_id,
+        status: 'pending',
+        progress: { done: 0, total: base.subset ?? 0 },
+        created_at: new Date().toISOString(),
+      }
+      const j = await pollJob(r.job_id)
+      if (j.report_id) await loadReport(j.report_id)
+      await loadReports()
+      // 本批已发生实调 → 批内后续臂显示「已批准」不再拦
+      if (withProvider) providerApproved.value = true
+      if (pollAborted) break
     }
-    poll()
   } catch (e) {
-    running.value = false
     toast(`评测发起失败：${errMsg(e)}`, 'danger')
+  } finally {
+    running.value = false
   }
 }
 
-function poll() {
-  if (!job.value) return
-  api
-    .evalJob(job.value.id)
-    .then((j) => {
-      job.value = j
-      if (j.status === 'done') {
-        running.value = false
-        if (j.report_id) void loadReport(j.report_id)
-        void loadReports()
-      } else if (j.status === 'error') {
-        running.value = false
-        toast(j.error || '评测失败', 'danger')
-      } else {
-        pollTimer = window.setTimeout(poll, 3000)
-      }
-    })
-    .catch((e) => {
-      running.value = false
-      toast(`进度查询失败：${errMsg(e)}`, 'danger')
-    })
+/** 单臂轮询 Promise 化（复用 pollTimer，卸载清理语义不变） */
+function pollJob(id: string): Promise<EvalJob> {
+  return new Promise((resolve, reject) => {
+    const step = () => {
+      api
+        .evalJob(id)
+        .then((j) => {
+          job.value = j
+          if (j.status === 'done') resolve(j)
+          else if (j.status === 'error') reject(new Error(j.error || '评测失败'))
+          else if (pollAborted) reject(new Error('页面已离开，停止进度轮询'))
+          else pollTimer = window.setTimeout(step, 3000)
+        })
+        .catch((e) => reject(new Error(`进度查询失败：${errMsg(e)}`)))
+    }
+    step()
+  })
 }
 
 // ─────────────────────────── 报告 ───────────────────────────
@@ -209,6 +228,20 @@ async function loadReport(id: string) {
   }
 }
 
+/** gold 指纹短形（sha256:hex… → 前 8 位，与服务端 G.digest8 一致） */
+function digest8(d: string): string {
+  const hex = d.includes(':') ? d.split(':')[1] : d
+  return hex.slice(0, 8)
+}
+
+/** 报告头副标题：时间/句数/gold 编辑 + 数据集封存物 name@version·digest */
+const reportDesc = computed(() => {
+  const r = report.value
+  if (!r) return ''
+  const ds = r.dataset ? ` · ${r.dataset.name}@${r.dataset.version} digest=${digest8(r.dataset.digest)}` : ''
+  return `${r.ts} · ${r.n_sentences} 句 · gold 编辑 ${r.n_gold_edits}` + ds
+})
+
 // A/B 对比：选两份报告并排 diff
 const compareA = ref('')
 const compareB = ref('')
@@ -224,6 +257,101 @@ async function loadCompare() {
     toast(`对比加载失败：${errMsg(e)}`, 'danger')
   }
 }
+
+// ───── 第三批：外部端点（provider）臂 · 同批多臂 · 冒烟批次锁 ─────
+
+type SmokePolicy = 'smoke_then_full' | 'smoke_only' | 'full'
+const SMOKE_POLICY_OPTIONS: { value: SmokePolicy; label: string }[] = [
+  { value: 'smoke_then_full', label: '冒烟先行→全量' },
+  { value: 'smoke_only', label: '仅冒烟' },
+  { value: 'full', label: '直接全量' },
+]
+const smokePolicy = ref<SmokePolicy>('smoke_then_full')
+const providers = ref<ProviderEndpointView[]>([])
+/** 勾选的 provider 臂名集合（端点 arm_name = provider:<identity>[@实例]） */
+const providerSel = ref<string[]>([])
+/** 实调授权：每数据集一次显式批准（换数据集重置；批内不重复拦） */
+const providerApproved = ref(false)
+
+async function loadProviders() {
+  try {
+    providers.value = (await api.providersList()).endpoints
+  } catch {
+    /* 端点管理不可用（含桌面形态）：仅普通臂可用 */
+  }
+}
+
+function toggleProviderArm(arm: string, on: boolean) {
+  const s = new Set(providerSel.value)
+  if (on) s.add(arm)
+  else s.delete(arm)
+  providerSel.value = [...s]
+}
+
+// 换数据集（基准/子集）→ 实调授权需重新显式确认
+watch(
+  () => [form.value.benchmark, form.value.split],
+  () => {
+    providerApproved.value = false
+  },
+)
+
+/** 历史命中：同 bench+split+臂已有报告 → 默认复用缓存不重复实调；fresh = 强制重调 */
+const providerReuseHint = computed(() => {
+  if (!providerSel.value.length) return ''
+  const hits = reports.value.filter(
+    (r) =>
+      r.benchmark === form.value.benchmark &&
+      (r.split ?? null) === (form.value.split ?? null) &&
+      providerSel.value.includes(r.arm),
+  )
+  return hits.length
+    ? `${hits.map((h) => h.arm).join('、')} 已有历史结果：默认复用（不重复实调）；需强制重调请勾 fresh`
+    : ''
+})
+
+// C03 provider 矩阵：当前基准同 gold digest 下每臂最新报告并排（增量列基于 current 基线）
+const matrixEntries = ref<EvalCompareEntry[]>([])
+const matrixLoading = ref(false)
+
+async function runProviderMatrix() {
+  const inBm = reports.value.filter((r) => r.benchmark === form.value.benchmark && r.digest)
+  if (!inBm.length) {
+    toast('该基准还没有带 gold 指纹的报告；先发起一次评测', 'warn')
+    return
+  }
+  // 报告列表新→旧：锁最新 digest（E5 跨版本拒比），每臂取最新一份
+  const digest = inBm[0].digest
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const r of inBm) {
+    if (r.digest !== digest || seen.has(r.arm)) continue
+    seen.add(r.arm)
+    ids.push(r.id)
+  }
+  matrixLoading.value = true
+  try {
+    const c = await api.evalCompare(ids)
+    matrixEntries.value = c.reports
+  } catch (e) {
+    matrixEntries.value = []
+    toast(`provider 矩阵生成失败：${errMsg(e)}`, 'danger')
+  } finally {
+    matrixLoading.value = false
+  }
+}
+
+const matrixCols: LColumn<EvalCompareEntry>[] = [
+  { key: 'arm', label: '臂' },
+  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
+  { key: 'incremental_recall', label: '增量召回', width: '90px', align: 'right' },
+  { key: 'incremental_fp', label: '增量 FP', width: '80px', align: 'right' },
+  { key: 'latency_ms_p95', label: 'p95', width: '80px', align: 'right' },
+  { key: 'consistency', label: '一致率', width: '80px', align: 'right' },
+  { key: 'note', label: '备注', width: '170px' },
+]
+
+// ─────────────────────── 层级展示 ───────────────────────
 
 const LAYER_ORDER = ['rule', 'decision', 'knowledge', 'feature', 'statistical', 'llm']
 const LAYER_NAMES: Record<string, string> = {
@@ -533,6 +661,7 @@ onMounted(async () => {
   void loadReflectSuggestions()
   void loadTrainJobs()
   void loadReports()
+  void loadProviders()
   try {
     const s = await api.getSettings()
     models.value = (s.models ?? []).map((m) => ({ id: m.id, name: m.name }))
@@ -542,6 +671,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  pollAborted = true
   if (pollTimer) window.clearTimeout(pollTimer)
 })
 
@@ -1116,7 +1246,17 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
               />
             </div>
             <div class="eval-actions">
-              <LButton variant="primary" :loading="running" @click="startRun">
+              <LButton
+                variant="primary"
+                :loading="running"
+                :disabled="providerSel.length > 0 && !providerApproved"
+                :title="
+                  providerSel.length > 0 && !providerApproved
+                    ? '含外部端点臂：需先勾选实调授权'
+                    : undefined
+                "
+                @click="startRun"
+              >
                 {{ running ? '评测中…' : '开始评测' }}
               </LButton>
               <LButton
@@ -1128,7 +1268,7 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
               </LButton>
             </div>
             <LButton variant="ghost" size="sm" @click="evalAdvanced = !evalAdvanced">
-              {{ evalAdvanced ? '收起高级选项' : '展开高级选项（臂 / 模式 / 消融 / 缓存）' }}
+              {{ evalAdvanced ? '收起高级选项' : '展开高级选项（臂 / 冒烟策略 / 端点臂 / 模式 / 消融 / 缓存）' }}
             </LButton>
             <div v-if="evalAdvanced" class="eval-advanced">
               <div class="field">
@@ -1139,6 +1279,29 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
                   :options="armSelectOptions"
                   @update:model-value="form.arm = asStr($event)"
                 />
+              </div>
+              <div class="field">
+                <span class="field-label">冒烟策略（同批次锁定；改策略 = 新批次）</span>
+                <LSegmented
+                  v-model="smokePolicy"
+                  :options="SMOKE_POLICY_OPTIONS"
+                  :disabled="running"
+                />
+              </div>
+              <div class="field">
+                <span class="field-label">外部端点臂（provider；多选 = 同批多臂串行）</span>
+                <p v-if="!providers.length" class="hint">暂无外部端点（可在「端点管理」添加）</p>
+                <div v-else class="field-row" style="flex-wrap: wrap; gap: 6px">
+                  <LCheckbox
+                    v-for="ep in providers"
+                    :key="ep.id"
+                    :model-value="providerSel.includes(ep.arm_name)"
+                    :disabled="!ep.enabled || running"
+                    :label="ep.enabled ? ep.arm_name : `${ep.arm_name}（已下线）`"
+                    @update:model-value="toggleProviderArm(ep.arm_name, Boolean($event))"
+                  />
+                </div>
+                <p v-if="providerReuseHint" class="hint">{{ providerReuseHint }}</p>
               </div>
               <div class="field">
                 <span class="field-label">模式</span>
@@ -1163,6 +1326,15 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
                   @update:model-value="form.fresh = Boolean($event)"
                 />
               </div>
+              <div v-if="providerSel.length" class="field-row">
+                <LCheckbox
+                  :model-value="providerApproved"
+                  label="授权：本批实调外部端点（外部服务，按量计费）"
+                  :disabled="providerApproved || running"
+                  @update:model-value="providerApproved = Boolean($event)"
+                />
+                <LTag v-if="providerApproved" tone="ok">已批准</LTag>
+              </div>
             </div>
           </LSection>
           <LSection v-if="job" title="任务进度">
@@ -1174,8 +1346,14 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
             />
             <p class="job-meta">
               {{ job.progress.done }} / {{ job.progress.total }} 句
+              <template v-if="job.progress.phase">
+                · {{ job.progress.phase === 'smoke' ? '冒烟阶段' : '全量阶段' }}
+              </template>
               <template v-if="job.config">
-                · 臂 {{ job.config.llm_model_id }}
+                · 臂 {{ job.config.provider?.arm_name ?? job.config.llm_model_id }}
+                <template v-if="job.config.provider">
+                  · 指纹 {{ job.config.provider.fingerprint }}
+                </template>
                 · decision={{ job.config.decision_enabled }} l3={{ job.config.l3_enabled }}
               </template>
             </p>
@@ -1187,12 +1365,17 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
         <LSection
           v-if="report"
           :title="`报告：${report.benchmark}${report.split ? ` / ${report.split}` : ''} · 臂 ${report.arm} · ${report.mode}`"
-          :desc="`${report.ts} · ${report.n_sentences} 句 · gold 编辑 ${report.n_gold_edits}`"
+          :desc="reportDesc"
         >
           <template #actions>
             <LTag v-if="report.ablation">
               消融 {{ Object.entries(report.ablation).filter(([, v]) => v === false).map(([k]) => k).join('+') }}
             </LTag>
+            <LTag v-if="report.dataset?.provider_contamination === 'possible'" tone="warn">
+              污染不可排除
+            </LTag>
+            <LTag v-if="report.provider_gaps?.count" tone="warn">缺口 {{ report.provider_gaps.count }} 句</LTag>
+            <LTag v-if="report.smoke_only">仅冒烟</LTag>
           </template>
 
           <div class="overall-row">
@@ -1204,6 +1387,7 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
             <div class="metric"><span class="k">句级门控 F1</span><span class="v">{{ report.overall.gate.f1?.toFixed(3) }}</span></div>
             <div v-if="report.funnel" class="metric"><span class="k">LLM 触达</span><span class="v">{{ pct(report.funnel.llm_reach) }}</span></div>
             <div v-if="report.funnel?.llm_calls != null" class="metric"><span class="k">LLM 调用</span><span class="v">{{ report.funnel.llm_calls }} 次（{{ report.funnel.llm_calls_per_100 }} / 百句）</span></div>
+            <div v-if="report.provider?.latency_ms_p95 != null" class="metric"><span class="k">端点 p95</span><span class="v">{{ report.provider.latency_ms_p95 }}ms</span></div>
           </div>
 
           <h4 class="sec-t">层级归因（级联序；召回份额 = 该层「最先解决」的 gold 编辑占比）</h4>
@@ -1247,7 +1431,38 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
               @update:model-value="compareB = asStr($event)"
             />
             <LButton size="sm" :disabled="!compareA || !compareB" @click="loadCompare">对比</LButton>
+            <LButton
+              size="sm"
+              :loading="matrixLoading"
+              title="当前基准、同 gold 指纹（E5 门）下每臂最新报告并排；provider 臂附增量召回/增量 FP/一致率/p95"
+              @click="runProviderMatrix"
+            >
+              provider 矩阵（C03）
+            </LButton>
           </div>
+          <template v-if="matrixEntries.length">
+            <h4 class="sec-t">provider 矩阵（增量列基于 current 基线的严格键侧文件；无侧文件时列为—）</h4>
+            <LTable :columns="matrixCols" :rows="matrixEntries" row-key="id" compact>
+              <template #col-f_beta="{ row }">{{ fmtNum(row.f_beta) }}</template>
+              <template #col-incremental_recall="{ row }">{{
+                row.baseline ? '—' : row.incremental_recall == null ? '—' : pct(row.incremental_recall)
+              }}</template>
+              <template #col-incremental_fp="{ row }">{{
+                row.baseline || row.incremental_fp == null ? '—' : row.incremental_fp
+              }}</template>
+              <template #col-latency_ms_p95="{ row }">{{
+                row.latency_ms_p95 == null ? '—' : `${row.latency_ms_p95}ms`
+              }}</template>
+              <template #col-consistency="{ row }">{{
+                row.baseline || row.consistency == null ? '—' : pct(row.consistency)
+              }}</template>
+              <template #col-note="{ row }">
+                <LTag v-if="row.baseline" tone="accent">基线</LTag>
+                <LTag v-if="row.contamination === 'possible'" tone="warn">污染不可排除</LTag>
+                <LTag v-if="row.smoke_only">仅冒烟</LTag>
+              </template>
+            </LTable>
+          </template>
           <template v-if="reportA && reportB">
             <h4 class="sec-t">A/B diff（{{ reportA.arm }} vs {{ reportB.arm }}）</h4>
             <LTable :columns="diffCols" :rows="diffRows" compact>

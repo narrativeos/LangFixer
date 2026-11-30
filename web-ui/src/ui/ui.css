@@ -98,6 +98,7 @@ button.l-btn .l-btn-spin {
   box-shadow: var(--shadow-sm);
   font-weight: 500;
 }
+.l-segmented.l-seg-disabled [role='tab'] { opacity: 0.45; cursor: default; }
 
 /* 工具栏(一体式,52px;左右分区,右端放搜索/状态/主题) */
 .l-toolbar {

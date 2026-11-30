@@ -2,8 +2,9 @@
 
 状态：第一批已落地（测试集管理与制备：`datasets/registry/` 封存 + digest 门 +
 版本门 + CI）；第二批已落地（接入端点管理：`gec-providers` crate + api-server
-`/gec/providers*` 路由 + web-ui 进化中心「端点管理」页 N01–N04）；第三批待实施
-（provider 臂接线）。流程验证：`.design-flow/eval-providers/`。
+`/gec/providers*` 路由 + web-ui 进化中心「端点管理」页 N01–N04）；第三批已落地
+（provider 臂接线：多臂同批串行 + 批次级冒烟锁 + 批内授权 / 缺口标注 /
+污染标注 / 原始输出封存 + C03 矩阵）。流程验证：`.design-flow/eval-providers/`。
 定位不变：本地、可定制规则、自学习；**云能力是可选层，不替代、也不被替代**
 （NarrativeOS 规则 6）。本文合并三件事，它们共用同一套量具：
 
@@ -142,7 +143,7 @@
 | 步 | 触点 | 说明 |
 |---|---|---|
 | 4 | `gec-providers` + 一个 adapter | 蜜度先通（分类法已对齐校对通）；身份/实例两层；新端点首跑禁缓存 —— **第二批已落地**：crate + 探测门禁（probe→gate_passed）+ 端点 CRUD + 上下线/删除引用检查 + web-ui N01–N04 |
-| 5 | provider 臂 + 增量指标列 | eval_server + api-server `routes/eval.rs` 透传 |
+| 5 | provider 臂 + 增量指标列 | eval_server + api-server `routes/eval.rs` 透传 —— **第三批已落地**：eval_server 臂解析 `provider:<identity>[@实例]`（E2 双形态执法 / E3 缺口句标注 / 端点指纹缓存键 / 原始输出封存）+ 批次级冒烟锁（`datasets/.eval_smoke_batches.json`）；api-server `/gec/providers/call` 实调路由；web-ui 多臂同批串行 + 实调授权 + 报告/C03 矩阵透传 |
 | 6 | 横向矩阵 + 线上 source 归因看板 | web-ui 进化中心 |
 
 流程批准后再动代码。

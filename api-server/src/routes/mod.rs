@@ -181,6 +181,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/gec/providers/probe",
             axum::routing::post(providers::probe),
         )
+        // provider 臂实调（第三批）：生产熔断/缓存门 + 离线 403 / 未上线 409 / 熔断 503
+        .route("/gec/providers/call", axum::routing::post(providers::call))
         .route(
             "/gec/providers/endpoints/:id/enabled",
             axum::routing::post(providers::set_enabled),

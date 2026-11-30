@@ -3,7 +3,10 @@
 //! 2. E6 门流：探测失败不可上线（409）；样例句实调通过 ⇒ gate 持久化 ⇒ 可上线；
 //!    配置变更 ⇒ gate 与上线态失效；
 //! 3. 离线模式拦截探测（403，不发请求）；
-//! 4. 删除的评测报告引用检查（409，GEC_EVAL_REPORTS_DIR 指向临时档案目录）。
+//! 4. 删除的评测报告引用检查（409，GEC_EVAL_REPORTS_DIR 指向临时档案目录；
+//!    报告 JSON 顶层 "arm" 与旧形 config.arm 都计引用）；
+//! 5. provider 臂实调 /gec/providers/call（第三批：未上线 409 / 离线 403 /
+//!    过门上线后 200 双轨响应；列表响应带 fingerprint 供 eval_server 算缓存键）。
 
 use std::future::IntoFuture;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -134,6 +137,17 @@ async fn get_providers(base: &str) -> Value {
 async fn probe(base: &str, body: Value) -> (reqwest::StatusCode, Value) {
     let r = client()
         .post(format!("{base}/gec/providers/probe"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    (status, r.json().await.unwrap_or(Value::Null))
+}
+
+async fn call(base: &str, body: Value) -> (reqwest::StatusCode, Value) {
+    let r = client()
+        .post(format!("{base}/gec/providers/call"))
         .json(&body)
         .send()
         .await
@@ -297,9 +311,16 @@ async fn delete_blocks_when_referenced_by_eval_reports() {
     let _g = EnvGuard(Some(ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())));
     let reports = unique("reports", "");
     std::fs::create_dir_all(&reports).unwrap();
-    let file = reports.join("r-001.json");
+    // 真实报告 JSON 把臂写在顶层 "arm"，旧形嵌在 config.arm——两份 fixture 都要计引用
+    let file_top = reports.join("r-001.json");
+    let file_cfg = reports.join("r-002.json");
     std::fs::write(
-        &file,
+        &file_top,
+        json!({"ts":"2026-01-01T00:00:00Z","arm":"provider:custom@e1"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &file_cfg,
         json!({"ts":"2026-01-01T00:00:00Z","config":{"arm":"provider:custom@e1"}}).to_string(),
     )
     .unwrap();
@@ -319,9 +340,40 @@ async fn delete_blocks_when_referenced_by_eval_reports() {
         .unwrap();
     assert_eq!(r.status(), 409, "报告仍引用该臂，必须拦住删除");
 
+    // 只剩顶层 arm 形引用 → 仍拦住
+    std::fs::write(
+        &file_cfg,
+        json!({"ts":"2026-01-01T00:00:00Z","config":{"arm":"current"}}).to_string(),
+    )
+    .unwrap();
+    let r = client()
+        .delete(format!("{base}/gec/providers/endpoints/{id}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409, "顶层 arm 单独存在也必须计引用");
+
+    // 只剩 config.arm 旧形引用 → 仍拦住
+    std::fs::write(
+        &file_top,
+        json!({"ts":"2026-01-01T00:00:00Z","arm":"current"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &file_cfg,
+        json!({"ts":"2026-01-01T00:00:00Z","config":{"arm":"provider:custom@e1"}}).to_string(),
+    )
+    .unwrap();
+    let r = client()
+        .delete(format!("{base}/gec/providers/endpoints/{id}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409, "config.arm 旧形单独存在也必须计引用");
+
     // 解除引用后删除放行
     std::fs::write(
-        &file,
+        &file_cfg,
         json!({"ts":"2026-01-01T00:00:00Z","config":{"arm":"current"}}).to_string(),
     )
     .unwrap();
@@ -334,12 +386,8 @@ async fn delete_blocks_when_referenced_by_eval_reports() {
     let view = get_providers(&base).await;
     assert!(view["endpoints"].as_array().unwrap().is_empty());
 
-    // 短形臂 provider:custom 同样按引用计
-    std::fs::write(
-        &file,
-        json!({"config":{"arm":"provider:custom"}}).to_string(),
-    )
-    .unwrap();
+    // 短形臂 provider:custom 同样按引用计（顶层形）
+    std::fs::write(&file_top, json!({"arm":"provider:custom"}).to_string()).unwrap();
     let (_, ep) = upsert(
         &base,
         json!({"id":"e2","identity":"custom","base_url":"http://127.0.0.1:1/api",
@@ -358,4 +406,89 @@ async fn delete_blocks_when_referenced_by_eval_reports() {
     assert_eq!(r.status(), 409);
     let _ = std::fs::remove_dir_all(&reports);
     let _ = &base;
+}
+
+#[tokio::test]
+async fn call_requires_online_and_gate() {
+    let _g = EnvGuard(Some(ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())));
+    let mock = mock_proofread().await;
+    let base = start(&[]).await;
+
+    let (_, ep) = upsert(
+        &base,
+        json!({"id":"c1","identity":"custom","base_url":mock,"compat":custom_compat()}),
+    )
+    .await;
+    let id = ep["id"].as_str().unwrap().to_string();
+
+    // 参数/存在性拦截在上线态之前：空文本 400、端点不存在 404
+    let (s, v) = call(&base, json!({"endpoint_id": id, "text": "   "})).await;
+    assert_eq!(s, 400, "空文本必须 400: {v}");
+    let (s, v) = call(&base, json!({"endpoint_id": "nope", "text": "文本"})).await;
+    assert_eq!(s, 404, "端点不存在必须 404: {v}");
+
+    // 未过 E6 门/未上线 ⇒ 拒实调
+    let (s, v) = call(&base, json!({"endpoint_id": id, "text": "他很好"})).await;
+    assert_eq!(s, 409, "未上线端点必须拒实调: {v}");
+
+    // 过门法同 gate_flow：探测持久化 gate → 上线
+    let (s, rep) = probe(&base, json!({"endpoint_id": id, "sample_text": "他很好"})).await;
+    assert_eq!(s, 200);
+    assert_eq!(rep["can_go_live"], true, "{rep}");
+    let r = client()
+        .post(format!("{base}/gec/providers/endpoints/{id}/enabled"))
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // 实调 200：errors 已转换 + issues 原样封存
+    let (s, v) = call(&base, json!({"endpoint_id": id, "text": "他很好"})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["endpoint_id"], id);
+    assert_eq!(v["identity"], "custom");
+    assert_eq!(v["arm_name"], format!("provider:custom@{id}"));
+    assert!(v["latency_ms"].is_number(), "latency_ms 必须上报: {v}");
+    let fp = v["fingerprint"].as_str().unwrap().to_string();
+    assert!(
+        fp.len() == 12 && fp.chars().all(|c| c.is_ascii_hexdigit()),
+        "fingerprint 须为 12 位 hex: {fp}"
+    );
+    let errors = v["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["lang"], "zh");
+    assert_eq!(errors[0]["error_type"], "spelling");
+    assert_eq!(errors[0]["confidence"], 1.0);
+    assert_eq!(errors[0]["span"], json!([0, 3]), "span 字节坐标直通");
+    assert_eq!(errors[0]["original"], "他");
+    assert_eq!(errors[0]["correction"], "她");
+    assert_eq!(errors[0]["source"], "provider:custom");
+    assert!(errors[0]["message"].as_str().unwrap().contains("spelling"));
+    let issues = v["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1, "ExternalIssue 原样封存");
+    assert_eq!(issues[0]["span"], json!([0, 3]));
+    assert_eq!(issues[0]["src"], "他");
+    assert_eq!(issues[0]["ref"], "她");
+    assert_eq!(issues[0]["type_code"], "spelling");
+
+    // 列表响应端点条目带 fingerprint（eval_server 算缓存键的唯一来源）
+    let view = get_providers(&base).await;
+    assert_eq!(view["endpoints"][0]["fingerprint"].as_str().unwrap(), fp);
+}
+
+#[tokio::test]
+async fn call_blocked_in_offline_mode() {
+    let _g = EnvGuard(Some(ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())));
+    let base = start(&[("GEC_OFFLINE", "1")]).await;
+    let mock = mock_proofread().await;
+    let (_, ep) = upsert(
+        &base,
+        json!({"id":"off2","identity":"custom","base_url":mock,"compat":custom_compat()}),
+    )
+    .await;
+    let id = ep["id"].as_str().unwrap().to_string();
+    let (s, v) = call(&base, json!({"endpoint_id": id, "text": "文本"})).await;
+    assert_eq!(s, 403, "离线模式必须拒实调: {v}");
+    // 离线拦截发生在路由入口，不发请求；runtime 的 BlockedOffline 由单元测试覆盖
 }
