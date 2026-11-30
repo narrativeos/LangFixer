@@ -3,6 +3,9 @@
 //! - `POST /gec/eval/run` — 发起评测任务（转发 `/eval/run`；任务在 Python 侧
 //!   后台执行：设置快照 → 换臂/消融 → 逐句走生产检测路径 → 层级归因计分 →
 //!   报告落盘 `datasets/eval_reports/` → 恢复设置）
+//! - `POST /gec/eval/offline/export` / `POST /gec/eval/offline/ingest` /
+//!   `GET /gec/eval/offline/runs` — 离线臂（文件臂）：任务包导出 / 交付物回收 /
+//!   台账（docs/EVAL_PROVIDERS.md §9）
 //! - `GET /gec/eval/job/:id` — 任务进度（轮询；`status` = pending/running/done/error）
 //! - `GET /gec/eval/reports` — 历史报告列表（含各臂 Fβ / 召回 / LLM 触达率摘要）
 //! - `GET /gec/eval/report/:id` — 报告详情（overall + 层级归因 + 漏斗）
@@ -80,6 +83,21 @@ fn err_response(status: StatusCode, msg: String) -> Response {
 /// mode / ablation / subset / seed / workers / fresh；version 缺省 = registry 当前版）
 pub async fn run(State(_state): State<Arc<AppState>>, body: String) -> Response {
     forward("POST", "/eval/run", Some(&body)).await
+}
+
+/// POST /gec/eval/offline/export — 离线臂任务包导出（docs/EVAL_PROVIDERS.md §9）
+pub async fn offline_export(State(_state): State<Arc<AppState>>, body: String) -> Response {
+    forward("POST", "/eval/offline/export", Some(&body)).await
+}
+
+/// POST /gec/eval/offline/ingest — 离线臂交付物回收解析（原样封存 + 提案落缓存）
+pub async fn offline_ingest(State(_state): State<Arc<AppState>>, body: String) -> Response {
+    forward("POST", "/eval/offline/ingest", Some(&body)).await
+}
+
+/// GET /gec/eval/offline/runs — 离线任务包台账
+pub async fn offline_runs(State(_state): State<Arc<AppState>>) -> Response {
+    forward("GET", "/eval/offline/runs", None).await
 }
 
 /// GET /gec/eval/compare?ids=a,b — 并排对比（版本门 E5：gold 指纹不一致/缺失即 400

@@ -18,6 +18,12 @@
   解析 Word 修订/批注成 Proposal，与在线臂同管道同报告；E6 门以样张解析通过 +
   golden set 试跑替代；免登录样张实测解析可行性已验证（4 类审阅者署名即 w:author，
   修订/批注/rPrChange 格式修订均可提取）。见 docs/EVAL_PROVIDERS.md §9，§8 目录同步补 QKCLAW 条目。
+- **离线测评模式落地（文件臂）**：无 API 厂商接入测评中心——`datasets/offline_arm.py`
+  任务包导出（锁点行+原文 docx，manifest 记 sid↔文本映射）与交付物解析（Word 修订
+  w:ins/w:del 配对成提案，批注理由挂重叠区间，署名→type_map，rPrChange 计数），
+  对不上降级段落级如实标注；ingest 原样封存交付物并换算 UTF-8 字节坐标落进现有缓存
+  管道；新臂 `file:<vendor>` 与端点 `/gec/eval/offline/{export,ingest,runs}`；gold 发新版
+  拒回收（E1 同类门）、同批重导提醒（P01）；端到端 sig13 1000 句严格 P/R/F0.5=1.0。
 
 ### 变更
 

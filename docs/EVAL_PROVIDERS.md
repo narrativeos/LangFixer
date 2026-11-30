@@ -279,3 +279,20 @@ Word 修订与批注的批注版 .docx）。一条臂不走 HTTP，改走「导�
 
 据此 E6 替代门的前半（样张解析通过）已达成；后半（golden set 试跑）待厂商
 稿件留存策略确认后再跑。
+
+### 9.4 落地与端到端验证（2026-11-30）
+
+- 代码触点：`datasets/offline_arm.py`（任务包导出/交付物解析/对齐，纯标准库；
+  `PARSER_VERSION` 入缓存指纹）；`datasets/eval_server.py` 新增
+  `/eval/offline/export`｜`/eval/offline/ingest`｜`/eval/offline/runs` 与臂
+  `file:<vendor>`（回收后走与在线臂同一打分/报告管道；缺样本 = 缺口 run 继续）；
+  api-server 代理 `/gec/eval/offline/*`。台账 `datasets/.eval_offline_runs.json`；
+  交付物原样封存在 `eval_reports/offline/<orun_id>/`。
+- 坐标系：解析器产**字符**坐标；ingest 落缓存时统一换算 **UTF-8 字节**坐标
+  （与生产 gold/生产侧 span 同口径，蜜度 adapter 同源）。
+- E1/E2 同类门在 ingest 落地：gold 已发新版（digest 不符）拒回收（force 除外）；
+  同数据集@digest 已回收再导出 = 已跑过提醒（confirm 除外，P01 口径）。
+- 端到端：sig13 导出 1000 句 → 用 gold 编辑合成交付物（1456 处修订）→
+  ingest（窗口 1000/1000，降级 0，未归属 0）→ `arm=file:qkclaw` 打分：
+  严格 P/R/F0.5 = 1.0/1.0/1.0，缺口 0。真实样张（免登录 zh/en 两份）解析
+  结果见 §9.3；样张里「署名即 w:author、批注理由重叠即挂」在代码路径中同样成立。

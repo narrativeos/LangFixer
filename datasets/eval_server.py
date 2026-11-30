@@ -54,6 +54,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gold_registry as G  # 同目录封存物库：manifest/digest/句id（docs/EVAL_PROVIDERS.md §3）
+import offline_arm as OA  # 离线臂（文件臂）：任务包导出/交付物解析（docs/EVAL_PROVIDERS.md §9）
 
 HERE = Path(__file__).resolve().parent
 # api-server 鉴权凭证（网关锁定后 detect/settings 需要登录态）：传超管密钥的 Bearer。
@@ -65,6 +66,11 @@ CACHE_DIR = REPORTS_DIR / "cache"
 BATCH_FILE = HERE / ".eval_smoke_batches.json"
 # 端点指纹 → 已冒烟通过的 run 标记：provider 新端点首跑强制冒烟（§1 首跑禁缓存同类门）
 SMOKE_FILE = HERE / ".eval_smoke_passed.json"
+# 离线臂（文件臂）：任务包 run 目录 + 台账（docs/EVAL_PROVIDERS.md §9）
+OFFLINE_DIR = REPORTS_DIR / "offline"
+OFFLINE_FILE = HERE / ".eval_offline_runs.json"
+# 文件臂 mode 无语义（不跑级联），导出/运行统一按此归一（mode 是缓存键成员）
+OFFLINE_MODE = "capability"
 # 冒烟档句数（smoke_then_full / smoke_only 未显式给 subset 时的抽样量）
 SMOKE_N = 24
 
@@ -220,6 +226,32 @@ def arm_banned_forms(arm: str, resolved: dict | None) -> list:
     if resolved:
         forms += [f"provider:{resolved['identity']}", resolved["arm_name"]]
     return list(dict.fromkeys(forms))
+
+
+def parse_file_arm(arm):
+    """`file:<vendor>` → vendor；非文件臂返回 None（docs/EVAL_PROVIDERS.md §9）。"""
+    if not arm or not arm.startswith("file:"):
+        return None
+    return arm[len("file:"):] or None
+
+
+def resolve_offline_run(benchmark: str, split, digest: str, vendor: str) -> dict | None:
+    """按 数据集@digest + 厂商 取最新已回收任务包；无则 None（发起前先 export+ingest）。"""
+    picked = None
+    for rid, run in _load_json_map(OFFLINE_FILE).items():
+        if (run.get("benchmark"), run.get("split"), run.get("digest")) != (benchmark, split, digest):
+            continue
+        v = (run.get("vendors") or {}).get(vendor)
+        if v and (picked is None or v["ingested_at"] > picked[1]["ingested_at"]):
+            picked = (rid, v)
+    if picked is None:
+        return None
+    rid, v = picked
+    return {"orun_id": rid, "vendor": vendor, "cache_file": v["cache_file"],
+            "endpoint_fp": v["endpoint_fp"],
+            "summary": {k: v.get(k) for k in ("n_proposals", "downgraded",
+                                              "unattributed", "format_revisions",
+                                              "artifact_sha256", "parser_version")}}
 
 
 def resolve_provider_arm(server: str, arm: str) -> dict:
@@ -687,6 +719,7 @@ def run_eval_job(job: dict, server: str, cfg: dict):
     fresh = bool(cfg.get("fresh"))
     version = cfg.get("version")  # None = registry 当前版
     provider = cfg.get("provider")  # 路由已解析的 provider 端点；None = 非 provider 臂
+    offline = cfg.get("offline")  # 文件臂已回收任务包（export+ingest 完成）；None = 非离线臂
     policy = cfg.get("smoke_policy") or "smoke_then_full"
     batch_id = cfg.get("batch_id")
 
@@ -706,40 +739,44 @@ def run_eval_job(job: dict, server: str, cfg: dict):
         if not items:
             return fail(f"gold 为空（benchmark={benchmark} split={split}）")
 
-        # 1) 设置快照
-        settings = get_settings(server)
-        snapshot = {
-            "llm_model_id": settings.get("llm_model_id", ""),
-            "decision_enabled": settings.get("decision", {}).get("enabled"),
-            "l3_enabled": settings.get("l3", {}).get("enabled"),
-            "knowledge_enabled": settings.get("knowledge_enabled", True),
-        }
-        # 2) 应用目标配置（换臂 + 消融；provider 臂绝不可当 llm_model_id 下发）
-        put_body = {}
-        if arm != "current" and not provider:
-            put_body["llm_model_id"] = arm
-        if ablation:
-            if ablation.get("decision") is False:
-                put_body["decision"] = {"enabled": False}
-            if ablation.get("l3") is False:
-                put_body["l3"] = {"enabled": False}
-            if ablation.get("knowledge") is False:
-                put_body["knowledge_enabled"] = False
-        if put_body:
-            put_settings(server, **put_body)
-        eff = get_settings(server)
-        job["config"] = {
-            "llm_model_id": eff.get("llm_model_id"),
-            "llm_model": eff.get("llm", {}).get("model"),
-            "llm_enabled": eff.get("llm", {}).get("enabled"),
-            "decision_enabled": eff.get("decision", {}).get("enabled"),
-            "l3_enabled": eff.get("l3", {}).get("enabled"),
-            "knowledge_enabled": eff.get("knowledge_enabled", True),
-            "embedding_configured": bool(eff.get("embedding", {}).get("endpoint")),
-            "arm": arm,  # referenced_reports（删除引用检查）靠它认臂
-        }
-        if provider:
-            job["config"]["provider"] = dict(provider)
+        # 1) 设置快照（文件臂不碰服务端设置，也不碰 api-server）
+        if offline:
+            job["config"] = {"arm": arm, "offline": {
+                k: offline[k] for k in ("orun_id", "vendor", "endpoint_fp")}}
+        else:
+            settings = get_settings(server)
+            snapshot = {
+                "llm_model_id": settings.get("llm_model_id", ""),
+                "decision_enabled": settings.get("decision", {}).get("enabled"),
+                "l3_enabled": settings.get("l3", {}).get("enabled"),
+                "knowledge_enabled": settings.get("knowledge_enabled", True),
+            }
+            # 2) 应用目标配置（换臂 + 消融；provider 臂断不可当 llm_model_id 下发）
+            put_body = {}
+            if arm != "current" and not provider:
+                put_body["llm_model_id"] = arm
+            if ablation:
+                if ablation.get("decision") is False:
+                    put_body["decision"] = {"enabled": False}
+                if ablation.get("l3") is False:
+                    put_body["l3"] = {"enabled": False}
+                if ablation.get("knowledge") is False:
+                    put_body["knowledge_enabled"] = False
+            if put_body:
+                put_settings(server, **put_body)
+            eff = get_settings(server)
+            job["config"] = {
+                "llm_model_id": eff.get("llm_model_id"),
+                "llm_model": eff.get("llm", {}).get("model"),
+                "llm_enabled": eff.get("llm", {}).get("enabled"),
+                "decision_enabled": eff.get("decision", {}).get("enabled"),
+                "l3_enabled": eff.get("l3", {}).get("enabled"),
+                "knowledge_enabled": eff.get("knowledge_enabled", True),
+                "embedding_configured": bool(eff.get("embedding", {}).get("endpoint")),
+                "arm": arm,  # referenced_reports（删除引用检查）靠它认臂
+            }
+            if provider:
+                job["config"]["provider"] = dict(provider)
     except G.RegistryError as e:
         return fail(str(e))
     except Exception as e:  # noqa: BLE001
@@ -749,9 +786,10 @@ def run_eval_job(job: dict, server: str, cfg: dict):
                                  "digest": manifest["digest"]}
     job["config"]["scorer"] = scorer
 
-    endpoint_fp = (provider or {}).get("fingerprint") or None
+    endpoint_fp = (provider or {}).get("fingerprint") or (offline or {}).get("endpoint_fp") or None
     cpath = cache_path(benchmark, split, arm_slug(arm), ablation, mode, subset,
                        digest8=G.digest8(manifest["digest"]), endpoint_fp=endpoint_fp)
+    offline_cache = load_cache(Path(offline["cache_file"])) if offline else {}
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     if fresh:
         if cpath.exists():
@@ -762,6 +800,12 @@ def run_eval_job(job: dict, server: str, cfg: dict):
     level = 2 if mode == "funnel" else 1
 
     def one(text: str, cache: dict, path: Path) -> dict:
+        if offline:
+            # 文件臂：不碰网络，只读回收时落盘的封存缓存；缺样本 = 缺口，run 继续
+            rec = offline_cache.get(text)
+            if rec is None:
+                raise ProviderGap("离线臂未回收该句（交付物缺该样本或对齐失败）")
+            return rec
         rec = cache.get(text)
         if rec is not None:
             return rec
@@ -863,14 +907,16 @@ def run_eval_job(job: dict, server: str, cfg: dict):
                 scored_items, results, failed = s_items, s_res, s_failed
                 smoke_only = True
             else:
-                # 冒烟句结果迁入全量缓存：同批冒烟句不二次实调（付费端点成本纪律）
-                have = set(load_cache(cpath))
-                with open(cpath, "a", encoding="utf-8") as f:
-                    for rec in s_res:
-                        if not rec.get("failed") and not rec.get("gap") \
-                                and rec.get("text") not in have:
-                            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                results, failed, _ = run_pass(items, cpath, "full")
+                # 冒烟句结果迁入全量缓存：同批冒烟句不二次实调（付费端点成本纪律）；
+                # 文件臂本就零实调（one 直读封存缓存），无需迁移
+                if not offline:
+                    have = set(load_cache(cpath))
+                    with open(cpath, "a", encoding="utf-8") as f:
+                        for rec in s_res:
+                            if not rec.get("failed") and not rec.get("gap") \
+                                    and rec.get("text") not in have:
+                                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            results, failed, _ = run_pass(items, cpath, "full")
         else:
             results, failed, _ = run_pass(items, cpath, "full")
     except ProviderBlocked as e:
@@ -879,9 +925,11 @@ def run_eval_job(job: dict, server: str, cfg: dict):
         # 4) 恢复设置（无论成败；provider 臂未动过 llm_model_id，也无需恢复）
         try:
             restore = {}
-            if arm != "current" and not provider:
+            if offline:
+                pass  # 文件臂未动任何设置
+            elif arm != "current" and not provider:
                 restore["llm_model_id"] = snapshot["llm_model_id"]
-            if ablation:
+            if ablation and not offline:
                 if ablation.get("decision") is False and snapshot["decision_enabled"]:
                     restore["decision"] = {"enabled": True}
                 if ablation.get("l3") is False and snapshot["l3_enabled"]:
@@ -937,6 +985,8 @@ def run_eval_job(job: dict, server: str, cfg: dict):
                          latency_ms_p50=lat[len(lat) // 2] if lat else None,
                          latency_ms_p95=lat[min(len(lat) - 1, int(len(lat) * 0.95))] if lat else None,
                          smoke_passed=bool(provider)) if provider else None,
+        "offline": dict(offline["summary"], run_id=offline["orun_id"],
+                        vendor=offline["vendor"]) if offline else None,
         "provider_gaps": {"count": len(gap_ids), "sentence_ids": gap_ids},
         "batch_id": batch_id,
         "smoke_policy": policy,
@@ -997,6 +1047,12 @@ def render_markdown(r: dict) -> str:
                      f"冒烟{'通过' if pv.get('smoke_passed') else '未通过'}）")
         if r.get("cache_file"):
             lines.append(f"- 原始输出封存：逐句缓存 {r['cache_file']}（打分器修正只重打分，不回刷）")
+    ofl = r.get("offline")
+    if ofl:
+        lines.append(f"- 离线臂 file:{ofl['vendor']}：任务包 {ofl['run_id']}；解析器 "
+                     f"{ofl['parser_version']}；提案 {ofl['n_proposals']}（降级段落级 "
+                     f"{ofl['downgraded']}，未归属 {ofl['unattributed']}，格式修订 "
+                     f"{ofl['format_revisions']}）；交付物 {ofl['artifact_sha256']}")
     pg = r.get("provider_gaps") or {}
     if pg.get("count"):
         ids = pg.get("sentence_ids") or []
@@ -1125,6 +1181,14 @@ def build_app(server: str | None = None):
                 provider = resolve_provider_arm(server, req.arm)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
+        offline = None
+        vendor = parse_file_arm(req.arm)
+        if vendor is not None:
+            offline = resolve_offline_run(req.benchmark, req.split, manifest["digest"], vendor)
+            if offline is None:
+                raise HTTPException(400, f"文件臂 file:{vendor}：该数据集@digest 尚无已回收交付物"
+                                         "（先 /eval/offline/export 导出任务包，交付后"
+                                         " /eval/offline/ingest 回收解析）")
         banned = manifest.get("arms_banned") or []
         hit = next((f for f in arm_banned_forms(req.arm, provider) if f in banned), None)
         if hit:
@@ -1143,6 +1207,9 @@ def build_app(server: str | None = None):
                 JOBS[job_id] = job
             cfg = req.model_dump()
             cfg["provider"] = provider  # 路由已解析；run_eval_job 据此分流 detect 路径
+            if offline:
+                cfg["offline"] = offline
+                cfg["mode"] = OFFLINE_MODE  # 文件臂 mode 无语义，与 ingest 写的缓存键对齐
             threading.Thread(target=_run_guarded, args=(job, server, cfg),
                            daemon=True).start()
             return {"job_id": job_id, "status": job["status"],
@@ -1152,6 +1219,138 @@ def build_app(server: str | None = None):
             RUN_LOCK.release()
             raise
 
+    # ── 离线臂（文件臂）端点（docs/EVAL_PROVIDERS.md §9）──────────────────────
+
+    class OfflineExportRequest(BaseModel):
+        benchmark: str
+        split: str | None = None
+        version: str | None = None
+        confirm: bool = False  # 已回收过仍再导出 = 另起一批，需显式确认
+
+    @app.post("/eval/offline/export")
+    def offline_export(req: OfflineExportRequest):
+        """任务包导出：gold → task.docx（锚点行+原文）+ task_manifest.json（offset 映射）。"""
+        if req.benchmark not in BENCHMARKS:
+            raise HTTPException(400, f"未知基准: {req.benchmark}（可用: {list(BENCHMARKS)}）")
+        try:
+            items, _spec, manifest = load_gold(req.benchmark, req.split, req.version)
+        except G.RegistryError as e:
+            raise HTTPException(400, f"registry: {e}") from e
+        reg = _load_json_map(OFFLINE_FILE)
+        for rid, run in reg.items():
+            if (run.get("benchmark"), run.get("split"), run.get("digest")) \
+                    != (req.benchmark, req.split, manifest["digest"]):
+                continue
+            if run.get("vendors"):
+                if not req.confirm:
+                    raise HTTPException(409, f"已跑过提醒：数据集@digest 已有已回收任务包 "
+                                             f"{rid}（厂商 {sorted(run['vendors'])}）；同批不改，"
+                                             "重发新任务包 = 另开一批，需 confirm=true")
+                break
+        orun_id = short_id("offline", req.benchmark, str(req.split),
+                           manifest["digest"], now_iso())
+        out_dir = OFFLINE_DIR / orun_id
+        m = OA.export_task_package(items, benchmark=req.benchmark,
+                                   version=manifest["version"], digest=manifest["digest"],
+                                   out_dir=out_dir, sent_id=G.sent_id)
+        reg[orun_id] = {"benchmark": req.benchmark, "split": req.split,
+                        "version": manifest["version"], "digest": manifest["digest"],
+                        "n_samples": m["n_samples"], "exported_at": m["exported_at"],
+                        "dir": str(out_dir), "vendors": {}}
+        _dump_json_map(OFFLINE_FILE, reg)
+        return {"orun_id": orun_id, "n_samples": m["n_samples"],
+                "task_docx": str(out_dir / "task.docx"),
+                "task_manifest": str(out_dir / "task_manifest.json")}
+
+    class OfflineIngestRequest(BaseModel):
+        orun_id: str
+        vendor: str
+        artifact_path: str  # 厂商回传的批注版/修订版 .docx（本地路径）
+        force: bool = False  # gold 已发新版时强行回收（默认拒，E1 同类门）
+
+    @app.post("/eval/offline/ingest")
+    def offline_ingest(req: OfflineIngestRequest):
+        """交付物回收：原样封存 → 解析修订/批注 → 对齐进臂缓存（与在线臂同管道）。"""
+        reg = _load_json_map(OFFLINE_FILE)
+        run = reg.get(req.orun_id)
+        if run is None:
+            raise HTTPException(404, "离线任务包不存在（先 /eval/offline/export）")
+        src = Path(req.artifact_path)
+        if not src.exists():
+            raise HTTPException(400, f"交付物不存在: {src}")
+        if not req.force:
+            try:
+                cur = G.resolve(run["benchmark"], run["version"])
+            except G.RegistryError as e:
+                raise HTTPException(400, f"registry: {e}") from e
+            if cur["digest"] != run["digest"]:
+                raise HTTPException(409, f"E1: {run['benchmark']}@{run['version']} 已发新版"
+                                         "（digest 与任务包不符）；重导任务包或 force=true")
+        data = src.read_bytes()
+        artifact_sha = OA.sha256_bytes(data)
+        run_dir = Path(run["dir"])
+        sealed = run_dir / f"artifact-{arm_slug(req.vendor)}-{artifact_sha.split(':')[-1][:8]}.docx"
+        if not sealed.exists():
+            sealed.write_bytes(data)  # 原样封存，禁后续改写
+        task_manifest = json.loads((run_dir / "task_manifest.json").read_text(encoding="utf-8"))
+        parsed = OA.parse_vendor_docx(data)
+        aligned = OA.align(parsed, task_manifest)
+        fp = OA.offline_fingerprint(run["digest"], artifact_sha)
+        arm = f"file:{req.vendor}"
+        cpath = cache_path(run["benchmark"], run.get("split"), arm_slug(arm), None,
+                           OFFLINE_MODE, None, digest8=G.digest8(run["digest"]),
+                           endpoint_fp=fp)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        n_props = 0
+        with open(cpath, "w", encoding="utf-8") as f:
+            for smp in task_manifest["samples"]:
+                row = aligned["rows"].get(smp["sid"], {"proposals": [], "comments": [],
+                                                       "format_revisions": 0})
+                text = smp["text"]
+                # 解析器产字符坐标 span；生产/gold 打分全程 UTF-8 字节坐标（同蜜度
+                # adapter「回到字节坐标」口径），落缓存前统一换算
+                errors = [{"original": p["original"], "correction": p["correction"],
+                           "span": [len(text[:a].encode("utf-8")) for a in p["span"]],
+                           "source": "provider",
+                           "type": p["type"], "explanation": p["explanation"]}
+                          for p in row["proposals"]]
+                rec = {"text": text, "errors": errors,
+                       "preds": to_pred_edits(errors),
+                       "llm_ran": False, "llm_ms": 0,
+                       "raw": {"comments": row["comments"],
+                               "format_revisions": row["format_revisions"]},
+                       "offline": {"orun_id": req.orun_id, "vendor": req.vendor,
+                                   "artifact_sha256": artifact_sha,
+                                   "downgraded": sum(1 for p in row["proposals"]
+                                                     if not p["located"])},
+                       "ts": now_iso()}
+                n_props += len(row["proposals"])
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        (run_dir / f"aligned-{arm_slug(req.vendor)}.json").write_text(
+            json.dumps({"downgraded": aligned["downgraded"],
+                        "unattributed": aligned["unattributed"],
+                        "anchorless": aligned["anchorless"],
+                        "n_windows": aligned["n_windows"],
+                        "n_samples": aligned["n_samples"]},
+                       ensure_ascii=False, indent=1), encoding="utf-8")
+        run.setdefault("vendors", {})[req.vendor] = {
+            "artifact_sha256": artifact_sha, "sealed": str(sealed),
+            "ingested_at": now_iso(), "cache_file": str(cpath), "endpoint_fp": fp,
+            "parser_version": OA.PARSER_VERSION, "n_proposals": n_props,
+            "downgraded": len(aligned["downgraded"]),
+            "unattributed": len(aligned["unattributed"]),
+            "format_revisions": len(parsed["format_revisions"])}
+        _dump_json_map(OFFLINE_FILE, reg)
+        return {"orun_id": req.orun_id, "vendor": req.vendor,
+                "artifact_sha256": artifact_sha, "n_proposals": n_props,
+                "downgraded": len(aligned["downgraded"]),
+                "unattributed": len(aligned["unattributed"]),
+                "windows": f"{aligned['n_windows']}/{aligned['n_samples']}",
+                "arm": arm}
+
+    @app.get("/eval/offline/runs")
+    def offline_runs():
+        return _load_json_map(OFFLINE_FILE)
 
     @app.get("/eval/job/{job_id}")
     def job_status(job_id: str):

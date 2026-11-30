@@ -166,6 +166,18 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route("/gec/eval/run", axum::routing::post(eval::run))
+        .route(
+            "/gec/eval/offline/export",
+            axum::routing::post(eval::offline_export),
+        )
+        .route(
+            "/gec/eval/offline/ingest",
+            axum::routing::post(eval::offline_ingest),
+        )
+        .route(
+            "/gec/eval/offline/runs",
+            axum::routing::get(eval::offline_runs),
+        )
         .route("/gec/eval/job/:id", axum::routing::get(eval::job))
         .route("/gec/eval/reports", axum::routing::get(eval::reports))
         .route("/gec/eval/compare", axum::routing::get(eval::compare))
