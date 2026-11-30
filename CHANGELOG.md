@@ -16,7 +16,8 @@
 - **离线测评模式（文件臂）落文档**：无 API 审校产品（首个实例 QKCLAW）的测评接入
   协议——任务包导出（含 offset↔docx 映射）→ 人工批量交付 → 交付物原样封存 →
   解析 Word 修订/批注成 Proposal，与在线臂同管道同报告；E6 门以样张解析通过 +
-  golden set 试跑替代。见 docs/EVAL_PROVIDERS.md §9，§8 目录同步补 QKCLAW 条目。
+  golden set 试跑替代；免登录样张实测解析可行性已验证（4 类审阅者署名即 w:author，
+  修订/批注/rPrChange 格式修订均可提取）。见 docs/EVAL_PROVIDERS.md §9，§8 目录同步补 QKCLAW 条目。
 
 ### 变更
 
