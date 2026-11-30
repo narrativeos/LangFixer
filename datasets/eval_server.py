@@ -41,6 +41,7 @@ import json
 import os
 import random
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -48,6 +49,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+import gold_registry as G  # 同目录封存物库：manifest/digest/句id（docs/EVAL_PROVIDERS.md §3）
 
 HERE = Path(__file__).resolve().parent
 # api-server 鉴权凭证（网关锁定后 detect/settings 需要登录态）：传超管密钥的 Bearer。
@@ -84,6 +87,28 @@ def now_iso() -> str:
 def short_id(*parts) -> str:
     h = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
     return h[:10]
+
+
+def _git_commit() -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(HERE.parent), "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() or "unknown"
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def scorer_fingerprint() -> dict:
+    """量具指纹（lm-eval 教训：配置 + 代码 commit 才是复现单位）。
+
+    打分器文件集（eval_server + score_f05）内容 digest + 仓库 commit；报告必带，
+    事后能区分「量具变了」与「被测对象变了」。打分口径本身不变（坐标系纪律）。"""
+    h = hashlib.sha256()
+    for name in ("eval_server.py", "score_f05.py"):
+        p = HERE / name
+        h.update(name.encode() + b"\0")
+        h.update(p.read_bytes() if p.exists() else b"<missing>")
+    return {"digest": "sha256:" + h.hexdigest()[:16], "commit": _git_commit()}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -398,12 +423,18 @@ def score_sentences(sentences, beta=0.5):
 # run 编排：设置快照 → 换臂/消融 → 逐句检测（缓存 + 并发）→ 恢复 → 报告
 # ─────────────────────────────────────────────────────────────────────────────
 
-def load_gold(benchmark: str, split: str | None):
+def load_gold(benchmark: str, split: str | None, version: str | None = None):
+    """gold 读取唯一入口：先经 registry manifest 解析当前/指定版本并做 digest
+    断言（E1：gold 被替换而未发版 → 拒跑，堵 sig15 型事故），再按 split 过滤。"""
     spec = BENCHMARKS[benchmark]
-    items = json.loads((HERE / spec["file"]).read_text(encoding="utf-8"))
+    manifest = G.resolve(benchmark, version)
+    problems = G.verify_digest(manifest)
+    if problems:
+        raise G.RegistryError("；".join(problems))
+    items = G.load_items(G.gold_path_of(manifest))
     if split:
         items = [it for it in items if it.get("split") == split]
-    return items, spec
+    return items, spec, manifest
 
 
 def abl_fp(ablation) -> str:
@@ -420,10 +451,15 @@ def abl_fp(ablation) -> str:
 
 
 def cache_path(benchmark: str, split: str | None, arm: str, ablation, mode: str,
-               subset: int | None = None) -> Path:
+               subset: int | None = None, digest8: str | None = None,
+               endpoint_fp: str | None = None) -> Path:
     # subset 是抽样冒烟档：若与全量共用缓存路径，--fresh 会把正式定版缓存整份清掉
+    # digest8 = gold manifest 短哈希：旧缓存不含 gold 内容，gold 被换后旧缓存照
+    # 命中是 sig15 事故根因；端点指纹为 provider 臂预留（新端点首跑禁缓存的同类门）
     name = (f"{benchmark}" + (f"_{split}" if split else "") + f"_{arm}_{abl_fp(ablation)}_{mode}"
-            + (f"_subset{subset}" if subset else ""))
+            + (f"_subset{subset}" if subset else "")
+            + (f"_{digest8}" if digest8 else "")
+            + (f"_{endpoint_fp}" if endpoint_fp else ""))
     return CACHE_DIR / f"{name}.jsonl"
 
 
@@ -459,14 +495,16 @@ def run_eval_job(job: dict, server: str, cfg: dict):
     seed = cfg.get("seed", 42)
     workers = max(1, min(16, int(cfg.get("workers", 8))))
     fresh = bool(cfg.get("fresh"))
+    version = cfg.get("version")  # None = registry 当前版
 
     def fail(msg: str):
         job["status"] = "error"
         job["error"] = msg
         job["done_at"] = now_iso()
 
+    scorer = scorer_fingerprint()
     try:
-        items, spec = load_gold(benchmark, split)
+        items, spec, manifest = load_gold(benchmark, split, version)
         lang = spec["lang"]
         beta = spec["beta"]
         if subset:
@@ -506,10 +544,17 @@ def run_eval_job(job: dict, server: str, cfg: dict):
             "knowledge_enabled": eff.get("knowledge_enabled", True),
             "embedding_configured": bool(eff.get("embedding", {}).get("endpoint")),
         }
+    except G.RegistryError as e:
+        return fail(str(e))
     except Exception as e:  # noqa: BLE001
         return fail(f"设置应用失败: {e}")
 
-    cpath = cache_path(benchmark, split, arm, ablation, mode, subset)
+    job["config"]["dataset"] = {"name": benchmark, "version": manifest["version"],
+                                 "digest": manifest["digest"]}
+    job["config"]["scorer"] = scorer
+
+    cpath = cache_path(benchmark, split, arm, ablation, mode, subset,
+                       digest8=G.digest8(manifest["digest"]))
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     if fresh:
         if cpath.exists():
@@ -616,6 +661,10 @@ def run_eval_job(job: dict, server: str, cfg: dict):
         "arm": arm,
         "mode": mode,
         "ablation": ablation,
+        "dataset": {"name": benchmark, "version": manifest["version"],
+                     "digest": manifest["digest"],
+                     "n_gold_edits": scored["n_gold_edits"]},
+        "scorer": scorer,
         "config": job.get("config"),
         "sentences": {
             "total": len(items),
@@ -645,6 +694,13 @@ def render_markdown(r: dict) -> str:
         f"- 模式：{r['mode']}"
         + (f"；消融：{json.dumps(r['ablation'], ensure_ascii=False)}" if r.get("ablation") else ""),
     ]
+    ds = r.get("dataset") or {}
+    if ds:
+        lines.append(f"- 数据集：{ds.get('name')}@{ds.get('version')} "
+                     f"digest={G.digest8(ds['digest'])}")
+    sc = r.get("scorer") or {}
+    if sc:
+        lines.append(f"- 量具：{sc.get('digest', '')} @ {sc.get('commit', '')}")
     cfg = r.get("config") or {}
     arm_line = f"- 臂：{r['arm']}"
     if cfg.get("llm_model"):
@@ -704,6 +760,12 @@ JOBS_LOCK = threading.Lock()
 RUN_LOCK = threading.Lock()
 
 
+def _report_path(report_id: str) -> Path:
+    # 允许集须覆盖 id 生成端字符集（含消融指纹的 '+'，见 abl_fp）；
+    # 只剥离不允许字符（防路径穿越），不得整体改写 id，否则消融报告 404
+    return REPORTS_DIR / f"{re.sub(r'[^A-Za-z0-9_.+-]', '', report_id)}.json"
+
+
 def build_app(server: str | None = None):
     from fastapi import FastAPI, HTTPException
     from pydantic import BaseModel
@@ -714,6 +776,7 @@ def build_app(server: str | None = None):
     class RunRequest(BaseModel):
         benchmark: str
         split: str | None = None
+        version: str | None = None  # registry 版本（缺省 = 当前版）
         arm: str = "current"
         mode: str = "capability"  # capability（force_llm）/ funnel（level 2 自然级联）/ rules（level 1 纯规则，无 LLM）
         ablation: dict | None = None  # {"decision": false, "l3": false, "knowledge": false}
@@ -735,6 +798,14 @@ def build_app(server: str | None = None):
             raise HTTPException(400, f"未知 split: {req.split}")
         if req.mode not in ("capability", "funnel", "rules"):
             raise HTTPException(400, "mode 必须是 capability / funnel / rules")
+        # 封存物门：registry 解析（缺版即拒）+ arms_banned 执法（E2）在起线程前完成
+        try:
+            manifest = G.resolve(req.benchmark, req.version)
+        except G.RegistryError as e:
+            raise HTTPException(400, f"registry: {e}")
+        if req.arm in (manifest.get("arms_banned") or []):
+            raise HTTPException(400, f"E2: 臂 {req.arm} 被数据集 "
+                                     f"{req.benchmark}@{manifest['version']} 禁用（arms_banned）")
         if not RUN_LOCK.acquire(blocking=False):
             raise HTTPException(409, "已有评测任务在运行（全局设置互斥）；请等待其完成")
         try:
@@ -748,7 +819,9 @@ def build_app(server: str | None = None):
                 JOBS[job_id] = job
             threading.Thread(target=_run_guarded, args=(job, server, req.model_dump()),
                            daemon=True).start()
-            return {"job_id": job_id, "status": job["status"]}
+            return {"job_id": job_id, "status": job["status"],
+                    "dataset": {"name": req.benchmark, "version": manifest["version"],
+                                "digest": manifest["digest"]}}
         except BaseException:
             RUN_LOCK.release()
             raise
@@ -775,6 +848,11 @@ def build_app(server: str | None = None):
                     "ablation": r.get("ablation"),
                     "n_sentences": r.get("n_sentences"),
                     "n_gold_edits": r.get("n_gold_edits"),
+                    "version": (r.get("dataset") or {}).get("version"),
+                    "digest": (r.get("dataset") or {}).get("digest"),
+                    "superseded_by": (
+                        G.superseded_by(r["benchmark"], r["dataset"]["digest"])
+                        if (r.get("dataset") or {}).get("digest") else None),
                     "f_beta": r.get("overall", {}).get("f_beta"),
                     "p_strict": r.get("overall", {}).get("p_strict"),
                     "r_strict": r.get("overall", {}).get("r_strict"),
@@ -786,12 +864,41 @@ def build_app(server: str | None = None):
 
     @app.get("/eval/report/{report_id}")
     def report(report_id: str):
-        # 允许集须覆盖 id 生成端字符集（含消融指纹的 '+'，见 abl_fp）；
-        # 只剥离不允许字符（防路径穿越），不得整体改写 id，否则消融报告 404
-        p = REPORTS_DIR / f"{re.sub(r'[^A-Za-z0-9_.+-]', '', report_id)}.json"
+        p = _report_path(report_id)
         if not p.exists():
             raise HTTPException(404, f"报告不存在: {report_id}")
         return json.loads(p.read_text(encoding="utf-8"))
+
+    @app.get("/eval/compare")
+    def compare(ids: str):
+        # 版本门（E5/C02）：任一报告缺 gold 指纹或指纹不一致 → 拒并排
+        parts = [s.strip() for s in ids.split(",") if s.strip()]
+        if len(parts) < 2:
+            raise HTTPException(400, "ids 需逗号分隔的至少 2 个报告 id")
+        reps = []
+        for rid in parts:
+            p = _report_path(rid)
+            if not p.exists():
+                raise HTTPException(404, f"报告不存在: {rid}")
+            reps.append(json.loads(p.read_text(encoding="utf-8")))
+        fp = [(r.get("id"), (r.get("dataset") or {}).get("digest")) for r in reps]
+        lack = [i for i, d in fp if not d]
+        if lack:
+            raise HTTPException(400, f"E5: 报告缺 gold 指纹，无法确认同版本: {lack}")
+        uniq = {d for _, d in fp}
+        if len(uniq) > 1:
+            raise HTTPException(400, "E5: gold digest 不一致，跨版本拒绝并排: "
+                                     + json.dumps(dict(fp), ensure_ascii=False))
+        return {"comparable": True, "digest": uniq.pop(),
+                "reports": [{"id": r["id"], "benchmark": r["benchmark"],
+                             "split": r.get("split"), "arm": r["arm"], "mode": r["mode"],
+                             "version": r["dataset"].get("version"),
+                             "digest": r["dataset"]["digest"],
+                             "n_gold_edits": r["dataset"].get("n_gold_edits"),
+                             "f_beta": r.get("overall", {}).get("f_beta"),
+                             "p_strict": r.get("overall", {}).get("p_strict"),
+                             "r_strict": r.get("overall", {}).get("r_strict")}
+                            for r in reps]}
 
     return app
 
@@ -872,6 +979,39 @@ def selftest():
     assert r["funnel"]["llm_reach"] == 0.5, r["funnel"]
     assert r["funnel"]["cumulative"][-1]["rate"] == 1.0, r["funnel"]["cumulative"]
     assert r["funnel"]["cumulative"][0]["rate"] == 0.5  # 仅规则解决编辑 1
+    # registry 迷你断言：纯函数 + tempfile，**不得**读写 datasets/registry/
+    import tempfile
+    g_items = [{"split": "t", "src": "他作天很冷",
+                "edits": [{"op": "S", "src": "作", "ref": "做", "span": [1, 4]}]},
+               {"split": "t2", "src": "无误句", "edits": []}]
+    d1 = G.digest_of(g_items)
+    assert d1 == G.digest_of(json.loads(json.dumps(g_items, ensure_ascii=False)))  # 稳定
+    assert G.digest8(d1) == d1.split(":")[1][:8] and len(G.digest8(d1)) == 8  # 缓存键短哈希
+    assert G.splits_of(g_items) == ["t", "t2"]
+    with tempfile.TemporaryDirectory() as td:
+        gp = Path(td) / "g.json"
+        gp.write_text(json.dumps(g_items, ensure_ascii=False), encoding="utf-8")
+        m = {"name": "t", "version": "v1", "gold_file": str(gp), "digest": d1,
+             **G.counts_of(g_items)}
+        assert G.verify_digest(m) == [], G.verify_digest(m)
+        tam = json.loads(json.dumps(g_items))
+        tam[0]["edits"][0]["ref"] = "坐"  # 篡改 gold：digest 必须拒绝（E1）
+        gp.write_text(json.dumps(tam, ensure_ascii=False), encoding="utf-8")
+        probs = G.verify_digest(m)
+        assert len(probs) == 1 and "digest 不符" in probs[0], probs
+    ids_a = G.build_ids(g_items)
+    revised = json.loads(json.dumps(g_items))
+    revised[0]["edits"][0]["ref"] = "坐"  # 同句改标注 → 修订（id 不变、编辑哈希变）
+    ids_b = G.build_ids([revised[0], {"split": "t", "src": "这是新增句", "edits": []},
+                         revised[1]])
+    dd = G.diff_ids(ids_a, ids_b)
+    assert dd["n_added"] == 1 and dd["n_changed"] == 1 and dd["n_removed"] == 0, dd
+    assert G.sent_id(g_items[0]["src"]) in dd["changed"]  # 同句改标注 = 修订
+    assert G.sent_id("x") == G.sent_id("x") and G.sent_id("x") != G.sent_id("y")
+    cp = cache_path("mucgec", "dev", "current", None, "capability", None, digest8="deadbeef")
+    assert cp.name == "mucgec_dev_current_none_capability_deadbeef.jsonl", cp.name
+    sf = scorer_fingerprint()
+    assert sf["digest"].startswith("sha256:") and isinstance(sf["commit"], str), sf
     md = render_markdown({
         "id": "t", "benchmark": "mucgec", "split": "dev", "lang": "zh", "beta": 0.5,
         "arm": "cec3", "mode": "capability", "ablation": None,

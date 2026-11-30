@@ -20,7 +20,9 @@ import eval_server as ev
 
 def repair_cache(bench: str) -> int:
     """删除 capability 缓存里 LLM 缺席的记录，让本次重跑只补这些句子。"""
-    p = ev.cache_path(bench, None, "current", None, "capability")
+    # 缓存键含 gold digest 短哈希（sig15 事故堵点），须按 registry 当前版对齐
+    digest8 = ev.G.digest8(ev.G.resolve(bench)["digest"])
+    p = ev.cache_path(bench, None, "current", None, "capability", digest8=digest8)
     if not p.exists():
         return 0
     lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
