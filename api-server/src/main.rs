@@ -76,10 +76,10 @@ async fn main() {
         );
     } else if !gateway.enabled
         && !gateway.login_gate
-        && !(host == "localhost"
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback()))
+        && host != "localhost"
+        && !host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
     {
         // fail-closed（2026-11 安全修复）：单机直通 + 非回环监听就是曾把管理面
         // 匿名敞开的错误组合，拒绝启动而不是 WARN。
