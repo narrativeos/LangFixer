@@ -13,11 +13,12 @@
 //! 不可达时全部端点返回 503（不阻断检测主链路）。闭环定位见 `EVOLUTION.md`：
 //! 测评中心是「检测 → 反思 → 训练 → 测试」的测试环节 + 层级贡献测量基础设施。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
@@ -75,10 +76,17 @@ fn err_response(status: StatusCode, msg: String) -> Response {
     (status, Json(serde_json::json!({ "error": msg }))).into_response()
 }
 
-/// POST /gec/eval/run — 发起评测（请求体透传：benchmark / split / arm / mode /
-/// ablation / subset / seed / workers / fresh）
+/// POST /gec/eval/run — 发起评测（请求体透传：benchmark / split / version / arm /
+/// mode / ablation / subset / seed / workers / fresh；version 缺省 = registry 当前版）
 pub async fn run(State(_state): State<Arc<AppState>>, body: String) -> Response {
     forward("POST", "/eval/run", Some(&body)).await
+}
+
+/// GET /gec/eval/compare?ids=a,b — 并排对比（版本门 E5：gold 指纹不一致/缺失即 400
+/// 拒绝；id 字符集为 [A-Za-z0-9_.+-,]，无需再转义）
+pub async fn compare(Query(q): Query<HashMap<String, String>>) -> Response {
+    let ids = q.get("ids").cloned().unwrap_or_default();
+    forward("GET", &format!("/eval/compare?ids={ids}"), None).await
 }
 
 /// GET /gec/eval/job/:id — 任务进度
