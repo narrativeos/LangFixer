@@ -9,7 +9,7 @@
 //! 契约姿态：sidecar 只回**数字与口径**，不回判断文案；owner=langfixer 的 id
 //! 绝不上 wire，findings 由宿主自身生成。
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::config::StudioConfig;
 
@@ -148,8 +148,7 @@ mod tests {
 
     #[test]
     fn host_registry_has_no_duplicate_ids() {
-        let ids: std::collections::HashSet<&str> =
-            HOST_METRICS.iter().map(|(id, _)| *id).collect();
+        let ids: std::collections::HashSet<&str> = HOST_METRICS.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids.len(), HOST_METRICS.len(), "登记表存在重复 id");
     }
 
