@@ -7,6 +7,7 @@ import type {
   ApplyReport,
   AttributionResult,
   CategoryInfo,
+  ChannelRunResponse,
   CustomWord,
   DecisionTableMeta,
   DecisionTableView,
@@ -41,6 +42,7 @@ import type {
   PackSummary,
   ParsedDocPreview,
   ProbeResponse,
+  ProviderChannelSettings,
   ProviderEndpointView,
   ProviderUpsertRequest,
   ProvidersView,
@@ -1929,6 +1931,41 @@ export const api = {
     if (inTauri) return Promise.reject(new Error('端点管理暂不在桌面端提供'))
     return http
       .delete<{ deleted: string }>(`/gec/providers/endpoints/${encodeURIComponent(id)}`)
+      .then((r) => r.data)
+      .catch(rethrowApiError)
+  },
+
+  // ─── 生产外部审校渠道（第五批，画布 provider-workflow；桌面端不随包分发） ───
+
+  /** GET /gec/providers/channel — 渠道设置段 */
+  providersChannelGet(): Promise<ProviderChannelSettings> {
+    if (inTauri) return Promise.reject(new Error('外部审校渠道暂不在桌面端提供'))
+    return http
+      .get<ProviderChannelSettings>('/gec/providers/channel')
+      .then((r) => r.data)
+      .catch(rethrowApiError)
+  },
+
+  /** PUT /gec/providers/channel — 渠道设置写入（非法枚举/未知实例 → 400） */
+  providersChannelSet(payload: ProviderChannelSettings): Promise<ProviderChannelSettings> {
+    if (inTauri) return Promise.reject(new Error('外部审校渠道暂不在桌面端提供'))
+    return http
+      .put<ProviderChannelSettings>('/gec/providers/channel', payload)
+      .then((r) => r.data)
+      .catch(rethrowApiError)
+  },
+
+  /** POST /gec/providers/channel — 后台渐进合并执行（detect 成功后发起；
+   *  离线 403 / 未启用未上线 409；成功返回已融合结果 + 缺口标注） */
+  providersChannelRun(payload: {
+    lang: string
+    text: string
+    local_errors: ErrorItem[]
+    gray_spans?: [number, number][]
+  }): Promise<ChannelRunResponse> {
+    if (inTauri) return Promise.reject(new Error('外部审校渠道暂不在桌面端提供'))
+    return http
+      .post<ChannelRunResponse>('/gec/providers/channel', payload, { timeout: 120_000 })
       .then((r) => r.data)
       .catch(rethrowApiError)
   },

@@ -2214,3 +2214,50 @@ export interface ObservabilitySourcesResponse {
   rows: ObservabilitySourceRow[]
 }
 
+// ─── 生产外部审校渠道（第五批，画布 provider-workflow） ───
+
+/** GET/PUT /gec/providers/channel 设置段（routes/provider_channel.rs） */
+export interface ProviderChannelSettings {
+  enabled: boolean
+  /** 渠道形态：全文平级 / 灰区分流位 / 两者并存 */
+  form: 'parallel' | 'fallback' | 'both'
+  /** 勾选的端点实例 id（未上线实例会被服务端点名跳过） */
+  endpoints: string[]
+  /** 融合策略（C02） */
+  strategy: 'suggest' | 'consensus' | 'gray_fill'
+  /** 兜底位分流（C03） */
+  fallback_mode: 'llm_backfill' | 'dual' | 'provider_first'
+  llm_sample_pct: number
+  per_doc_limit: number
+  daily_budget: number
+  cache: boolean
+}
+
+export interface ChannelGapRow {
+  /** 全文字节 span */
+  span: [number, number]
+  reason: string
+}
+
+export interface ChannelEndpointUsed {
+  identity: string
+  endpoint_id: string
+  fingerprint: string
+  arm_name: string
+}
+
+/** POST /gec/providers/channel 响应：merged 已含共识；gaps 是「继续+标注」的缺口句 */
+export interface ChannelRunResponse {
+  merged: ErrorItem[]
+  provider_only: number
+  consensus: number
+  gaps: ChannelGapRow[]
+  truncated: number
+  breaker_open: boolean
+  sent: number
+  endpoints: ChannelEndpointUsed[]
+  latency_ms: number
+  fallback_mode: string
+  notes: string[]
+}
+

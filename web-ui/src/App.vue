@@ -16,6 +16,7 @@ import MediaWorkspace from './components/MediaWorkspace.vue'
 import DocJobsPanel from './components/DocJobsPanel.vue'
 import LearningPanel from './components/LearningPanel.vue'
 import OnboardingDialog from './components/OnboardingDialog.vue'
+import ChannelConfirmDialog from './components/ChannelConfirmDialog.vue'
 import AccessPanel from './components/AccessPanel.vue'
 import TokenGate from './components/TokenGate.vue'
 import InviteGate from './components/InviteGate.vue'
@@ -525,6 +526,8 @@ if (isTauri) api.setWindowTheme(isDark.value)
   </div>
 
   <OnboardingDialog v-if="showOnboarding && showApp" :visible="true" @done="finishOnboarding" />
+  <!-- P01 按批实调授权（可见性绑 store.channel.confirmDocKey，组件内部派生） -->
+  <ChannelConfirmDialog v-if="showApp" />
 </template>
 
 <style scoped>

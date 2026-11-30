@@ -22,7 +22,16 @@ import { toast } from '../ui/toast'
 import { api, isTauri } from '../api/client'
 import { useGecStore } from '../stores/gec'
 import type { LColumn } from '../ui'
-import type { AppSettings, DepStatus, L3FlywheelStatus, ModelView, SettingsTestResult, SettingsTestTarget } from '../types'
+import type {
+  AppSettings,
+  DepStatus,
+  L3FlywheelStatus,
+  ModelView,
+  ProviderChannelSettings,
+  ProviderEndpointView,
+  SettingsTestResult,
+  SettingsTestTarget,
+} from '../types'
 
 const store = useGecStore()
 
@@ -294,6 +303,87 @@ const l3ThresholdNum = numRef(l3Threshold)
 const decisionTimeoutNum = numRef(decisionTimeout)
 const decisionThresholdNum = numRef(decisionThreshold)
 
+// ── 外部审校渠道（第五批 provider-workflow）：独立设置段，保存走
+// PUT /gec/providers/channel，不搭底部「保存设置」（那是 PUT /gec/settings）；
+// 工作台普通用户可用，以 caps.proofreading 门控，不要求 ops 解锁 ──
+const channelDraft = ref<ProviderChannelSettings | null>(null)
+const channelEndpoints = ref<ProviderEndpointView[]>([])
+const channelSaving = ref(false)
+const channelSavedMsg = ref('')
+const channelError = ref('')
+
+const channelFormOptions: { value: ProviderChannelSettings['form']; label: string }[] = [
+  { value: 'parallel', label: '全文平级（每句都送）' },
+  { value: 'fallback', label: '灰区分流（只送灰区句）' },
+  { value: 'both', label: '两者并存' },
+]
+const channelStrategyOptions: { value: ProviderChannelSettings['strategy']; label: string }[] = [
+  { value: 'suggest', label: '仅建议（独报只入列，不自动替换）' },
+  { value: 'consensus', label: '共识加强（命中已有行只提升共识）' },
+  { value: 'gray_fill', label: '灰区补位（只补灰区句的缺失）' },
+]
+const channelFallbackOptions: { value: ProviderChannelSettings['fallback_mode']; label: string }[] = [
+  { value: 'llm_backfill', label: 'LLM 兜底最后（端点优先进兜底位）' },
+  { value: 'dual', label: '双通道（按采样% LLM ∥ 端点）' },
+  { value: 'provider_first', label: '端点优先（LLM 只补端点不可用）' },
+]
+
+/** 渠道草稿里的数字字段：原生 number 输入永远回 string，同 numRef 包一层 */
+function channelNum(key: 'llm_sample_pct' | 'per_doc_limit' | 'daily_budget') {
+  return computed({
+    get: () => String(channelDraft.value?.[key] ?? 0),
+    set: (v: string) => {
+      const n = Number(v)
+      if (channelDraft.value && v !== '' && Number.isFinite(n)) channelDraft.value[key] = n
+    },
+  })
+}
+const channelSamplePct = channelNum('llm_sample_pct')
+const channelPerDoc = channelNum('per_doc_limit')
+const channelDailyBudget = channelNum('daily_budget')
+
+function toggleChannelEndpoint(id: string, on: boolean) {
+  const d = channelDraft.value
+  if (!d) return
+  d.endpoints = on ? [...new Set([...d.endpoints, id])] : d.endpoints.filter((x) => x !== id)
+}
+
+async function loadChannel() {
+  if (isTauri) return // 渠道执行面只在 Web 形态提供（桌面端不外呼）
+  channelError.value = ''
+  try {
+    channelDraft.value = await api.providersChannelGet()
+  } catch (e) {
+    channelDraft.value = null
+    channelError.value = errMsg(e)
+    return
+  }
+  // 端点清单只用于勾选展示；拉不到不阻断设置（退化为裸 id 列表）
+  try {
+    channelEndpoints.value = (await api.providersList()).endpoints
+  } catch {
+    channelEndpoints.value = []
+  }
+}
+
+async function saveChannel() {
+  const d = channelDraft.value
+  if (!d || channelSaving.value) return
+  channelSaving.value = true
+  channelSavedMsg.value = ''
+  channelError.value = ''
+  try {
+    channelDraft.value = await api.providersChannelSet(d)
+    // 同步工作台懒加载缓存：下一批检测的渠道钩子立即用新设置
+    store.channel.settings = channelDraft.value
+    channelSavedMsg.value = '已保存，下一批检测即生效'
+  } catch (e) {
+    channelError.value = errMsg(e)
+  } finally {
+    channelSaving.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -501,6 +591,7 @@ onMounted(() => {
   // Web 端 / 桌面端均加载设置：桌面端走 Tauri 命令（设置文件 > 环境变量 > 内置默认）
   load()
   void refreshDeps()
+  void loadChannel()
 })
 
 // ── 「启用决策层」开关：切换即自动保存（即时生效 + 持久化），状态条 ② 随之同步 ──
@@ -1286,6 +1377,91 @@ function setProfileCefr(v: string | number) {
       </div>
     </LSection>
 
+    <!-- 外部审校渠道（第五批）：本地级联仍是第一优先，渠道只后台补充并标注缺口 -->
+    <LSection
+      v-if="store.caps.proofreading && !isTauri"
+      id="set-channel"
+      class="settings-card"
+      title="外部审校渠道"
+      desc="第三方校对端点后台补充：本地结果照常先出，外部回包后服务端融合；独报行永不自动替换"
+    >
+      <template #actions>
+        <LTag :tone="channelDraft?.enabled ? 'ok' : 'neutral'">{{ channelDraft?.enabled ? '开启' : '关闭' }}</LTag>
+      </template>
+      <template v-if="channelDraft">
+        <div class="field">
+          <span class="field__label">启用渠道</span>
+          <div class="field__ctl">
+            <LSwitch v-model="channelDraft.enabled" aria-label="启用外部审校渠道" />
+            <span class="sub">关闭后检测完全不外呼（本地链路零影响）；首次实调前会按批弹窗征求授权</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">渠道形态</span>
+          <div class="field__ctl">
+            <LSelect v-model="channelDraft.form" :options="channelFormOptions" />
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">端点勾选</span>
+          <div class="field__ctl field__ctl--checks">
+            <span v-for="ep in channelEndpoints" :key="ep.id" class="channel-ep-row">
+              <LCheckbox
+                :model-value="channelDraft.endpoints.includes(ep.id)"
+                :disabled="!ep.gate_passed || !ep.enabled"
+                :label="ep.identity + '@' + ep.id + '（臂 ' + ep.arm_name + '）'"
+                @update:model-value="(v: boolean) => toggleChannelEndpoint(ep.id, v)"
+              />
+              <LTag v-if="!ep.gate_passed" tone="warn">未过 E6 探测门，不可勾</LTag>
+              <LTag v-else-if="!ep.enabled" tone="neutral">未启用</LTag>
+            </span>
+            <span v-if="channelEndpoints.length === 0" class="sub">尚未注册端点实例：到进化中心「端点」页注册并过探测后再勾</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">融合策略</span>
+          <div class="field__ctl">
+            <LSelect v-model="channelDraft.strategy" :options="channelStrategyOptions" />
+            <span class="hint hint--block">重叠句服务端始终本地优先并标共识（also_found_by）；此策略只管外部独报句的去向</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">兜底位分流</span>
+          <div class="field__ctl">
+            <LSelect v-model="channelDraft.fallback_mode" :options="channelFallbackOptions" />
+            <input v-model="channelSamplePct" class="l-input w-120" type="number" min="0" max="100" />
+            <span class="sub">% · dual 模式按采样在 LLM ∥ 端点间分流</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">护栏</span>
+          <div class="field__ctl">
+            <input v-model="channelPerDoc" class="l-input w-120" type="number" min="1" />
+            <span class="sub">句 · 每文档实调上限（超出部分标注缺口）</span>
+            <input v-model="channelDailyBudget" class="l-input w-120" type="number" min="1" />
+            <span class="sub">句 · 日预算（熔断后当日自动降级）</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">结果缓存</span>
+          <div class="field__ctl">
+            <LSwitch v-model="channelDraft.cache" aria-label="缓存外部调用结果" />
+            <span class="sub">同句 × 同端点配置指纹命中即复用，重跑不重复计费；新端点首跑始终实调</span>
+          </div>
+        </div>
+        <div class="actions">
+          <LButton variant="primary" :loading="channelSaving" @click="saveChannel">保存渠道设置</LButton>
+          <span v-if="channelSavedMsg" class="saved">{{ channelSavedMsg }}</span>
+          <span v-else-if="channelError" class="apply-err">{{ channelError }}</span>
+        </div>
+        <div class="hint">
+          灰区分流（fallback）形态的 gray_spans 数据源后续批接入：当前该形态不外呼并在横幅说明原因。
+          勾选了未上线实例会被服务端点名跳过（不静默）；熔断/预算耗尽时只降级不 abort，缺口句在列表横幅标注。
+        </div>
+      </template>
+      <div v-else class="hint">{{ channelError ? `渠道设置加载失败：${channelError}` : '渠道设置加载中…' }}</div>
+    </LSection>
+
     <LSection id="set-llm" class="settings-card" title="AI 复查（LLM）" desc="OpenAI 兼容接口，用于智能复核与讲解 / 练习生成">
       <template #actions>
         <LTag :tone="llmEnabled ? 'ok' : 'neutral'">{{ llmEnabled ? '已配置' : '未配置' }}</LTag>
@@ -1776,6 +1952,11 @@ function setProfileCefr(v: string | number) {
 .dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
 .dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
+.channel-ep-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .spin {
   width: var(--space-3); height: var(--space-3); flex: none; display: inline-block;
   border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
