@@ -156,6 +156,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <div class="nav-links">
       <a href="#features">特性</a>
       <a href="#positioning">产品定位</a>
+      <a href="#open-source">开源</a>
       <a href="/app/">在线体验</a>
       <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">下载</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
@@ -183,7 +184,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     把纠错做成教学
     <span class="pill">中文</span><span class="pill">英文</span><span class="pill">日文</span>
     <span class="pill">ZEN 决策表归因</span><span class="pill">CEFR A1–C2 分级</span>
-    <span class="pill">FSRS 间隔复习</span><span class="pill">Tauri 2 离线桌面</span><span class="pill">Docker 自部署</span>
+    <span class="pill">FSRS 间隔复习</span><span class="pill">Tauri 2 离线桌面</span><span class="pill">Docker 自部署</span><span class="pill">Apache-2.0 可商用</span>
   </div>
 </div>
 
@@ -273,6 +274,29 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         <li>同时<b>公共数据集逐步迭代升级</b>,基础模型逐渐变好;今天是边界,明天就不是了。</li>
       </ul>
     </div>
+  </div>
+</section>
+
+<section id="open-source" class="dark">
+  <div class="wrap">
+    <p class="eyebrow">免费开源 · Apache-2.0</p>
+    <h2>别把它只当成一个软件——把它放在第三方校对前面。</h2>
+    <p class="lede">LangFixer 以 Apache-2.0 发布:许可费为零,商用、修改、二次分发都免费,服务可整栈部署进自己机房。这个许可同时留出了一种架构位置——把它当作开源校对<b>中间件</b>铺在第一层,把方正、觅度这类第三方校对服务放在它身后,作为可插拔、可替换的第二层。</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>第一层免费,第二层按笔花</h3>
+        <p>错别字、标点排版、时间格式这类高频机械错误,由本地规则层零成本先行拦下;真正拿不准的灰区文本才交给云端臂——云端臂(按签约计费的第三方 API、自配端点的 LLM)是有成本的,贵的那一层只该用在该用的地方。</p>
+      </div>
+      <div class="card reveal">
+        <h3>云端发现,本地学会</h3>
+        <p>只有第三方或 LLM 臂命中、且被用户反复采纳的错误,会沉淀为本地词表与规则候选——下次同类错误直接在第一层拦截。自学习飞轮同样作用于云依赖:用得越久,该花的调用越少。</p>
+      </div>
+      <div class="card reveal">
+        <h3>厂商随时可换,底座留在手里</h3>
+        <p>第三方校对在 LangFixer 里是插拔式的「臂」:测评中心用公开金集对比召回、误报、延迟与每万字成本,再决定换臂或减臂。厂商改价、停服、换模型都不伤底座——规则层、评测与私域数据始终在你自己手里。</p>
+      </div>
+    </div>
+    <p class="lede">坦诚相告:本地规则层不宣称全量检测——中间件不是取代第二层,而是让第二层专接第一层漏下的;接住之后,再沉淀进第一层。钱花在刀刃上,能力沉在自己家。</p>
   </div>
 </section>
 

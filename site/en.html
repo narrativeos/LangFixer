@@ -156,6 +156,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <div class="nav-links">
       <a href="#features">Features</a>
       <a href="#positioning">Positioning</a>
+      <a href="#open-source">Open source</a>
       <a href="/app/">Try online</a>
       <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">Download</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
@@ -183,7 +184,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     Grammar checking that teaches
     <span class="pill">Chinese</span><span class="pill">English</span><span class="pill">Japanese</span>
     <span class="pill">ZEN decision-table attribution</span><span class="pill">CEFR A1–C2 levels</span>
-    <span class="pill">FSRS spaced repetition</span><span class="pill">Tauri 2 offline desktop</span><span class="pill">Docker self-hosting</span>
+    <span class="pill">FSRS spaced repetition</span><span class="pill">Tauri 2 offline desktop</span><span class="pill">Docker self-hosting</span><span class="pill">Apache-2.0 · free for commercial use</span>
   </div>
 </div>
 
@@ -268,6 +269,29 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         <li>It is <b>not a style editor</b> — it corrects errors, it does not rewrite or polish your content.</li>
       </ul>
     </div>
+  </div>
+</section>
+
+<section id="open-source" class="dark">
+  <div class="wrap">
+    <p class="eyebrow">Free &amp; open source · Apache-2.0</p>
+    <h2>Don't just install it — put it in front of your third-party proofreader.</h2>
+    <p class="lede">LangFixer ships under Apache-2.0: zero licensing cost, free for commercial use, modification and redistribution, and the whole stack self-hosts on your own servers. The license also enables an architectural position — run LangFixer as open-source proofreading <b>middleware</b>, the first layer, with third-party proofreading services behind it as a pluggable, switchable second layer.</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>Layer one is free; layer two is metered</h3>
+        <p>High-frequency mechanical errors — typos, punctuation, formatting — are caught first by the local rule layer at zero cost. Only genuinely ambiguous text reaches the cloud arms, and every cloud call (a metered third-party API or a self-configured LLM endpoint) has a price: the expensive layer should be used where it counts.</p>
+      </div>
+      <div class="card reveal">
+        <h3>The cloud discovers; local learns</h3>
+        <p>Errors caught only by a third-party or LLM arm, and repeatedly accepted by users, sink into local lexicon and rule candidates — the next occurrence is intercepted by layer one. The self-learning flywheel shrinks cloud dependency itself: the longer you use it, the fewer metered calls you need.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Switchable vendor, permanent base</h3>
+        <p>Third-party proofreading services are pluggable “arms” behind one open-source engine: the built-in evaluation center compares recall, false positives, latency and per-10k-character cost on public gold data before you switch or drop an arm. Vendor price hikes or outages never strand you — the rules, the benchmarks and your private data stay yours.</p>
+      </div>
+    </div>
+    <p class="lede">Honest note: the local rule layer never claims full detection — the middleware doesn't replace layer two; it makes layer two catch exactly what layer one missed, and that learning then flows back down. Money goes where it matters; capability accumulates at home.</p>
   </div>
 </section>
 
