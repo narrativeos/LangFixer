@@ -250,7 +250,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       </div>
       <div class="card reveal">
         <h3>本地私域</h3>
-        <p>桌面端完全离线,服务器形态自部署;规则层与特征模型跑在自己的机器上,文本只在显式配置了 LLM 端点时才外送复查。网关形态的日志与保留策略以「不记录用户文本」为红线。</p>
+        <p>桌面端完全离线,服务器形态自部署;规则层与特征模型跑在自己的机器上,文本只在显式配置了 LLM 端点时才外送复查。公网在线版只是小流量体验入口,提交的文本会有记录;日志与保留策略真正握在自己手里的,是自部署形态。</p>
       </div>
     </div>
   </div>
@@ -312,7 +312,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <div class="dl-grid">
       <div class="dl reveal">
         <h3>在线版</h3>
-        <p class="os">浏览器打开,无需安装</p>
+        <p class="os">浏览器打开,无需安装 · 体验通道:提交内容会记录</p>
         <ul>
           <li><a class="dl-a" href="/app/">打开在线版 →</a></li>
         </ul>
@@ -388,7 +388,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       </div>
     </div>
     <div class="f-legal">
-      <p>LangFixer 以 Apache-2.0 许可开源。桌面端完全离线运行;评测网关以「不记录用户文本」为红线——在线版不存储、不记录你提交的文本。</p>
+      <p>LangFixer 以 Apache-2.0 许可开源。桌面端完全离线运行,文本不出域。请注意:公网在线版仅供少量用户体验,<b>你提交的文本会被记录</b>——敏感或涉密文本请使用桌面端或自部署。</p>
     </div>
   </div>
 </footer>
