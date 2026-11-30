@@ -122,7 +122,7 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:76
 .g-grid h4{margin:0 0 8px;font-size:16px}
 .g-grid ol{margin:0;padding-left:20px;color:var(--ink-2);font-size:14.5px}
 .g-grid li{margin-top:8px}
-.guard code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
+.guard code,section code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
 @media (max-width:900px){.g-grid{grid-template-columns:1fr}}
 
 /* footer */
@@ -157,6 +157,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       <a href="#features">特性</a>
       <a href="#positioning">产品定位</a>
       <a href="#open-source">开源</a>
+      <a href="#server">服务端</a>
       <a href="/app/">在线体验</a>
       <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">下载</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
@@ -300,6 +301,32 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   </div>
 </section>
 
+<section id="server">
+  <div class="wrap">
+    <p class="eyebrow">服务端形态</p>
+    <h2>一套服务进机房,全单位统一调用。</h2>
+    <p class="lede">除桌面版外,LangFixer 提供完整的服务端形态:在单位内网服务器上自部署,即得到「API + 网页 + 管理面」三件套——成员不装任何东西,浏览器打开就用;业务系统统一走同一套引擎调用,与桌面端共享同一个核心。</p>
+    <div class="grid">
+      <div class="card reveal">
+        <span class="emoji">🔌</span>
+        <h3>统一调用</h3>
+        <p>一行 HTTP API(<code>POST /gec/detect</code>)即可集成业务系统,<code>POST /mcp</code> 可接入智能体;成员用网页版处理日常稿件。同一个引擎跑中·英·日纠错,全单位口径一致,不再有散装的版本与词表。</p>
+      </div>
+      <div class="card reveal">
+        <span class="emoji">🗂</span>
+        <h3>统一管理</h3>
+        <p>管理面发账号与调用令牌、按令牌配日配额与用量统计、鉴权门留调用级日志;文本与密钥都留在内网,日志保留期按行规可调——集中部署的同时,合规边界也集中管起来。</p>
+      </div>
+      <div class="card reveal">
+        <span class="emoji">📖</span>
+        <h3>一处定制,全员生效</h3>
+        <p>词表外置 JSON 不重编译即可扩充,术语库、决策表与知识规则按本机构行规定制——配置一次,对 API、网页、桌面端同时生效;全员采纳的反馈汇入机构自己的样本,沉成自己的资产,而非某家的训练集。</p>
+      </div>
+    </div>
+    <p class="lede">部署上 systemd 或 Docker 皆可(<code>./setup.sh server</code>),服务与源码落 <code>/srv/langfixer</code>,入口只由反向代理持 HTTPS。具体步骤与鉴权、数据保留红线见仓库 README 与 <a href="https://github.com/narrativeos/LangFixer/blob/main/docs/GATEWAY_AUTH.md">GATEWAY_AUTH.md</a>。</p>
+  </div>
+</section>
+
 <section id="download">
   <div class="wrap">
     <p class="eyebrow">获取 LangFixer</p>
@@ -355,7 +382,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         </div>
       </div>
     </div>
-    <p class="dl-note">团队与机构自部署见仓库 README(Axum API + Docker)。</p>
+    <p class="dl-note">团队与机构请用服务端形态集中部署——见上文<a href="#server">「一套服务进机房」</a>与仓库 README(Axum API + Docker)。</p>
   </div>
 </section>
 

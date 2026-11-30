@@ -157,6 +157,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       <a href="#features">Features</a>
       <a href="#positioning">Positioning</a>
       <a href="#open-source">Open source</a>
+      <a href="#server">Server</a>
       <a href="/app/">Try online</a>
       <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">Download</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
@@ -295,6 +296,32 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   </div>
 </section>
 
+<section id="server">
+  <div class="wrap">
+    <p class="eyebrow">Server form</p>
+    <h2>One service in your server room, one engine for the whole organization.</h2>
+    <p class="lede">Beyond the desktop app, LangFixer ships a complete server form: self-hosted on an intranet server, it gives you API + web app + admin plane in one deployment — members install nothing and simply open the web app, while business systems call one shared engine. Same core as the desktop app.</p>
+    <div class="grid">
+      <div class="card reveal">
+        <span class="emoji">🔌</span>
+        <h3>One way to call</h3>
+        <p>A one-line HTTP API (<code>POST /gec/detect</code>) integrates with business systems and <code>POST /mcp</code> connects agents, while members handle everyday drafts in the web app. One engine for Chinese, English and Japanese checking — consistent results across the organization, no scattered versions and wordlists.</p>
+      </div>
+      <div class="card reveal">
+        <span class="emoji">🗂</span>
+        <h3>One place to manage</h3>
+        <p>The admin plane issues accounts and API tokens, sets per-token daily quotas and usage statistics, and keeps call-level logs; text and keys stay inside the network, and log retention is configurable per your rules — centralized deployment with a centrally managed compliance boundary.</p>
+      </div>
+      <div class="card reveal">
+        <span class="emoji">📖</span>
+        <h3>Customize once, live for all</h3>
+        <p>Lexicons are external JSON — extend without rebuilding; glossaries, decision tables and knowledge rules are tuned to your institution's standards and apply to the API, the web app and the desktop at once. Corrections the team accepts feed the institution's own samples and grow into its own asset, not someone else's training set.</p>
+      </div>
+    </div>
+    <p class="lede">Deploy with systemd or Docker (<code>./setup.sh server</code>); service and sources live under <code>/srv/langfixer</code>, and only the reverse proxy holds HTTPS. Steps plus the auth and data-retention red lines: the repository README and <a href="https://github.com/narrativeos/LangFixer/blob/main/docs/GATEWAY_AUTH.md">GATEWAY_AUTH.md</a>.</p>
+  </div>
+</section>
+
 <section id="download">
   <div class="wrap">
     <p class="eyebrow">Get LangFixer</p>
@@ -350,7 +377,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         </div>
       </div>
     </div>
-    <p class="dl-note">For team self-hosting (Axum API + Docker) see the repository README.</p>
+    <p class="dl-note">Teams and organizations: use the server form for centralized deployment — see “One service in your server room” above and the repository README (Axum API + Docker).</p>
   </div>
 </section>
 
