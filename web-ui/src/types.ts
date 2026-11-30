@@ -2183,7 +2183,7 @@ export interface ObservabilityAlerts {
   }
 }
 
-/** GET /gec/observability/summary 单行：day × 规则指纹聚合 */
+/** GET /gec/observability/summary?days=N 行（day × 规则指纹聚合） */
 export interface ObservabilityDayRow {
   day: string
   rules_fingerprint: string
@@ -2198,5 +2198,19 @@ export interface ObservabilityDayRow {
   llm_calls: number
   chunks_total: number
   p95_total_ms: number | null
+}
+
+/** GET /gec/observability/sources?lang= 行（线上 source 归因：反馈日志按来源聚合；
+ *  provider:<身份> 已坍缩到身份层，rule 的 rule_id 细分已坍缩到层） */
+export interface ObservabilitySourceRow {
+  source: string
+  adopted: number
+  rejected: number
+  last_at: string
+}
+
+export interface ObservabilitySourcesResponse {
+  lang: string
+  rows: ObservabilitySourceRow[]
 }
 

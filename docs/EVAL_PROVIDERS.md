@@ -4,7 +4,9 @@
 版本门 + CI）；第二批已落地（接入端点管理：`gec-providers` crate + api-server
 `/gec/providers*` 路由 + web-ui 进化中心「端点管理」页 N01–N04）；第三批已落地
 （provider 臂接线：多臂同批串行 + 批次级冒烟锁 + 批内授权 / 缺口标注 /
-污染标注 / 原始输出封存 + C03 矩阵）。流程验证：`.design-flow/eval-providers/`。
+污染标注 / 原始输出封存 + C03 矩阵）；第四批已落地（线上 source 归因看板：
+`/gec/observability/sources` + 可观测 tab 归因面板，采纳归因挂来源/provider
+身份）。流程验证：`.design-flow/eval-providers/`。
 定位不变：本地、可定制规则、自学习；**云能力是可选层，不替代、也不被替代**
 （NarrativeOS 规则 6）。本文合并三件事，它们共用同一套量具：
 
@@ -144,7 +146,7 @@
 |---|---|---|
 | 4 | `gec-providers` + 一个 adapter | 蜜度先通（分类法已对齐校对通）；身份/实例两层；新端点首跑禁缓存 —— **第二批已落地**：crate + 探测门禁（probe→gate_passed）+ 端点 CRUD + 上下线/删除引用检查 + web-ui N01–N04 |
 | 5 | provider 臂 + 增量指标列 | eval_server + api-server `routes/eval.rs` 透传 —— **第三批已落地**：eval_server 臂解析 `provider:<identity>[@实例]`（E2 双形态执法 / E3 缺口句标注 / 端点指纹缓存键 / 原始输出封存）+ 批次级冒烟锁（`datasets/.eval_smoke_batches.json`）；api-server `/gec/providers/call` 实调路由；web-ui 多臂同批串行 + 实调授权 + 报告/C03 矩阵透传 |
-| 6 | 横向矩阵 + 线上 source 归因看板 | web-ui 进化中心 |
+| 6 | 横向矩阵 + 线上 source 归因看板 | web-ui 进化中心 —— **第四批已落地**：C03 矩阵（第三批随交付）+ source 归因看板：`GET /gec/observability/sources?lang=`（反馈日志按来源聚合，provider:<身份>[@实例] 坍缩到身份 =「采纳归因挂身份」）+ 可观测 tab「线上 source 归因」面板 |
 
 流程批准后再动代码。
 

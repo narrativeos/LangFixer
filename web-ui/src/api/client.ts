@@ -99,6 +99,7 @@ import type {
   MediaReportResult,
   ObservabilityAlerts,
   ObservabilityDayRow,
+  ObservabilitySourcesResponse,
 } from '../types'
 
 const http = axios.create({ baseURL: '/', timeout: 60000 })
@@ -1868,6 +1869,16 @@ export const api = {
   observabilitySummary(days: number): Promise<ObservabilityDayRow[]> {
     return http
       .get<ObservabilityDayRow[]>(`/gec/observability/summary?days=${days}`)
+      .then((r) => r.data)
+  },
+
+  /** GET /gec/observability/sources?lang= — 线上 source 归因（反馈日志按来源聚合；
+   *  采纳归因挂来源/provider 身份，§5 步 6） */
+  observabilitySources(lang: string): Promise<ObservabilitySourcesResponse> {
+    return http
+      .get<ObservabilitySourcesResponse>(
+        `/gec/observability/sources?lang=${encodeURIComponent(lang)}`,
+      )
       .then((r) => r.data)
   },
 

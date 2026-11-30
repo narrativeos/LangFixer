@@ -194,7 +194,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/gec/deps", axum::routing::get(deps::list))
         .route("/gec/deps/start", axum::routing::post(deps::start))
         .route("/gec/deps/recheck", axum::routing::post(deps::recheck))
-        // §7 可观测性：两路告警 + 按天聚合看板（数据源 request_summary 账本）
+        // §7 可观测性：两路告警 + 按天聚合看板（request_summary 账本）+ source 归因（反馈日志）
         .route(
             "/gec/observability/alerts",
             axum::routing::get(observability::alerts),
@@ -202,6 +202,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/gec/observability/summary",
             axum::routing::get(observability::summary),
+        )
+        .route(
+            "/gec/observability/sources",
+            axum::routing::get(observability::sources),
         )
         .route(
             "/gec/eval/contributions",
