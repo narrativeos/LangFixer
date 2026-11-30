@@ -24,6 +24,11 @@
   对不上降级段落级如实标注；ingest 原样封存交付物并换算 UTF-8 字节坐标落进现有缓存
   管道；新臂 `file:<vendor>` 与端点 `/gec/eval/offline/{export,ingest,runs}`；gold 发新版
   拒回收（E1 同类门）、同批重导提醒（P01）；端到端 sig13 1000 句严格 P/R/F0.5=1.0。
+- **离线臂回收侧上传 UI**：测评中心→测评新增「离线臂（文件臂）」区——一键导出当前
+  基准任务包（已回收再导弹「已跑过」提醒，勾「重发=新批」才放行）、选厂商回传 .docx
+  直接上传回收（base64 JSON body；ingest 新增 `artifact_base64`，该路由体上限 32MB）、
+  台账列每任务包已回收厂商与一键「跑 file:<vendor>」（零实调，冒烟直接 full）；
+  桌面端新增 Tauri 命令 offline_export/offline_ingest/offline_runs。
 
 ### 变更
 

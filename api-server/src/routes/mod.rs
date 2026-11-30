@@ -170,9 +170,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/gec/eval/offline/export",
             axum::routing::post(eval::offline_export),
         )
-        .route(
-            "/gec/eval/offline/ingest",
-            axum::routing::post(eval::offline_ingest),
+        .nest(
+            "/gec/eval/offline",
+            Router::new()
+                // base64 回传的批注版 .docx 走 JSON body，axum 默认 2MB 会 413
+                .route("/ingest", axum::routing::post(eval::offline_ingest))
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
         .route(
             "/gec/eval/offline/runs",

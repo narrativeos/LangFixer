@@ -76,6 +76,9 @@ import type {
   EvalLayersResponse,
   EvalReport,
   EvalReportSummary,
+  OfflineExportResult,
+  OfflineIngestResult,
+  OfflineRun,
   ReflectRunRequest,
   ReflectRunResponse,
   ReflectionReportSummary,
@@ -1671,6 +1674,35 @@ export const api = {
     if (inTauri)
       return Promise.reject(new Error('桌面端不分发评测报告档案；请在 Web / 网关形态查看各层贡献度'))
     return http.get<EvalLayersResponse>('/gec/eval/layers').then((r) => r.data)
+  },
+
+  // ─── 离线臂（文件臂）：无 API 厂商的任务包导出 / 交付物回收 / 台账 ───
+
+  /** POST /gec/eval/offline/export — 导出任务包（桌面端：invoke offline_export） */
+  offlineExport(body: {
+    benchmark: string
+    split?: string | null
+    confirm?: boolean
+  }): Promise<OfflineExportResult> {
+    if (inTauri) return tauri!.invoke('offline_export', { body }).then((r) => r as OfflineExportResult)
+    return http.post<OfflineExportResult>('/gec/eval/offline/export', body).then((r) => r.data)
+  },
+
+  /** POST /gec/eval/offline/ingest — 回收厂商回传 .docx（base64；桌面端：invoke offline_ingest） */
+  offlineIngest(body: {
+    orun_id: string
+    vendor: string
+    artifact_base64: string
+    force?: boolean
+  }): Promise<OfflineIngestResult> {
+    if (inTauri) return tauri!.invoke('offline_ingest', { body }).then((r) => r as OfflineIngestResult)
+    return http.post<OfflineIngestResult>('/gec/eval/offline/ingest', body).then((r) => r.data)
+  },
+
+  /** GET /gec/eval/offline/runs — 离线任务包台账（桌面端：invoke offline_runs） */
+  offlineRuns(): Promise<Record<string, OfflineRun>> {
+    if (inTauri) return tauri!.invoke('offline_runs').then((r) => r as Record<string, OfflineRun>)
+    return http.get<Record<string, OfflineRun>>('/gec/eval/offline/runs').then((r) => r.data)
   },
 
   // ─────────────────────────── 反思中心（P1） ───────────────────────────

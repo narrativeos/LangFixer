@@ -12,6 +12,7 @@ import {
   LSection,
   LSegmented,
   LSelect,
+  LInput,
   LSwitch,
   LTable,
   LTag,
@@ -28,6 +29,8 @@ import type {
   EvalLayerStats,
   EvalReport,
   EvalReportSummary,
+  OfflineIngestResult,
+  OfflineRun,
   ProviderEndpointView,
   ReflectionCenterReport,
   ReflectionCenterSuggestion,
@@ -309,6 +312,133 @@ const providerReuseHint = computed(() => {
     ? `${hits.map((h) => h.arm).join('、')} 已有历史结果：默认复用（不重复实调）；需强制重调请勾 fresh`
     : ''
 })
+
+// ───── 离线臂（文件臂）：无 API 厂商的任务包导出 / 交付物回收 / 台账（docs/EVAL_PROVIDERS.md §9）─────
+
+type OfflineRunRow = OfflineRun & { orun_id: string }
+const offlineRunsMap = ref<Record<string, OfflineRun>>({})
+const offlineBusy = ref(false)
+const offlineIngestBusy = ref(false)
+const offlineVendor = ref('')
+const offlineConfirm = ref(false)
+const offlineForce = ref(false)
+const offlineLast = ref<OfflineIngestResult | null>(null)
+const offlineFileEl = ref<HTMLInputElement | null>(null)
+/** 当前要点回收的任务包（文件选择器回调时定位目标行） */
+let offlineIngestTarget = ''
+
+const offlineRunList = computed<OfflineRunRow[]>(() =>
+  Object.entries(offlineRunsMap.value)
+    .map(([orun_id, r]) => ({ orun_id, ...r }))
+    .sort((a, b) => (a.exported_at < b.exported_at ? 1 : -1)),
+)
+
+async function loadOfflineRuns() {
+  try {
+    offlineRunsMap.value = await api.offlineRuns()
+  } catch {
+    /* 测评服务未运行：离线台账置空不弹错（历史报告区已有统一提示） */
+    offlineRunsMap.value = {}
+  }
+}
+
+async function exportOfflinePackage() {
+  offlineBusy.value = true
+  try {
+    const r = await api.offlineExport({
+      benchmark: form.value.benchmark,
+      split: form.value.split || null,
+      confirm: offlineConfirm.value,
+    })
+    toast(`任务包已导出：${r.n_samples} 句 → ${r.task_docx}`, 'ok')
+    await loadOfflineRuns()
+  } catch (e) {
+    const m = errMsg(e)
+    if (m.includes('已跑过提醒')) {
+      toast(`${m}；确认要另开一批再勾「重发=新批」重导`, 'warn')
+    } else toast(`任务包导出失败：${m}`, 'danger')
+  } finally {
+    offlineBusy.value = false
+  }
+}
+
+/** File → base64（DataURL 截头部；docx 几 MB 量级，不走 octet-stream 是为了复用 JSON 转发代理） */
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader()
+    fr.onload = () => {
+      const s = String(fr.result)
+      resolve(s.slice(s.indexOf(',') + 1))
+    }
+    fr.onerror = () => reject(fr.error ?? new Error('文件读取失败'))
+    fr.readAsDataURL(file)
+  })
+}
+
+function pickOfflineArtifact(orunId: string) {
+  offlineIngestTarget = orunId
+  offlineFileEl.value?.click()
+}
+
+async function onOfflineArtifactPicked(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !offlineIngestTarget) return
+  offlineIngestBusy.value = true
+  try {
+    const r = await api.offlineIngest({
+      orun_id: offlineIngestTarget,
+      vendor: offlineVendor.value.trim() || 'vendor',
+      artifact_base64: await fileToBase64(file),
+      force: offlineForce.value,
+    })
+    offlineLast.value = r
+    toast(
+      `回收完成：${r.vendor} 提案 ${r.n_proposals} 条 · 降级 ${r.downgraded} · 无署名 ${r.unattributed} · 锚点窗口 ${r.windows}（臂 ${r.arm}）`,
+      'ok',
+    )
+    await loadOfflineRuns()
+  } catch (e) {
+    const m = errMsg(e)
+    toast(m.includes('已发新版') ? `${m}；确认无误可勾 force 强行回收` : `交付物回收失败：${m}`, 'danger')
+  } finally {
+    offlineIngestBusy.value = false
+  }
+}
+
+/** file:<vendor> 臂打分：与在线臂同管道；离线臂零实调，冒烟策略直接 full */
+async function runOfflineArm(run: OfflineRunRow, vendor: string) {
+  running.value = true
+  pollAborted = false
+  report.value = null
+  try {
+    const body: EvalRunRequest = {
+      benchmark: run.benchmark,
+      split: run.split ?? null,
+      arm: `file:${vendor}`,
+      mode: 'capability',
+      subset: null,
+      seed: 42,
+      workers: 8,
+      smoke_policy: 'full',
+    }
+    const r = await api.runEval(body)
+    job.value = {
+      id: r.job_id,
+      status: 'pending',
+      progress: { done: 0, total: run.n_samples },
+      created_at: new Date().toISOString(),
+    }
+    const j = await pollJob(r.job_id)
+    if (j.report_id) await loadReport(j.report_id)
+    await loadReports()
+  } catch (e) {
+    toast(`离线臂评测发起失败：${errMsg(e)}`, 'danger')
+  } finally {
+    running.value = false
+  }
+}
 
 // C03 provider 矩阵：当前基准同 gold digest 下每臂最新报告并排（增量列基于 current 基线）
 const matrixEntries = ref<EvalCompareEntry[]>([])
@@ -661,6 +791,7 @@ onMounted(async () => {
   void loadReflectSuggestions()
   void loadTrainJobs()
   void loadReports()
+  void loadOfflineRuns()
   void loadProviders()
   try {
     const s = await api.getSettings()
@@ -1151,6 +1282,13 @@ const reflectReportCols: LColumn<ReflectionReportSummary>[] = [
   { key: 'n_suggestions', label: '建议数', width: '80px', align: 'right' },
 ]
 
+const offlineCols: LColumn<OfflineRunRow>[] = [
+  { key: 'orun_id', label: '任务包' },
+  { key: 'n_samples', label: '句数', width: '70px', align: 'right' },
+  { key: 'exported_at', label: '导出时间', width: '160px' },
+  { key: 'vendors', label: '已回收厂商（提案/降级/无署名）' },
+  { key: 'ops', label: '操作', width: '120px' },
+]
 const trainJobCols: LColumn<TrainingJobRow>[] = [
   { key: 'kind', label: '作业', width: '130px' },
   { key: 'lang', label: '语言', width: '70px' },
@@ -1474,9 +1612,95 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
             </LTable>
           </template>
         </LSection>
+
+        <LSection
+          title="离线臂（文件臂）：无 API 厂商回收"
+          desc="导出任务包（task.docx）分发厂商 → Word 修订/批注回传 → 此处上传解析 → file:<vendor> 臂打分（零实调，docs/EVAL_PROVIDERS.md §9）"
+        >
+          <template #actions>
+            <LButton size="sm" :loading="offlineBusy" title="用上方表单的基准/子集导出 gold 任务包；同批不改，已回收过重导需勾选下方「重发=新批」">
+              导出任务包（当前基准）
+            </LButton>
+          </template>
+          <div class="field-row" style="flex-wrap: wrap; gap: 10px; align-items: center">
+            <LInput
+              v-model="offlineVendor"
+              placeholder="回收厂商名（批注署名归因用，缺省 vendor）"
+              style="max-width: 260px"
+            />
+            <LCheckbox
+              :model-value="offlineConfirm"
+              label="重发=新批（绕过已跑过提醒）"
+              @update:model-value="offlineConfirm = Boolean($event)"
+            />
+            <LCheckbox
+              :model-value="offlineForce"
+              label="force（gold 已发新版仍强行回收）"
+              @update:model-value="offlineForce = Boolean($event)"
+            />
+          </div>
+          <p v-if="offlineLast" class="hint">
+            上次回收：{{ offlineLast.vendor }} · 提案 {{ offlineLast.n_proposals }} ·
+            降级 {{ offlineLast.downgraded }} · 无署名 {{ offlineLast.unattributed }} ·
+            锚点窗口 {{ offlineLast.windows }} · 臂 {{ offlineLast.arm }}
+          </p>
+          <LTable
+            v-if="offlineRunList.length"
+            :columns="offlineCols"
+            :rows="offlineRunList"
+            row-key="orun_id"
+            compact
+          >
+            <template #col-orun_id="{ row }">
+              <code>{{ row.orun_id }}</code>
+              <p class="hint">
+                {{ row.benchmark }}{{ row.split ? ` / ${row.split}` : '' }} ·
+                digest {{ digest8(row.digest) }}
+              </p>
+            </template>
+            <template #col-vendors="{ row }">
+              <div
+                v-for="(v, name) in row.vendors"
+                :key="name"
+                class="field-row"
+                style="gap: 8px; flex-wrap: wrap"
+              >
+                <LTag>file:{{ name }}</LTag>
+                <span class="hint">
+                  提案 {{ v.n_proposals }} · 降级 {{ v.downgraded }} · 无署名 {{ v.unattributed }}
+                </span>
+                <LButton size="sm" :disabled="running" @click="runOfflineArm(row, String(name))">
+                  跑 file:{{ name }}
+                </LButton>
+              </div>
+              <p v-if="!Object.keys(row.vendors).length" class="hint">待回收（右侧选 .docx）</p>
+            </template>
+            <template #col-ops="{ row }">
+              <LButton
+                size="sm"
+                :loading="offlineIngestBusy"
+                title="选厂商回传的批注版/修订版 .docx（base64 JSON 上传，原样封存 + 解析落臂缓存）"
+                @click="pickOfflineArtifact(row.orun_id)"
+              >
+                回收 .docx
+              </LButton>
+            </template>
+          </LTable>
+          <LEmpty
+            v-else
+            text="尚无离线任务包"
+            hint="选基准后点右上「导出任务包」，把 task.docx 交给厂商（Word 修订/批注交付），再在此回收"
+          />
+          <input
+            ref="offlineFileEl"
+            type="file"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            style="display: none"
+            @change="onOfflineArtifactPicked"
+          />
+        </LSection>
       </div>
 
-      <!-- ═══════════════ 反思（P1） ═══════════════ -->
       <div v-if="activeTab === 'reflect'">
         <LSection title="反思报告" desc="反馈聚合（采纳 / 放弃）+ 测评证据 → 发现 + 建议队列">
           <div class="compare-row">

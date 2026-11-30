@@ -296,3 +296,9 @@ Word 修订与批注的批注版 .docx）。一条臂不走 HTTP，改走「导�
   ingest（窗口 1000/1000，降级 0，未归属 0）→ `arm=file:qkclaw` 打分：
   严格 P/R/F0.5 = 1.0/1.0/1.0，缺口 0。真实样张（免登录 zh/en 两份）解析
   结果见 §9.3；样张里「署名即 w:author、批注理由重叠即挂」在代码路径中同样成立。
+- 回收侧上传 UI（测评中心 → 测评 → 「离线臂（文件臂）」区）：导出任务包直接取
+  当前基准/子集，已回收再导出弹「已跑过」提醒，需勾「重发=新批」才发 confirm；
+  回收支持选厂商回传 .docx（base64 走 JSON body 过各层转发代理，ingest 入口
+  `artifact_base64`；api-server 该路由体上限提到 32MB），台账列出每任务包的
+  已回收厂商（提案/降级/无署名）与一键「跑 file:<vendor>」（离线臂零实调，
+  冒烟策略直接 full）。桌面端同名 Tauri 命令 offline_export/offline_ingest/offline_runs。

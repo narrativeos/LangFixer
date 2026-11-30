@@ -1265,7 +1265,9 @@ def build_app(server: str | None = None):
     class OfflineIngestRequest(BaseModel):
         orun_id: str
         vendor: str
-        artifact_path: str  # 厂商回传的批注版/修订版 .docx（本地路径）
+        # 交付物（厂商回传的批注版/修订版 .docx）二选一：base64（UI 上传）或本地路径
+        artifact_base64: str | None = None
+        artifact_path: str | None = None
         force: bool = False  # gold 已发新版时强行回收（默认拒，E1 同类门）
 
     @app.post("/eval/offline/ingest")
@@ -1275,9 +1277,19 @@ def build_app(server: str | None = None):
         run = reg.get(req.orun_id)
         if run is None:
             raise HTTPException(404, "离线任务包不存在（先 /eval/offline/export）")
-        src = Path(req.artifact_path)
-        if not src.exists():
-            raise HTTPException(400, f"交付物不存在: {src}")
+        import base64 as _b64
+        if req.artifact_base64:
+            try:
+                data = _b64.b64decode(req.artifact_base64, validate=True)
+            except Exception as e:
+                raise HTTPException(400, f"artifact_base64 解码失败: {e}") from e
+        elif req.artifact_path:
+            src = Path(req.artifact_path)
+            if not src.exists():
+                raise HTTPException(400, f"交付物不存在: {src}")
+            data = src.read_bytes()
+        else:
+            raise HTTPException(400, "artifact_base64 与 artifact_path 至少给一个")
         if not req.force:
             try:
                 cur = G.resolve(run["benchmark"], run["version"])
@@ -1286,7 +1298,6 @@ def build_app(server: str | None = None):
             if cur["digest"] != run["digest"]:
                 raise HTTPException(409, f"E1: {run['benchmark']}@{run['version']} 已发新版"
                                          "（digest 与任务包不符）；重导任务包或 force=true")
-        data = src.read_bytes()
         artifact_sha = OA.sha256_bytes(data)
         run_dir = Path(run["dir"])
         sealed = run_dir / f"artifact-{arm_slug(req.vendor)}-{artifact_sha.split(':')[-1][:8]}.docx"

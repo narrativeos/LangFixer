@@ -1590,6 +1590,55 @@ export interface EvalLayersResponse {
   skipped: number
 }
 
+// ─────────────────────── 离线臂（文件臂，docs/EVAL_PROVIDERS.md §9） ───────────────────────
+
+/** POST /gec/eval/offline/export 响应：任务包落盘位置（服务端路径，UI 只展示） */
+export interface OfflineExportResult {
+  orun_id: string
+  n_samples: number
+  task_docx: string
+  task_manifest: string
+}
+
+/** POST /gec/eval/offline/ingest 响应：回收解析摘要 */
+export interface OfflineIngestResult {
+  orun_id: string
+  vendor: string
+  artifact_sha256: string
+  n_proposals: number
+  downgraded: number
+  unattributed: number
+  /** 锚点对齐窗口命中 n_windows/n_samples */
+  windows: string
+  arm: string
+}
+
+/** GET /gec/eval/offline/runs 台账条目（键 = orun_id） */
+export interface OfflineRun {
+  benchmark: string
+  split?: string | null
+  version: string
+  digest: string
+  n_samples: number
+  exported_at: string
+  dir: string
+  vendors: Record<
+    string,
+    {
+      artifact_sha256: string
+      sealed: string
+      ingested_at: string
+      cache_file: string
+      endpoint_fp: string
+      parser_version: string
+      n_proposals: number
+      downgraded: number
+      unattributed: number
+      format_revisions: number
+    }
+  >
+}
+
 // ─────────────────────────── 反思中心（P1） ───────────────────────────
 
 /** 反馈统计（按来源层 / 规则 id 聚合） */

@@ -75,6 +75,42 @@ pub async fn list_eval_reports() -> Result<serde_json::Value, String> {
     .await
 }
 
+/// 测评中心：离线臂任务包导出（转发 POST /eval/offline/export；body 透传）
+#[tauri::command]
+pub async fn offline_export(body: serde_json::Value) -> Result<serde_json::Value, String> {
+    eval_forward(
+        "POST",
+        "/eval/offline/export",
+        Some(&body),
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+/// 测评中心：离线臂交付物回收（转发 POST /eval/offline/ingest；body 透传，含 base64）
+#[tauri::command]
+pub async fn offline_ingest(body: serde_json::Value) -> Result<serde_json::Value, String> {
+    eval_forward(
+        "POST",
+        "/eval/offline/ingest",
+        Some(&body),
+        std::time::Duration::from_secs(60),
+    )
+    .await
+}
+
+/// 测评中心：离线任务包台账（转发 GET /eval/offline/runs）
+#[tauri::command]
+pub async fn offline_runs() -> Result<serde_json::Value, String> {
+    eval_forward(
+        "GET",
+        "/eval/offline/runs",
+        None,
+        std::time::Duration::from_secs(10),
+    )
+    .await
+}
+
 /// 测评中心：报告详情（转发 GET /eval/report/:id）
 #[tauri::command]
 pub async fn get_eval_report(id: String) -> Result<serde_json::Value, String> {
