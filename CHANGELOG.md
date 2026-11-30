@@ -6,6 +6,15 @@
 
 ### 新增
 
+- **CTCDataset 三个未利用集接入**（审计先行 `ctc_audit.py`，结论同步脚本快照与
+  `datasets/README.md`）：① `midu2022/final` 零污染（pool 0.0%/gold 0.0%）升为新评测基准
+  `miduf`（2,906 句、82.6% 有错、编辑 2,589，β=0.5，registry `miduf@v1` decon 2906/2906
+  pass，测评中心/进化中心已注册，源句入块表）；② `CCTC/train`（+1,065 对）与
+  ③ `NLPCC2023/grammar/HSK` 有错句侧（+1,054 对，有错侧 99% 已在池；6.08 万
+  label=0 干净句按 §13 #1/#2 不入）经 `prepare_l3_pool.py` CTC 增量源入池（池侧句指纹
+  去重，`--skip-ctc` 可关）；HSK 同源闸门实测 S 70.7%/同音 31.2%，与拼写侧真实流量
+  不同源，task 类型由 diff 自然判定只走 grammar/mixed。权利台账同步新增 miduf 条目
+  （jev-data 侧 v23 gold 待建）。
 - **蜜度（校对通/铀媒）专用接入**：此前的通用接入是「Bearer 密钥 + JSON」的草稿写法，
   与蜜度真实接口不符，现按厂商文档实现专用 adapter（`gec-providers/src/midu.rs`）：
   OAuth2 两步取 token 并缓存复用、表单方式送检、按响应体业务码判成败（含 token 过期

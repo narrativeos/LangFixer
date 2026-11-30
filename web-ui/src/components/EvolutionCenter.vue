@@ -83,6 +83,7 @@ const BENCHMARKS = [
   { id: 'sig14', name: 'SIGHAN-2014 修订（zh · F1）', splits: ['sig14'] },
   { id: 'cctc', name: 'CCTC 跨句（zh · F0.5）', splits: ['cctc'] },
   { id: 'midu', name: '蜜度 2022 真实场景（zh · F0.5）', splits: ['midu'] },
+  { id: 'miduf', name: '蜜度 2022 决赛（zh · F0.5）', splits: ['miduf'] },
   { id: 'ctc21', name: 'CTC2021 校对集（zh · F0.5）', splits: ['ctc21'] },
   { id: 'jfleg', name: 'JFLEG（en · F0.5）', splits: ['dev', 'test'] },
 ]

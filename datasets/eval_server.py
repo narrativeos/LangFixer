@@ -90,6 +90,7 @@ BENCHMARKS = {
     "sig14": {"file": "sig14_gold.json", "lang": "zh", "splits": ["sig14"], "beta": 1.0},
     "cctc": {"file": "cctc_gold.json", "lang": "zh", "splits": ["cctc"], "beta": 0.5},
     "midu": {"file": "midu_gold.json", "lang": "zh", "splits": ["midu"], "beta": 0.5},
+    "miduf": {"file": "miduf_gold.json", "lang": "zh", "splits": ["miduf"], "beta": 0.5},
     "ctc21": {"file": "ctc21_gold.json", "lang": "zh", "splits": ["ctc21"], "beta": 0.5},
     "jfleg": {"file": "jfleg_gold.json", "lang": "en", "splits": ["dev", "test"], "beta": 0.5},
 }

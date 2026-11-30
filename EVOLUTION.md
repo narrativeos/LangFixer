@@ -71,7 +71,7 @@ LangFixer 的**用户可见进化闭环**：检测 → 反思 → 训练 → 测
 - **换臂**：`llm_model_id` 切注册表条目（cec3/cec4/generic/custom）跑同一基准。
 - **基准**（`BENCHMARKS`）：`mucgec` / `cscd`（cscd·sig15·med·law）/ `nacgec` / `jfleg`
   \+ CTCDataset 原生（母语者）集 `cscdns` / `nlpcc23` / `sig13` / `sig14` / `cctc` /
-  `midu` / `ctc21`（`datasets/prepare_ctc.py` 转换；逐子集重叠审计 `datasets/ctc_audit.py`，
+  `midu` / `miduf` / `ctc21`（`datasets/prepare_ctc.py` 转换；逐子集重叠审计 `datasets/ctc_audit.py`，
   全部源句已入去污染块表）。
 
 **缓存**：逐句 detect 结果按 (benchmark, split, arm, ablation, mode) 缓存于
