@@ -30,8 +30,10 @@
 - 每家一个 adapter：认证（API key 存本地设置，遵守 SECURITY.md）、限流、
   响应解析、**span 回原文对齐**（各家偏移/整句替换一律不信，diff 对齐后进打分口径）。
   adapter 内含**接口兼容层**：各家响应 schema、字段路径、偏移单位、整句替换 vs
-  字级 diff 在此归一为 `ExternalIssue`；内置适配器（蜜度/方正）之外可注册自定义
-  字段映射（N02 登记、N03 样例句实调验证；存不下即 E6 拦截）。
+  字级 diff 在此归一为 `ExternalIssue`；方正与自定义 REST 走此层，**蜜度已改专用
+  adapter**（OAuth2 三段鉴权 + form 表单 + 嵌套 checklist，超出字段映射的描述能力，
+  见 `PROVIDER_MIDU.md`）；此外可注册自定义字段映射（N02 登记、N03 样例句实调验证；
+  存不下即 E6 拦截）。
 - 类型映射：对方类型码 → `shared-model::error_types` v2（§11.11 分类法本就以校对通为
   参照系）；映射不上 `coarse_error_type` 回退，原类型码保留在元数据。
 - 融合：与本地管线平级，`Error.source = "provider:<id>"`，与本地命中重叠时记入

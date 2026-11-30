@@ -15,6 +15,7 @@ pub mod compat;
 pub mod config;
 pub mod diff;
 pub mod mapping;
+pub mod midu;
 pub mod runtime;
 pub mod types;
 
@@ -26,5 +27,6 @@ pub use config::{
     custom_identity, endpoint_fingerprint, fangzheng_identity, midu_identity,
 };
 pub use mapping::{TypeMapping, TypeReport, canonical_types, map_type};
+pub use midu::MiduAdapter;
 pub use runtime::{EndpointRuntime, ProbeReport, apply_mapping, probe_draft, type_report};
 pub use types::{ExternalIssue, ProofreadScope, ProviderError, ScopeItem};

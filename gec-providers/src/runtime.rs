@@ -15,8 +15,9 @@ use sha2::{Digest, Sha256};
 
 use crate::adapter::{ProofreadProvider, RestAdapter};
 use crate::circuit::CircuitBreaker;
-use crate::config::{ProviderEndpoint, ProviderIdentity, endpoint_fingerprint};
+use crate::config::{ProviderEndpoint, ProviderIdentity, ProviderKind, endpoint_fingerprint};
 use crate::mapping::{TypeMapping, TypeReport, map_type};
+use crate::midu::MiduAdapter;
 use crate::types::{ExternalIssue, ProofreadScope, ProviderError};
 
 /// 结果缓存上限（按文本+范围指纹）。
@@ -46,7 +47,8 @@ pub struct ProbeReport {
 pub struct EndpointRuntime {
     pub endpoint: ProviderEndpoint,
     pub identity: ProviderIdentity,
-    adapter: Arc<RestAdapter>,
+    /// 按身份 kind 选定：蜜度走契约专用 adapter，其余走通用 REST + 兼容层
+    adapter: Arc<dyn ProofreadProvider>,
     breaker: Arc<CircuitBreaker>,
     /// gate_passed 后才读写的小 LRU：指纹 → 归一问题
     cache: Mutex<CacheMap>,
@@ -100,7 +102,14 @@ impl EndpointRuntime {
         identity: ProviderIdentity,
         breaker: Arc<CircuitBreaker>,
     ) -> Self {
-        let adapter = Arc::new(RestAdapter::new(&endpoint, &identity));
+        // 身份 kind 决定请求形态：蜜度是 form + OAuth2 专用契约，
+        // 方正/自定义 REST 走 Bearer + JSON + 兼容层
+        let adapter: Arc<dyn ProofreadProvider> = match identity.kind {
+            ProviderKind::Midu => Arc::new(MiduAdapter::new(&endpoint, &identity)),
+            ProviderKind::Fangzheng | ProviderKind::CustomRest => {
+                Arc::new(RestAdapter::new(&endpoint, &identity))
+            }
+        };
         Self {
             endpoint,
             identity,
@@ -240,6 +249,9 @@ fn probe_reason(e: &ProviderError) -> String {
         ProviderError::Http { status, .. } => {
             format!("上游返回 HTTP {status}：核对请求形态与参数")
         }
+        ProviderError::Business { code, msg } => {
+            format!("上游业务码 {code}（{msg}）：核对 appId/appSecret、能力值与文本参数")
+        }
         ProviderError::Malformed(_) => "响应解析失败：在 N02 调整兼容层字段映射".into(),
         ProviderError::BlockedOffline => "离线模式拦截外部端点调用".into(),
         ProviderError::BreakerOpen => "熔断器打开".into(),
@@ -315,6 +327,7 @@ mod tests {
             identity: "custom".into(),
             base_url,
             api_key: String::new(),
+            app_id: String::new(),
             compat: None,
             request_text_field: "text".into(),
             request_scope_field: String::new(),

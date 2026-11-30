@@ -154,6 +154,7 @@ interface FormState {
   editing: ProviderEndpointView | null
   identity: string
   baseUrl: string
+  appId: string
   apiKey: string
   compatChoice: string
   scope: ScopeItem[]
@@ -173,6 +174,7 @@ function startNew() {
     editing: null,
     identity: identities.value[0]?.id ?? '',
     baseUrl: '',
+    appId: '',
     apiKey: '',
     compatChoice: '',
     scope: SCOPE_ITEMS.map((s) => s.value),
@@ -188,6 +190,7 @@ function startEdit(row: ProviderEndpointView) {
     editing: row,
     identity: row.identity,
     baseUrl: row.base_url,
+    appId: row.app_id,
     apiKey: '',
     compatChoice: '',
     scope: row.scope.items.length ? [...row.scope.items] : SCOPE_ITEMS.map((s) => s.value),
@@ -240,6 +243,8 @@ async function save() {
   }
   const payload: ProviderUpsertRequest = { identity: f.identity, base_url: url }
   if (f.editing) payload.id = f.editing.id
+  const appId = f.appId.trim()
+  if (appId) payload.app_id = appId
   const key = f.apiKey.trim()
   if (key) payload.api_key = key
   if (compat) payload.compat = compat
@@ -470,11 +475,26 @@ const probeRow = computed(() =>
         <label>base_url</label>
         <LInput v-model="form.baseUrl" placeholder="https://… 完整请求 URL（POST 目标，含路径）" class="prov-wide" />
       </div>
+      <div v-if="formIdentity?.kind === 'midu'" class="prov-field">
+        <label>appId</label>
+        <LInput
+          v-model="form.appId"
+          :placeholder="form.editing?.app_id ? '留空 = 保留旧值' : '蜜度 OAuth2 应用 id（非密，随 OAuth 请求发送）'"
+          class="prov-wide"
+        />
+        <LTag v-if="form.editing?.app_id" tone="ok">已设置</LTag>
+      </div>
       <div class="prov-field">
-        <label>密钥</label>
+        <label>{{ formIdentity?.kind === 'midu' ? 'appSecret' : '密钥' }}</label>
         <LInput
           v-model="form.apiKey"
-          :placeholder="form.editing?.has_key ? '已设置 · 留空 = 不修改' : 'API Key（仅存本地 settings，不下发）'"
+          :placeholder="
+            form.editing?.has_key
+              ? '已设置 · 留空 = 不修改'
+              : formIdentity?.kind === 'midu'
+                ? 'appSecret（与 appId 配对换 token，仅存本地 settings，不下发）'
+                : 'API Key（仅存本地 settings，不下发）'
+          "
           class="prov-wide"
         />
         <LTag v-if="form.editing?.has_key" tone="ok">已设置</LTag>

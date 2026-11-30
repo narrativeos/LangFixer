@@ -47,6 +47,8 @@ pub struct EndpointView {
     pub identity: String,
     pub base_url: String,
     pub has_key: bool,
+    /// 应用 id（蜜度等 OAuth2 厂商；非密，可直出）
+    pub app_id: String,
     pub compat: Option<CompatLayer>,
     pub request_text_field: String,
     pub request_scope_field: String,
@@ -93,6 +95,7 @@ pub async fn list(
                 identity: ep.identity.clone(),
                 base_url: ep.base_url.clone(),
                 has_key: !ep.api_key.is_empty(),
+                app_id: ep.app_id.clone(),
                 compat: ep.compat.clone(),
                 request_text_field: ep.request_text_field.clone(),
                 request_scope_field: ep.request_scope_field.clone(),
@@ -137,6 +140,9 @@ pub struct UpsertEndpointRequest {
     pub base_url: String,
     #[serde(default)]
     pub api_key: Option<String>,
+    /// 应用 id（蜜度需；省略 = 保留旧值）
+    #[serde(default)]
+    pub app_id: Option<String>,
     #[serde(default)]
     pub compat: Option<CompatLayer>,
     #[serde(default)]
@@ -178,6 +184,10 @@ fn merge_endpoint(old: Option<&ProviderEndpoint>, req: &UpsertEndpointRequest) -
         api_key: match &req.api_key {
             Some(k) => k.clone(),
             None => old.map(|e| e.api_key.clone()).unwrap_or_default(),
+        },
+        app_id: match &req.app_id {
+            Some(v) => v.trim().to_string(),
+            None => old.map(|e| e.app_id.clone()).unwrap_or_default(),
         },
         compat: req
             .compat
@@ -281,6 +291,7 @@ pub async fn upsert_endpoint(
         identity: ep.identity,
         base_url: ep.base_url,
         has_key: !ep.api_key.is_empty(),
+        app_id: ep.app_id,
         compat: ep.compat,
         request_text_field: ep.request_text_field,
         request_scope_field: ep.request_scope_field,
@@ -417,6 +428,7 @@ pub async fn set_enabled(
         identity: ep.identity.clone(),
         base_url: ep.base_url.clone(),
         has_key: !ep.api_key.is_empty(),
+        app_id: ep.app_id.clone(),
         compat: ep.compat.clone(),
         request_text_field: ep.request_text_field.clone(),
         request_scope_field: ep.request_scope_field.clone(),

@@ -90,9 +90,13 @@ pub struct ProviderEndpoint {
     pub identity: String,
     /// 完整请求 URL（POST 目标；含路径）
     pub base_url: String,
-    /// API Key（仅本地存储；响应侧只回 has_key）
+    /// API Key（仅本地存储；响应侧只回 has_key）——蜜度侧 = appSecret
     #[serde(default)]
     pub api_key: String,
+    /// 应用 id（蜜度等 OAuth2 厂商用；非密钥，响应侧可直出）。
+    /// Bearer 型端点不需（留空）。
+    #[serde(default)]
+    pub app_id: String,
     /// 兼容层覆盖（custom 身份必填；其余身份留空 = 用模板）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<CompatLayer>,
@@ -165,16 +169,17 @@ impl ProviderRegistry {
     }
 }
 
-/// 蜜度身份模板。type_map 为空 = 未实调；探测到原始类型码后在 N02 回填。
+/// 蜜度身份模板。蜜度走 [`crate::midu::MiduAdapter`]（OAuth2 + form 表单），
+/// **不经通用兼容层**，故 `compat` 为空；type_map 以 belongId 为键。
 pub fn midu_identity() -> ProviderIdentity {
     ProviderIdentity {
         id: "midu".into(),
-        name: "蜜度（校对派）".into(),
+        name: "蜜度（校对通 / 铀媒）".into(),
         kind: ProviderKind::Midu,
-        compat: Some(CompatLayer::midu()),
-        // 草稿：实调拿到原始类型码后逐条补录（EVAL_PROVIDERS.md §7 决策 3）
-        type_map: TypeMap::new(),
-        default_base_url: String::new(),
+        compat: None,
+        // belongId → error_type seed（docs/PROVIDER_MIDU.md）；N02 可调
+        type_map: crate::midu::type_map(),
+        default_base_url: crate::midu::MIDU_API_ROOT.into(),
         timeout_secs: 30,
     }
 }
@@ -218,6 +223,8 @@ pub fn endpoint_fingerprint(ep: &ProviderEndpoint) -> String {
     h.update([0]);
     h.update(ep.api_key.as_bytes());
     h.update([0]);
+    h.update(ep.app_id.as_bytes());
+    h.update([0]);
     h.update(ep.identity.as_bytes());
     h.update([0]);
     h.update(compat_json.as_bytes());
@@ -247,6 +254,7 @@ mod tests {
             identity: "custom".into(),
             base_url: "https://x.invalid/api".into(),
             api_key: "k".into(),
+            app_id: String::new(),
             compat: None,
             request_text_field: "text".into(),
             request_scope_field: String::new(),
@@ -275,14 +283,18 @@ mod tests {
         assert_eq!(endpoint_fingerprint(&a), endpoint_fingerprint(&b));
         b.api_key = "k2".into();
         assert_ne!(endpoint_fingerprint(&a), endpoint_fingerprint(&b));
+        // appId 换了 = 另一份商务开通，同样算配置变更
         let mut c = ep();
-        c.timeout_secs = 31;
+        c.app_id = "app-2".into();
         assert_ne!(endpoint_fingerprint(&a), endpoint_fingerprint(&c));
-        // gate/enabled 属运行态，不参与指纹（否则上下线会误判配置变更）
         let mut d = ep();
-        d.enabled = true;
-        d.gate_passed = true;
-        assert_eq!(endpoint_fingerprint(&a), endpoint_fingerprint(&d));
+        d.timeout_secs = 31;
+        assert_ne!(endpoint_fingerprint(&a), endpoint_fingerprint(&d));
+        // gate/enabled 属运行态，不参与指纹（否则上下线会误判配置变更）
+        let mut e = ep();
+        e.enabled = true;
+        e.gate_passed = true;
+        assert_eq!(endpoint_fingerprint(&a), endpoint_fingerprint(&e));
     }
 
     #[test]
@@ -293,6 +305,7 @@ mod tests {
         assert_eq!(ep.timeout_secs, 30);
         assert_eq!(ep.breaker.threshold, 3);
         assert_eq!(ep.request_text_field, "text");
+        assert!(ep.app_id.is_empty());
         assert!(!ep.enabled && !ep.gate_passed);
         assert_eq!(ep.scope.items.len(), 5);
         assert_eq!(ep.arm_name(), "provider:custom@a");

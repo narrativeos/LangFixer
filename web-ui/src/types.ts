@@ -958,6 +958,8 @@ export interface ProviderEndpointView {
   identity: string
   base_url: string
   has_key: boolean
+  /** 应用 id（蜜度等 OAuth2 厂商用；非密，服务端直出） */
+  app_id: string
   compat: CompatLayer | null
   request_text_field: string
   request_scope_field: string
@@ -988,6 +990,8 @@ export interface ProviderUpsertRequest {
   identity: string
   base_url: string
   api_key?: string
+  /** 应用 id（蜜度需 appId + appSecret；省略 = 保留旧值） */
+  app_id?: string
   compat?: CompatLayer
   request_text_field?: string
   request_scope_field?: string

@@ -91,6 +91,10 @@ pub enum ProviderError {
     Unreachable(String),
     #[error("上游 HTTP {status}：{body}")]
     Http { status: u16, body: String },
+    /// HTTP 200 但**业务码**非成功（蜜度这类在 body 里回 `code`/`msg` 的厂商）。
+    /// 与 [`ProviderError::Http`] 分开：前者看 HTTP 状态，后者看响应体内的码。
+    #[error("上游业务码 {code}：{msg}")]
+    Business { code: String, msg: String },
     #[error("响应畸形：{0}")]
     Malformed(String),
     #[error("离线模式已拦截外部端点调用")]
@@ -103,7 +107,8 @@ impl ProviderError {
     /// 是否计入生产熔断失败。
     ///
     /// 401/403 是**配置错误**而非服务故障：端点下线后仍被调用（引用残留）时
-    /// 不应把健康端点的熔断器拖开，故鉴权失败不计入。
+    /// 不应把健康端点的熔断器拖开，故鉴权失败不计入。业务码失败（额度、参数、
+    /// 上游内部错）属服务侧异常，计入。
     pub fn counts_for_breaker(&self) -> bool {
         !matches!(self, ProviderError::Auth(_))
     }
@@ -151,6 +156,13 @@ mod tests {
             ProviderError::Http {
                 status: 503,
                 body: String::new()
+            }
+            .counts_for_breaker()
+        );
+        assert!(
+            ProviderError::Business {
+                code: "30001".into(),
+                msg: "超出字数限制".into()
             }
             .counts_for_breaker()
         );

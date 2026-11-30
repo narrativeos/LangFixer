@@ -89,22 +89,9 @@ impl CompatLayer {
         }
     }
 
-    /// 蜜度模板（草稿）：`data.results` 数组，字符 offset + length。
-    /// 字段名与 span 单位以 N03 实调为准（N02 可逐字段覆盖）。
-    pub fn midu() -> Self {
-        Self {
-            issues_path: "data.results".into(),
-            src_field: "src".into(),
-            ref_field: "ref".into(),
-            type_field: "type".into(),
-            span_field: None,
-            start_field: Some("start".into()),
-            len_field: Some("length".into()),
-            span_unit: SpanUnit::Chars,
-            original_field: None,
-            corrected_field: None,
-        }
-    }
+    // 注：蜜度已改用专用 adapter（[`crate::midu::MiduAdapter`]）——它的 checklist 项
+    // 带嵌套 `type.belongId` / `action.id` / `suggest[]` 与 UTF-16 定位，不是本层
+    // 能描述的「字段重命名 + span 单位」差异，故不保留蜜度模板。
 
     /// 方正模板（草稿）：`data.errors` 数组，句对（原句 + 纠正句）diff 定位。
     /// 同样以 N03 实调为准。
@@ -298,10 +285,26 @@ mod tests {
         assert_eq!(issues[0].type_code, "spelling");
     }
 
+    /// 字符 offset + length 形态的兼容层（供下游厂商/测试内联使用）
+    fn char_offset_layer(path: &str) -> CompatLayer {
+        CompatLayer {
+            issues_path: path.into(),
+            src_field: "src".into(),
+            ref_field: "ref".into(),
+            type_field: "type".into(),
+            span_field: None,
+            start_field: Some("start".into()),
+            len_field: Some("length".into()),
+            span_unit: SpanUnit::Chars,
+            original_field: None,
+            corrected_field: None,
+        }
+    }
+
     #[test]
     fn char_span_converts_to_bytes() {
-        let compat = CompatLayer::midu();
-        // 蜜度模板：start/length 按字符计
+        let compat = char_offset_layer("data.results");
+        // 字符 offset + length 形态：按原文换算字节
         let body = serde_json::json!({"data": {"results": [
             {"start": 1, "length": 2, "src": "以经", "ref": "已经", "type": "101"}
         ]}});
@@ -329,7 +332,7 @@ mod tests {
 
     #[test]
     fn malformed_when_path_missing() {
-        let compat = CompatLayer::midu();
+        let compat = char_offset_layer("data.results");
         let body = serde_json::json!({"code": 0});
         assert!(matches!(
             extract_issues(&compat, &body, "文本"),

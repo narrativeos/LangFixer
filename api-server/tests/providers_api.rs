@@ -194,6 +194,28 @@ async fn upsert_validation_and_key_masking() {
     assert_eq!(eps[0]["has_key"], true);
     // 内置身份模板可见
     assert!(view["identities"].as_array().unwrap().len() >= 3);
+
+    // appId 非密：可直出展示（蜜度侧 = appId/appSecret 配对）
+    let id = eps[0]["id"].as_str().unwrap().to_string();
+    let (s, v) = upsert(
+        &base,
+        json!({"id":id,"identity":"custom","base_url":"http://127.0.0.1:1/api",
+               "app_id":"app-42","compat":custom_compat()}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["app_id"], "app-42");
+    let view = get_providers(&base).await;
+    assert_eq!(view["endpoints"][0]["app_id"], "app-42");
+    // 省略 app_id = 保留旧值（整表单重提不丢 appId）
+    let (s, v) = upsert(
+        &base,
+        json!({"id":id,"identity":"custom","base_url":"http://127.0.0.1:1/api",
+               "compat":custom_compat()}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["app_id"], "app-42", "appId 应与密钥一样支持省略保留");
 }
 
 #[tokio::test]

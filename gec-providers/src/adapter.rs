@@ -123,7 +123,7 @@ impl ProofreadProvider for RestAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{custom_identity, midu_identity};
+    use crate::config::custom_identity;
 
     /// 本地 mock 校对服务（langfixer-llm 测试同款模式）
     async fn mock_server(response: Value, status: u16) -> String {
@@ -152,6 +152,7 @@ mod tests {
             identity: "custom".into(),
             base_url,
             api_key: String::new(),
+            app_id: String::new(),
             compat: None,
             request_text_field: "text".into(),
             request_scope_field: String::new(),
@@ -206,9 +207,11 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_maps_to_unreachable() {
-        // 127.0.0.1:1 拒连
-        let adapter =
-            RestAdapter::new(&endpoint("http://127.0.0.1:1/api".into()), &midu_identity());
+        // 拒连端点
+        let adapter = RestAdapter::new(
+            &endpoint("http://127.0.0.1:1/api".into()),
+            &custom_identity(),
+        );
         let err = adapter
             .proofread("x", &ProofreadScope::default())
             .await
