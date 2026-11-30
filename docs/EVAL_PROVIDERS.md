@@ -1,8 +1,9 @@
 # 外部校对服务接入与测评封装（Providers × 测评中心 × 测试集版本化）
 
 状态：第一批已落地（测试集管理与制备：`datasets/registry/` 封存 + digest 门 +
-版本门 + CI；画布已批准 2026-11-30）；第二、三批待实施（流程验证：
-`.design-flow/eval-providers/`）。
+版本门 + CI）；第二批已落地（接入端点管理：`gec-providers` crate + api-server
+`/gec/providers*` 路由 + web-ui 进化中心「端点管理」页 N01–N04）；第三批待实施
+（provider 臂接线）。流程验证：`.design-flow/eval-providers/`。
 定位不变：本地、可定制规则、自学习；**云能力是可选层，不替代、也不被替代**
 （NarrativeOS 规则 6）。本文合并三件事，它们共用同一套量具：
 
@@ -140,7 +141,7 @@
 
 | 步 | 触点 | 说明 |
 |---|---|---|
-| 4 | `gec-providers` + 一个 adapter | 蜜度先通（分类法已对齐校对通）；身份/实例两层；新端点首跑禁缓存 |
+| 4 | `gec-providers` + 一个 adapter | 蜜度先通（分类法已对齐校对通）；身份/实例两层；新端点首跑禁缓存 —— **第二批已落地**：crate + 探测门禁（probe→gate_passed）+ 端点 CRUD + 上下线/删除引用检查 + web-ui N01–N04 |
 | 5 | provider 臂 + 增量指标列 | eval_server + api-server `routes/eval.rs` 透传 |
 | 6 | 横向矩阵 + 线上 source 归因看板 | web-ui 进化中心 |
 
@@ -167,6 +168,26 @@ LangSmith「线上失败 trace 沉淀为新版本数据集」↔ source 归因 +
 lm-eval 把去污染写成 task 字段 ↔ manifest 的 `decon_blocklist`。
 
 以上四条与逐句稳定 id 建议已于 2026-11-30 并入 §1–§5 正文与画布，不再单列。
+
+### 6.1 补充调研（第二批收口，2026-11-30）
+
+第二轮为设计文档深读 + 仓库检索：lm-eval-harness `docs/task_guide.md`、
+OpenCompass 仓库、promptfoo `docs/providers/`、LangSmith `evaluation/concepts`；
+检索「evaluation harness」「LLM benchmark framework」「中文校对」「校对 并行测试」。
+
+| 出处 | 机制细节 | 对本设计的判定 |
+|---|---|---|
+| lm-eval task_guide | task YAML 顶层自带 `version`（默认 1.0）；一个 task 可挂多条 `filter_list` 处理链，一次 run 产出多个命名打分视图；请求缓存键含 task 配置 | 与 #2 同构（原始输出封存、打分是报告期视图）；缓存键必须拼配置指纹，否则配置变更误命中旧缓存——即 §1 端点配置指纹的业界依据 |
+| lm-eval group 配置 | 多 filter pipeline 一次声明、按 run 复用，原始输出只产一次 | 印证「run 一份、视图多份」；「一批内逐臂串行、样本输出共享」是业界常态，对应 P03 批内逐臂串行 |
+| OpenCompass | 数据集与模型两个注册表，评测任务 = 数据集×模型组合；输出进 `work_dir` 独立目录；闭源端点走 model api 注册 | 与 §2 横向矩阵、报告目录结构同构；注册表两层 ↔ 身份›实例 |
+| promptfoo providers | provider = 最小 adapter 契约（`id` + `callApi`），配置带 label 即可参与横向比较；结果缓存**默认开启**、可关 | `ProofreadProvider` 契约一致；「默认开缓存」恰是 §1「新端点首跑禁缓存」要防的反面教训 |
+| LangSmith concepts | 数据集自带版本（不可变快照），实验显式锚定 dataset+version；离线评测与线上评测是闭环两级，线上失败样本沉淀为新数据集版本 | 与 §3 manifest+版本门同构；source 归因+蒸馏回路有业界先例 |
+| 生态检索 | 「中文校对」检索结果多为无关噪声；「校对 并行测试」零结果——**第三方审校服务横向实测评测无现成开源项目** | §8 目录「发展方向」承认缺统一衡量口径与实测验证，开源界同样空白：增量召回/增量 FP 门+版本门是补位而非重复造轮子 |
+
+第二轮不新增机制改动，只补两条印证（缓存键拼端点配置指纹；本领域无开源先例
+的定位判断）与 §8 目录缺口的互相印证。§7 决策记录四项（冒烟批次级开关、跳闸
+继续+缺口标注、两层端点形态、重复实调提示+批内「已批准」）均已在 §1–§4 正文与
+画布落定。
 
 ## 7. 决策记录（2026-11-30）
 

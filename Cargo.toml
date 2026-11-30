@@ -8,6 +8,7 @@ members = [
     "gec-ja",
     "attribution-engine",
     "langfixer-llm",
+    "gec-providers",
     "api-server",
     "desktop-app",
     "lexicon-store",
@@ -36,6 +37,7 @@ media-core = { path = "media-core" }
 media-flow = { path = "media-flow" }
 langfixer-llm = { path = "langfixer-llm" }
 lexicon-store = { path = "lexicon-store" }
+gec-providers = { path = "gec-providers" }
 
 # 第三方
 serde = { version = "1", features = ["derive"] }

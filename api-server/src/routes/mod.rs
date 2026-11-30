@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod media;
 pub mod observability;
 pub mod optimization;
+pub mod providers;
 pub mod recheck;
 pub mod reflection_center;
 pub mod rules;
@@ -169,6 +170,25 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/gec/eval/compare", axum::routing::get(eval::compare))
         .route("/gec/eval/report/:id", axum::routing::get(eval::report))
         .route("/gec/eval/layers", axum::routing::get(eval::layers))
+        // 外部校对端点管理（EVAL_PROVIDERS.md 第二批；写面走 guard_settings_write，
+        // 评审身份未入白名单 ⇒ 默认 403）
+        .route("/gec/providers", axum::routing::get(providers::list))
+        .route(
+            "/gec/providers/endpoints",
+            axum::routing::post(providers::upsert_endpoint),
+        )
+        .route(
+            "/gec/providers/probe",
+            axum::routing::post(providers::probe),
+        )
+        .route(
+            "/gec/providers/endpoints/:id/enabled",
+            axum::routing::post(providers::set_enabled),
+        )
+        .route(
+            "/gec/providers/endpoints/:id",
+            axum::routing::delete(providers::delete_endpoint),
+        )
         .route("/gec/deps", axum::routing::get(deps::list))
         .route("/gec/deps/start", axum::routing::post(deps::start))
         .route("/gec/deps/recheck", axum::routing::post(deps::recheck))

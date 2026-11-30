@@ -450,10 +450,10 @@ fn mask_secrets(resp: &mut SettingsResponse) {
     }
 }
 
-/// 设置写入守卫。
+/// 设置写入守卫（供端点管理路由复用；语义见函数体注释）。
 /// - 网关形态：仅超级管理员密钥（或其会话）可改；
 /// - 单机形态：owner 激活（超管密钥首次登录）前本机即用户、零变化；激活后要求已验证凭证。
-fn guard_settings_write(ctx: &AuthContext, cfg: &GatewayConfig) -> Result<(), ApiError> {
+pub(crate) fn guard_settings_write(ctx: &AuthContext, cfg: &GatewayConfig) -> Result<(), ApiError> {
     if ctx.gateway {
         if !ctx.admin {
             return Err(ApiError::Forbidden(

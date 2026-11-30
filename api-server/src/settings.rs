@@ -98,6 +98,15 @@ pub struct AppSettings {
     /// 默认关——开发环境零副作用。任务实体与实存态见 `db_backup` 模块。
     #[serde(default)]
     pub db_backup_enabled: bool,
+    /// 外部校对端点注册表（身份›实例两层；`EVAL_PROVIDERS.md`）。
+    /// 缺省 = 内置蜜度/方正/自定义三身份模板 + 零端点；旧配置文件无此段时同样回退。
+    /// 端点密钥与 `llm.api_key` 同款仅本地存储，GET 侧必须脱敏（has_key）。
+    #[serde(default = "default_providers")]
+    pub providers: gec_providers::ProviderRegistry,
+}
+
+fn default_providers() -> gec_providers::ProviderRegistry {
+    gec_providers::ProviderRegistry::builtin()
 }
 
 /// 文档级审校作业设置（设置界面「文档审校」卡片；运行时即时生效）
@@ -199,6 +208,7 @@ impl AppSettings {
             },
             llm_model_id: default_llm_model_id(),
             llm_dual_judge: false,
+            providers: default_providers(),
             llm_dual_model_id: default_llm_dual_model_id(),
             llm_dual_base_url: String::new(),
             llm_dual_model: String::new(),
@@ -312,6 +322,7 @@ mod tests {
             decision: DecisionConfig::default(),
             l3: L3FeatureConfig::default(),
             embedding: EmbeddingConfig::default(),
+            providers: gec_providers::ProviderRegistry::builtin(),
             llm_model_id: "generic".into(),
             llm_dual_judge: false,
             llm_dual_model_id: "arm3".into(),

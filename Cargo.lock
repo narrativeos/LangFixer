@@ -100,6 +100,7 @@ dependencies = [
  "gec-core",
  "gec-en",
  "gec-ja",
+ "gec-providers",
  "gec-zh",
  "http",
  "image",
@@ -1979,6 +1980,22 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "shared-model",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "gec-providers"
+version = "1.2.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "shared-model",
  "thiserror 2.0.21",
  "tokio",
