@@ -24,7 +24,7 @@
 
 LangFixer 把语法纠错做成语法教学：指出错误之后，还回答「这个错为什么会犯」和「该怎么补」；你采纳的反馈会沉为训练数据，**越用越准**。个人装在自己机器上完全离线用；团队和机构自部署在内部网络，词表、术语与知识规则按自己的领域持续定制，文本默认不出域。
 
-**获取**：macOS / Windows / Linux 桌面安装包见 [GitHub Releases](https://github.com/narrativeos/LangFixer/releases)（Linux 为 AppImage；国内网络可走 [AtomGit 镜像](https://atomgit.com/futuremeng/LangFixer/releases)，直连更快，镜像暂以 macOS 包为主）· 浏览器打开 [langfixer.jiulu.ltd/app](https://langfixer.jiulu.ltd/app/) 即用，无需安装。安装包暂未做付费代码签名/公证，首次下载与打开会被 macOS Gatekeeper / Windows SmartScreen 拦截，属正常现象，放行方法见官网下载区[首次安装提示](https://langfixer.jiulu.ltd/#install-help)。
+**获取**：macOS / Windows / Linux 桌面安装包见 [GitHub Releases](https://github.com/narrativeos/LangFixer/releases)（Linux 为 AppImage；国内网络可走 [AtomGit 镜像](https://atomgit.com/futuremeng/LangFixer/releases)，直连更快，镜像暂以 macOS 包为主）· 浏览器打开 [langfixer.jiulu.ltd/app](https://langfixer.jiulu.ltd/app/) 即用，无需安装——在线版为小流量体验通道，提交会被记录。安装包暂未做付费代码签名/公证，首次下载与打开会被 macOS Gatekeeper / Windows SmartScreen 拦截，属正常现象，放行方法见官网下载区[首次安装提示](https://langfixer.jiulu.ltd/#install-help)。
 
 ## 目录
 
@@ -71,8 +71,11 @@ LangFixer 把它在产品里走成了检测 → 反馈 → 反思 → 训练 →
 
 **本地私域**（local-first / self-hosted——数据与算力在自己手里的部署形态）：桌面端
 完全离线运行，服务器形态自部署；规则层与 L3 特征模型跑在自己的机器上，文本只在
-显式配置了 LLM 端点时才外送复查讲解，不配置不影响离线能力；网关形态的日志与保留
-策略同样以「不记录用户文本」为红线（见 [docs/GATEWAY_AUTH.md](docs/GATEWAY_AUTH.md)）。
+显式配置了 LLM 端点时才外送复查讲解，不配置不影响离线能力。公网在线版则是小流量
+体验通道：提交的检测文本**会入库**，由 retention timer 按 `LANGFIXER_RETENTION_DAYS`
+（默认 7 天）清理，调用级日志只记元数据、不带明文（口径详见
+[docs/GATEWAY_AUTH.md](docs/GATEWAY_AUTH.md)）——文本不出域、日志策略握在自己手里，
+说的是桌面端与自部署形态。
 
 **个人与机构是两条平行线**：前者要的是装在自家机器上、完全离线的私人工具；后者
 要的是装在自己内网里的编校基础设施——文本不出域，词表、决策表与知识库按本机构
@@ -86,7 +89,7 @@ LangFixer 把它在产品里走成了检测 → 反馈 → 反思 → 训练 →
 
 ## 快速开始
 
-**马上体验**：浏览器打开 [langfixer.jiulu.ltd/app](https://langfixer.jiulu.ltd/app/) 即用，无需安装；桌面端完全离线可用（本地规则层），macOS / Windows / Linux 安装包见 [GitHub Releases](https://github.com/narrativeos/LangFixer/releases)，国内网络也可直接从 [AtomGit 发行版](https://atomgit.com/futuremeng/LangFixer/releases)下载（镜像当前以 macOS 包为主）。
+**马上体验**：浏览器打开 [langfixer.jiulu.ltd/app](https://langfixer.jiulu.ltd/app/) 即用，无需安装——在线版是小流量体验通道，提交的文本会入库并按保留期（默认 7 天）清理，敏感文本请改用桌面端或自部署；桌面端完全离线可用（本地规则层），macOS / Windows / Linux 安装包见 [GitHub Releases](https://github.com/narrativeos/LangFixer/releases)，国内网络也可直接从 [AtomGit 发行版](https://atomgit.com/futuremeng/LangFixer/releases)下载（镜像当前以 macOS 包为主）。
 
 **一行 API**（对已启动的本机 api-server，默认 `:4801`）：
 
