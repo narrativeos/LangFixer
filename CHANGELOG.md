@@ -13,6 +13,10 @@
   能力项，涉政敏感与知识校验类不送也不纳入；端点配置新增 appId 字段（非密，
   与 appSecret 成对，走端点 upsert 接口写入）并计入配置指纹。口径、映射表与待实调项见 docs/PROVIDER_MIDU.md；
   凭据需商务开通，未填时探测报鉴权失败属预期。
+- **离线测评模式（文件臂）落文档**：无 API 审校产品（首个实例 QKCLAW）的测评接入
+  协议——任务包导出（含 offset↔docx 映射）→ 人工批量交付 → 交付物原样封存 →
+  解析 Word 修订/批注成 Proposal，与在线臂同管道同报告；E6 门以样张解析通过 +
+  golden set 试跑替代。见 docs/EVAL_PROVIDERS.md §9，§8 目录同步补 QKCLAW 条目。
 
 ### 变更
 
