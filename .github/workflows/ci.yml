@@ -35,6 +35,19 @@ jobs:
       - name: 评测回归门（规则层金集，离线确定性；基线见 datasets/eval_reports/baseline_rules.json）
         run: cargo run --release -p gec-eval -- --check datasets/eval_reports/baseline_rules.json
 
+  registry:
+    name: Registry（测试集封存门 + 量具自检，离线）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: registry digest 封存门（E1；算法单一来源 = gold_registry.py）
+        run: node tools/check-registry-digests.mjs
+      - name: 测评中心自检（合成数据；含 digest 篡改即拒 + 句级 diff 断言）
+        run: python3 datasets/eval_server.py --selftest
+
   web-ui:
     name: Web UI（typecheck / test / build）
     runs-on: ubuntu-latest
