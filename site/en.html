@@ -146,6 +146,12 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   .grid,.dl-grid{grid-template-columns:1fr}
   section{padding:64px 0}
 }
+.ledger-bars{display:grid;gap:10px;margin-top:28px}
+.lb{display:grid;grid-template-columns:150px 1fr 72px;align-items:center;gap:12px;font-size:14px}
+.lb-n{color:var(--ink-2);font-weight:600}
+.lb-b{height:10px;background:var(--surface);border:1px solid var(--hairline);border-radius:999px;overflow:hidden}
+.lb-b i{display:block;height:100%;background:var(--ink);border-radius:999px}
+.lb-v{text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -296,6 +302,22 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   </div>
 </section>
 
+<section id="ledger">
+  <div class="wrap">
+    <p class="eyebrow">Public Ledger · Monthly</p>
+    <h2>What errors actually look like in real text.</h2>
+    <p class="lede">We continuously collect public Chinese text for proofreading evaluation. This ledger is produced by a <b>local rule-based fast screen</b>—it only estimates which error types suspected issues fall into; it is not a human gold standard. All figures are aggregated across many sources and <b>contain no source text</b>. Months below the publication threshold show only “in progress”.</p>
+    <div class="grid" id="ledger-stats">
+      <div class="card reveal"><h3 id="ld-pages">—</h3><p>Pages collected</p></div>
+      <div class="card reveal"><h3 id="ld-chars">—</h3><p>Characters collected</p></div>
+      <div class="card reveal"><h3 id="ld-sent">—</h3><p>Sentences scanned</p></div>
+      <div class="card reveal"><h3 id="ld-rate">—</h3><p>Candidate rate</p></div>
+    </div>
+    <div id="ledger-types" class="ledger-bars reveal"></div>
+    <p class="meta" id="ledger-note">Ledger in progress—figures appear once aggregated data clears the publication threshold.</p>
+  </div>
+</section>
+
 <section id="server">
   <div class="wrap">
     <p class="eyebrow">Server form</p>
@@ -420,6 +442,34 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   const els=document.querySelectorAll('.reveal');
   const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target);}});
   for(const el of els)io.observe(el);
+}
+{
+  const NAMES={spelling:'Spelling / typos',grammar:'Grammar',collocation:'Collocation',punctuation:'Punctuation',anomaly:'Anomalous usage',numeral:'Numerals',quantity_unit:'Quantities & units',serial_no:'Serial numbers',extra_char:'Extra characters',missing_char:'Missing characters',pos_error:'Part of speech',missing_component:'Missing components',redundant_component:'Redundant components',blend:'Blended constructions',conjunction:'Conjunctions',reference:'Reference / citation',logic:'Logic',semantic_dup:'Semantic duplication'};
+  const fallback=()=>{for(const id of ['ledger-stats','ledger-types'])document.getElementById(id).style.display='none';};
+  fetch('data/corpus-stats.json',{cache:'no-store'})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.json();})
+    .then(d=>{
+      const t=d.totals;
+      document.getElementById('ld-pages').textContent=t.pages.toLocaleString();
+      document.getElementById('ld-chars').textContent=t.chars.toLocaleString();
+      document.getElementById('ld-sent').textContent=t.sentences.toLocaleString();
+      document.getElementById('ld-rate').textContent=t.sentences?(t.candidates/t.sentences*100).toFixed(1)+'%':'—';
+      const box=document.getElementById('ledger-types');
+      const entries=Object.entries(d.types).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+      if(!entries.length){fallback();return;}
+      const max=entries[0][1];
+      for(const [k,v] of entries){
+        const row=document.createElement('div');row.className='lb';
+        const n=document.createElement('span');n.className='lb-n';n.textContent=NAMES[k]||k;
+        const bar=document.createElement('span');bar.className='lb-b';
+        const i=document.createElement('i');i.style.width=(v/max*100).toFixed(1)+'%';bar.appendChild(i);
+        const val=document.createElement('span');val.className='lb-v';val.textContent=v.toLocaleString();
+        row.append(n,bar,val);box.appendChild(row);
+      }
+      document.getElementById('ledger-note').textContent=
+        `Published ${d.published} · sentences by era: early ${d.eras.old.toLocaleString()} / mid ${d.eras.mid.toLocaleString()} / recent ${d.eras.new.toLocaleString()}`;
+    })
+    .catch(fallback);
 }
 {
   // Download source toggle: defaults to the AtomGit mirror, GitHub one click away; choice persisted in localStorage.

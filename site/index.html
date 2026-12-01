@@ -146,6 +146,12 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   .grid,.dl-grid{grid-template-columns:1fr}
   section{padding:64px 0}
 }
+.ledger-bars{display:grid;gap:10px;margin-top:28px}
+.lb{display:grid;grid-template-columns:118px 1fr 72px;align-items:center;gap:12px;font-size:14px}
+.lb-n{color:var(--ink-2);font-weight:600}
+.lb-b{height:10px;background:var(--surface);border:1px solid var(--hairline);border-radius:999px;overflow:hidden}
+.lb-b i{display:block;height:100%;background:var(--ink);border-radius:999px}
+.lb-v{text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -301,6 +307,22 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   </div>
 </section>
 
+<section id="ledger">
+  <div class="wrap">
+    <p class="eyebrow">公开台账 · 每月更新</p>
+    <h2>真实语料里，错误长什么样。</h2>
+    <p class="lede">我们持续采集公开中文文本用于校对能力评测。这份台账由<b>本地规则快筛</b>生成——它只回答「疑似错误落在哪些类型」，是估计口径，不是人工金标准；所有数字均为多来源聚合，<b>不含任何原文</b>。未达到发布门槛的月份，本页只显示「编制中」。</p>
+    <div class="grid" id="ledger-stats">
+      <div class="card reveal"><h3 id="ld-pages">—</h3><p>已收录页面</p></div>
+      <div class="card reveal"><h3 id="ld-chars">—</h3><p>已收录字数</p></div>
+      <div class="card reveal"><h3 id="ld-sent">—</h3><p>已扫描句子</p></div>
+      <div class="card reveal"><h3 id="ld-rate">—</h3><p>句级候选率</p></div>
+    </div>
+    <div id="ledger-types" class="ledger-bars reveal"></div>
+    <p class="meta" id="ledger-note">台账编制中——聚合数字达到发布门槛后自动出现。</p>
+  </div>
+</section>
+
 <section id="server">
   <div class="wrap">
     <p class="eyebrow">服务端形态</p>
@@ -425,6 +447,35 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   const els=document.querySelectorAll('.reveal');
   const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target);}});
   for(const el of els)io.observe(el);
+}
+{
+  // 公开台账：只读发布闸产出的聚合 JSON，数据不过闸即整页降级为「编制中」。
+  const NAMES={spelling:'错别字/拼写',grammar:'语法',collocation:'搭配',punctuation:'标点',anomaly:'异常表达',numeral:'数字',quantity_unit:'量与单位',serial_no:'序号',extra_char:'多字',missing_char:'缺字',pos_error:'词性误用',missing_component:'成分残缺',redundant_component:'成分冗余',blend:'句式杂揉',conjunction:'关联词',reference:'指代/引用',logic:'逻辑',semantic_dup:'语义重复'};
+  const fallback=()=>{for(const id of ['ledger-stats','ledger-types'])document.getElementById(id).style.display='none';};
+  fetch('data/corpus-stats.json',{cache:'no-store'})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.json();})
+    .then(d=>{
+      const t=d.totals;
+      document.getElementById('ld-pages').textContent=t.pages.toLocaleString();
+      document.getElementById('ld-chars').textContent=t.chars.toLocaleString();
+      document.getElementById('ld-sent').textContent=t.sentences.toLocaleString();
+      document.getElementById('ld-rate').textContent=t.sentences?(t.candidates/t.sentences*100).toFixed(1)+'%':'—';
+      const box=document.getElementById('ledger-types');
+      const entries=Object.entries(d.types).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+      if(!entries.length){fallback();return;}
+      const max=entries[0][1];
+      for(const [k,v] of entries){
+        const row=document.createElement('div');row.className='lb';
+        const n=document.createElement('span');n.className='lb-n';n.textContent=NAMES[k]||k;
+        const bar=document.createElement('span');bar.className='lb-b';
+        const i=document.createElement('i');i.style.width=(v/max*100).toFixed(1)+'%';bar.appendChild(i);
+        const val=document.createElement('span');val.className='lb-v';val.textContent=v.toLocaleString();
+        row.append(n,bar,val);box.appendChild(row);
+      }
+      document.getElementById('ledger-note').textContent=
+        `发布月份 ${d.published} · 句子按时代分布：早年 ${d.eras.old.toLocaleString()} / 近年 ${d.eras.mid.toLocaleString()} / 近期 ${d.eras.new.toLocaleString()}`;
+    })
+    .catch(fallback);
 }
 {
   // 下载源切换:默认 AtomGit 国内镜像,可切 GitHub;选择记在 localStorage。
