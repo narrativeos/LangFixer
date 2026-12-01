@@ -109,6 +109,10 @@
 - manifest 编码既有纪律：`arms_banned`（v23 不得作 Qwen3.8 系评测集）由量具执法；
   `provider_contamination` 按**数据集版本**绑定（midu 初赛伪数据 vs midu_gold 人工修正版
   风险不同），并关联去污染块表版本。
+- 送检（厂商曝光）台账走侧表 `registry/<name>.<vN>.exposure.json`（append-only，与句 id
+  侧表同族；manifest 封存物不可追加故不入 manifest）：盲测料送检即对厂商完全曝光，
+  用一轮永不复用打分；`registry_tool.py expose --name X --vendor V --batch roundN` 登记
+  （同 vendor+batch 重登拒），`list` 总览出「送检过」列防无意识复送。
 - 发版 = 新 manifest + supersedes 链，旧版永不删；CI 校验 registry 引用文件 digest
   全部对得上（对齐 `tools/check-*.mjs` 家族）。
 

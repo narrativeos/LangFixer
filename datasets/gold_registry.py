@@ -252,6 +252,41 @@ def write_ids(name: str, version: str, items: list) -> Path:
     return p
 
 
+# ── 送检（厂商曝光）台账 ────────────────────────────────────────────────
+# manifest 发版即封存不可追加，曝光登记走侧表 append-only（与句 id 侧表同族）。
+# 纪律：盲测料送检即对厂商完全曝光，用一轮永不复用打分；台账是轮换/退役的依据。
+
+
+def _exposure_path(name: str, version: str) -> Path:
+    return REGISTRY_DIR / f"{name}.{version}.exposure.json"
+
+
+def list_exposures(name: str, version: str | None = None) -> list:
+    """某 bench 版本的送检台账（bench 不存在抛 RegistryError；没送过 = []）。"""
+    m = resolve(name, version)
+    p = _exposure_path(m["name"], m["version"])
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+
+
+def record_exposure(name: str, vendor: str, *, version: str | None = None,
+                    batch: str = "", note: str = "") -> dict:
+    """登记一批料已送 vendor；同 vendor+batch 重登拒（防双计），bench 缺失拒。"""
+    vendor = (vendor or "").strip()
+    if not vendor:
+        raise RegistryError("vendor 不能为空")
+    m = resolve(name, version)
+    p = _exposure_path(m["name"], m["version"])
+    entries = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    if any(e["vendor"] == vendor and e.get("batch") == batch for e in entries):
+        raise RegistryError(f"重复登记: {name}@{m['version']} vendor={vendor} "
+                            f"batch={batch or '-'}（台账已有此送检批次）")
+    entry = {"vendor": vendor, "at": now_iso(), "batch": batch, "note": note,
+             "version": m["version"], "digest8": digest8(m["digest"])}
+    entries.append(entry)
+    p.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return entry
+
+
 def seal(name: str, gold_file: str, lang: str, beta: float, *,
          version: str | None = None, supersedes: str | None = "auto",
          source: str = "", builder: str = "", arms_banned: list | None = None,
