@@ -2276,5 +2276,20 @@ export const api = {
   patrolReport(run: string): Promise<{ run: string; md: string }> {
     return http.get('/patrol/report', { params: { run } }).then((r) => r.data)
   },
+  patrolAdd(body: {
+    domain: string
+    scheme?: string
+    shape: string
+    columns?: string[]
+    article_re?: string
+    url_template?: string
+    seeds?: string[]
+    id_range?: number[]
+    max_pages?: number
+    authorized?: boolean
+    note?: string
+  }): Promise<{ site: Record<string, unknown> }> {
+    return http.post('/patrol/sites', body).then((r) => r.data)
+  },
 }
 

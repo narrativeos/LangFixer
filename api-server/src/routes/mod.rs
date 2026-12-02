@@ -190,7 +190,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .nest(
             "/patrol",
             Router::new()
-                .route("/sites", axum::routing::get(patrol::sites))
+                .route(
+                    "/sites",
+                    axum::routing::get(patrol::sites).post(patrol::add_site),
+                )
                 .route("/state", axum::routing::get(patrol::state))
                 .route("/reports", axum::routing::get(patrol::reports))
                 .route("/report", axum::routing::get(patrol::report)),

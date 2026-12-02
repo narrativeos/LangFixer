@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { LButton, LEmpty, LSection, LTable, LTag } from '../ui'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { LButton, LCheckbox, LDialog, LEmpty, LInput, LSection, LSelect, LTable, LTag, toast } from '../ui'
 import { api } from '../api/client'
 import { errMsg } from '../lib/err'
 import type { LColumn } from '../ui'
 
 /**
- * 站点巡检（运营台，只读视图）：数据来自 site-patrol CLI 落下的 patrol/ 文件。
- * 这里只看元数据（url / sha / sig / 报告文本），不含也不应含页面正文；
- * 巡检/导出执行入口仍在 CLI（docs/SITE_PATROL.md），产品化发起任务属后续迭代。
+ * 站点巡检（运营台）：数据来自 site-patrol CLI 落下的 patrol/ 文件。
+ * 面板只做登记（POST /patrol/sites，写授权与设置写入同口径）+ 只读视图：
+ * 看元数据（url / sha / sig / 报告文本），不含也不应含页面正文；
+ * 巡检/导出执行入口仍在 CLI（docs/SITE_PATROL.md）。
  */
 interface SiteRow {
   domain: string
@@ -112,16 +113,83 @@ async function openSite(domain: string) {
 }
 
 onMounted(load)
+
+// ── 添加站点（只登记，不抓取；巡检仍由 CLI 发起）──
+const addOpen = ref(false)
+const adding = ref(false)
+const addError = ref('')
+const addForm = reactive({
+  domain: '',
+  shape: 'trs_index',
+  scheme: '',
+  columns: '',
+  article_re: '',
+  url_template: '',
+  seeds: '',
+  id_range: '',
+  max_pages: '',
+  authorized: false,
+  note: '',
+})
+const shapeOptions = [
+  { value: 'trs_index', label: 'trs_index · TRS 列表页（按栏目 index 分页）' },
+  { value: 'id_sweep', label: 'id_sweep · ID 扫描（url_template 含 {id}）' },
+  { value: 'link_seed', label: 'link_seed · 种子列表页抽一跳链接' },
+]
+const splitList = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
+const idRange = computed(() => splitList(addForm.id_range).map((x) => Number(x)).filter((n) => Number.isFinite(n)))
+
+function openAdd() {
+  addError.value = ''
+  Object.assign(addForm, {
+    domain: '', shape: 'trs_index', scheme: '', columns: '', article_re: '', url_template: '',
+    seeds: '', id_range: '', max_pages: '', authorized: false, note: '',
+  })
+  addOpen.value = true
+}
+
+async function submitAdd() {
+  addError.value = ''
+  const domain = addForm.domain.trim().toLowerCase()
+  if (!domain) {
+    addError.value = '请填写站点域名'
+    return
+  }
+  adding.value = true
+  try {
+    await api.patrolAdd({
+      domain,
+      scheme: addForm.scheme.trim(),
+      shape: addForm.shape,
+      columns: splitList(addForm.columns),
+      article_re: addForm.article_re.trim(),
+      url_template: addForm.url_template.trim(),
+      seeds: splitList(addForm.seeds),
+      id_range: idRange.value,
+      max_pages: Number(addForm.max_pages) || 0,
+      authorized: addForm.authorized,
+      note: addForm.note.trim(),
+    })
+    addOpen.value = false
+    toast(`已登记 ${domain}，用 site-patrol run --domain ${domain} 发起巡检`)
+    await load()
+  } catch (e) {
+    addError.value = errMsg(e)
+  } finally {
+    adding.value = false
+  }
+}
 </script>
 
 <template>
   <div class="pp">
     <LSection class="pp-card" title="站点巡检" :desc="`登记 ${rows.length} 站 · 巡检执行与导出在 site-patrol CLI（本视图只读）`">
       <template #actions>
+        <LButton variant="primary" size="sm" @click="openAdd">添加站点</LButton>
         <LButton variant="ghost" size="sm" :loading="loading" @click="load">刷新</LButton>
       </template>
       <LEmpty v-if="error" :text="error" />
-      <LEmpty v-else-if="!loading && !rows.length" text="尚未登记站点：用 site-patrol add --domain D --authorized 登记" />
+      <LEmpty v-else-if="!loading && !rows.length" text="尚未登记站点：点右上「添加站点」或用 site-patrol add --domain D --authorized 登记" />
       <LTable v-else-if="!loading" :columns="siteColumns" :rows="rows" row-key="domain" compact>
         <template #col-domain="{ row }">
           <code>{{ row.domain }}</code>
@@ -153,6 +221,47 @@ onMounted(load)
       <LEmpty v-else-if="!reportMd" text="暂无报告" />
       <pre v-else class="pp-md">{{ reportMd }}</pre>
     </LSection>
+
+    <LDialog v-model:visible="addOpen" title="添加巡检站点（仅登记，不抓取）" width="560px">
+      <div class="pp-form">
+        <label>站点域名 *
+          <LInput v-model="addForm.domain" placeholder="如 www.example.com" />
+        </label>
+        <label>抓取形态 *
+          <LSelect :model-value="addForm.shape" :options="shapeOptions" @update:model-value="addForm.shape = String($event)" />
+        </label>
+        <label v-if="addForm.shape === 'trs_index'">栏目（逗号分隔）
+          <LInput v-model="addForm.columns" placeholder="如 news,mtbd" />
+        </label>
+        <label v-if="addForm.shape === 'id_sweep'">URL 模板（含 {id}） *
+          <LInput v-model="addForm.url_template" placeholder="如 www.example.com/show?id={id}" />
+        </label>
+        <label v-if="addForm.shape === 'id_sweep'">ID 区间（a,b） *
+          <LInput v-model="addForm.id_range" placeholder="如 1,500" />
+        </label>
+        <label v-if="addForm.shape === 'link_seed'">种子列表页（每行一个绝对 URL） *
+          <LInput v-model="addForm.seeds" placeholder="https://www.example.com/news/index.html" />
+        </label>
+        <label>正文链接正则（留空用默认）
+          <LInput v-model="addForm.article_re" placeholder="如 /article/\\d+\\.html" />
+        </label>
+        <label>scheme（留空 = https 失败后自动降 http）
+          <LInput v-model="addForm.scheme" placeholder="https | http" />
+        </label>
+        <label>页数上限（0 = 默认）
+          <LInput v-model="addForm.max_pages" placeholder="0" />
+        </label>
+        <label>备注
+          <LInput v-model="addForm.note" placeholder="如：局属网站，人工核查授权" />
+        </label>
+        <LCheckbox v-model="addForm.authorized" label="已获授权监测（不勾选则巡检与导出均跳过该站）" />
+        <LEmpty v-if="addError" :text="addError" />
+      </div>
+      <template #footer>
+        <LButton @click="addOpen = false">取消</LButton>
+        <LButton variant="primary" :loading="adding" @click="submitAdd">登记</LButton>
+      </template>
+    </LDialog>
   </div>
 </template>
 
@@ -184,5 +293,17 @@ onMounted(load)
 }
 .pp-tag {
   margin-left: 6px;
+}
+.pp-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.pp-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim, inherit);
 }
 </style>
