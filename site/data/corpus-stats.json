@@ -2,9 +2,9 @@
  "schema": "cec-ledger/1",
  "published": "2027-01",
  "totals": {
-  "pages": 9467,
-  "chars": 13169334,
-  "sentences": 179271,
+  "pages": 9468,
+  "chars": 13169362,
+  "sentences": 179272,
   "candidates": 9367
  },
  "types": {
@@ -28,16 +28,16 @@
   "semantic_dup": 0
  },
  "genres": {
-  "官网文案": 172772,
+  "官网文案": 172773,
   "其他": 6499
  },
  "eras": {
   "old": 9445,
   "mid": 26249,
-  "new": 137837
+  "new": 137838
  },
  "categories": {
-  "core": 172796,
+  "core": 172797,
   "admin": 5625,
   "other": 850
  }
