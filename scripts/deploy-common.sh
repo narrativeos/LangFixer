@@ -291,7 +291,7 @@ local_start() { # 需要 .dev/gateway.env 就位（由 setup.sh local 生成）
   die "本机实例起了但 whoami 不通，见 .dev/gateway.log"
 }
 
-local_web_start() { # vite（:4805，反代 /gec /auth /admin → 4801）
+local_web_start() { # vite（:4805，反代 /gec /auth /admin /patrol → 4801，前缀表在 web-ui/vite.config.ts；服务端 nginx 如另有同名前缀表需同步）
   # 4805 已被占用时**不再另起一个**：Vite 会静默换端口到 4806，反代与文档全都对不上。
   # 常见情形是 scripts/dev.sh 或手工起的 Vite 还在跑——那正是我们要的，沿用即可。
   if [ -n "$(lsof -nP -ti tcp:4805 2>/dev/null | head -1)" ]; then
