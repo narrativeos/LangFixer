@@ -2253,5 +2253,28 @@ export const api = {
   docJobEventsUrl(id: string): string {
     return `/gec/doc-jobs/${encodeURIComponent(id)}/events`
   },
+  // ── 站点巡检（只读：patrol/ 数据文件；巡检由 site-patrol CLI 执行）──
+  patrolSites(): Promise<{
+    sites: {
+      site: { domain: string; shape: string; scheme?: string; authorized?: boolean; note?: string; added?: string }
+      summary: { patrolled: boolean; pages: number; pages_with_sig: number; sig_total: number; resolved: number; last_run: string }
+    }[]
+  }> {
+    return http.get('/patrol/sites').then((r) => r.data)
+  },
+  patrolState(domain: string): Promise<{
+    domain: string
+    last_run: string | null
+    resolved: string[]
+    pages: { url: string; n_sig: number; sigs: string[]; sha: string }[]
+  }> {
+    return http.get('/patrol/state', { params: { domain } }).then((r) => r.data)
+  },
+  patrolReports(): Promise<{ reports: { run: string }[] }> {
+    return http.get('/patrol/reports').then((r) => r.data)
+  },
+  patrolReport(run: string): Promise<{ run: string; md: string }> {
+    return http.get('/patrol/report', { params: { run } }).then((r) => r.data)
+  },
 }
 

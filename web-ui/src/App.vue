@@ -18,6 +18,7 @@ import LearningPanel from './components/LearningPanel.vue'
 import OnboardingDialog from './components/OnboardingDialog.vue'
 import ChannelConfirmDialog from './components/ChannelConfirmDialog.vue'
 import AccessPanel from './components/AccessPanel.vue'
+import PatrolPanel from './components/PatrolPanel.vue'
 import TokenGate from './components/TokenGate.vue'
 import InviteGate from './components/InviteGate.vue'
 import WorkbenchView from './views/WorkbenchView.vue'
@@ -61,7 +62,7 @@ const inConsole = computed(() => shellOf(activeView.value) === 'console')
 
 /** 运营台侧栏条目与可达性的单一判定(壳/侧栏/深链/菜单共用) */
 function consoleItemVisible(v: AppView): boolean {
-  if (v === 'rules' || v === 'knowledge' || v === 'evolution') return store.caps.ops
+  if (v === 'rules' || v === 'knowledge' || v === 'evolution' || v === 'patrol') return store.caps.ops
   if (v === 'layers') return identity.value.gateway || store.caps.ops
   if (v === 'access') return !isTauri
   if (v === 'settings') return canConfigure.value
@@ -516,6 +517,7 @@ if (isTauri) api.setWindowTheme(isDark.value)
           <LSection title="学习知识" desc="向量召回层的改错对与采纳资产"><LearnedKnowledgePanel /></LSection>
         </template>
         <EvolutionCenter v-else-if="activeView === 'evolution'" />
+        <PatrolPanel v-else-if="activeView === 'patrol'" />
         <LayerContributions v-else-if="activeView === 'layers'" />
         <AccessPanel v-else-if="activeView === 'access'" />
         <SettingsPanel v-else-if="activeView === 'settings'" />

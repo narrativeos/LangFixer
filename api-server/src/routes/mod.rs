@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod media;
 pub mod observability;
 pub mod optimization;
+pub mod patrol;
 pub mod provider_channel;
 pub mod providers;
 pub mod recheck;
@@ -34,10 +35,9 @@ pub mod settings;
 pub mod tables;
 pub mod training_center;
 
-use std::sync::Arc;
-
 use axum::Router;
 use axum::response::IntoResponse;
+use std::sync::Arc;
 
 use crate::state::AppState;
 
@@ -186,6 +186,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/gec/eval/compare", axum::routing::get(eval::compare))
         .route("/gec/eval/report/:id", axum::routing::get(eval::report))
         .route("/gec/eval/layers", axum::routing::get(eval::layers))
+        // ── 站点巡检只读视图（site-patrol 数据文件；元数据，不触发抓取）──
+        .nest(
+            "/patrol",
+            Router::new()
+                .route("/sites", axum::routing::get(patrol::sites))
+                .route("/state", axum::routing::get(patrol::state))
+                .route("/reports", axum::routing::get(patrol::reports))
+                .route("/report", axum::routing::get(patrol::report)),
+        )
         // 外部校对端点管理（EVAL_PROVIDERS.md 第二批；写面走 guard_settings_write，
         // 评审身份未入白名单 ⇒ 默认 403）
         .route("/gec/providers", axum::routing::get(providers::list))
