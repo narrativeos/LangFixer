@@ -84,3 +84,6 @@ backups/
 
 # logo 设计过程稿（本地会话产物，非仓库产物）
 design/
+
+# site-patrol 导出正文（盲测原料，交 cec-corpus 用，绝不入库）
+patrol/export/

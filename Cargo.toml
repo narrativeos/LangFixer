@@ -15,6 +15,7 @@ members = [
     "document-parse",
     "media-core",
     "media-flow",
+    "site-patrol",
     "tools/gec-eval",
 ]
 

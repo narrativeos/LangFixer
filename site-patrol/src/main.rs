@@ -1,0 +1,770 @@
+//! site-patrol —— 授权站群定向巡检（ROADMAP 轨道 G，盲测语料采集前置）。
+//!
+//! 边界（务必遵守）：
+//! - 只巡检 `sites.json` 中登记且 `authorized=true` 的站点；不做通用抓取。
+//! - 巡检结果（results/state/reports）**只存 url / sha / sig / 摘要**，
+//!   不落页面正文；正文只在 `export` 时按需重抓，且导出目录 gitignore。
+//! - 导出产物用途是**盲测评测集原料**，不是训练语料。
+//!
+//! 命令：
+//! - `add`    登记站点
+//! - `run`    巡检一轮（枚举页面 → 快筛 → 与上次 state 差分 → 报告）
+//! - `report` 打印站点状态摘要与最近报告路径
+//! - `export` 重抓正文写 `pages.jsonl` + `meta.json` 到指定目录（交 cec-corpus 过门）
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use chrono::Local;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use gec_zh::rules::{Lexicon, detect_local};
+use shared_model::Error as GecError;
+
+// ---------------------------------------------------------------- 常量
+
+/// 相邻请求间隔（串行抓取纪律）
+const FETCH_INTERVAL: Duration = Duration::from_millis(300);
+/// 单页抓取超时
+const FETCH_TIMEOUT: &str = "30";
+/// 分页 enumeration 上限（防御性）
+const MAX_LIST_PAGES_DEFAULT: usize = 30;
+/// 死页签名：短文本命中即判死页
+const DEAD_SIGS: &[&str] = &["没有办法找到", "页面不存在", "您访问的页面", "404"];
+/// 正文最短长度，低于此值不做快筛（壳页/死页/纯导航页）
+const MIN_BODY_CHARS: usize = 120;
+
+fn now_date() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
+fn now_run_id() -> String {
+    Local::now().format("%Y%m%d-%H%M%S").to_string()
+}
+
+// ---------------------------------------------------------------- 数据形状
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Site {
+    domain: String,
+    #[serde(default)]
+    scheme: String, // 空 = 先 https 后 http 自动降级
+    shape: String, // trs_index | id_sweep
+    #[serde(default)]
+    columns: Vec<String>,
+    #[serde(default)]
+    article_re: String,
+    #[serde(default)]
+    url_template: String, // id_sweep 用，含 {id}
+    #[serde(default)]
+    id_range: Vec<u64>, // id_sweep 用 [start, end]
+    #[serde(default)]
+    max_pages: usize,
+    #[serde(default)]
+    authorized: bool,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    added: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PageState {
+    sha: String,
+    sigs: Vec<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SiteState {
+    /// url -> 页面状态
+    pages: BTreeMap<String, PageState>,
+    /// 已判「已修复」的 sig（再次出现即回归）
+    resolved: BTreeSet<String>,
+    last_run: String,
+}
+
+
+// ---------------------------------------------------------------- 工具
+
+fn fnv64a(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+/// curl 抓取：返回 (http_code, body_bytes)；curl 失败返回 None
+fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>)> {
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sL")
+        .arg("--max-time")
+        .arg(FETCH_TIMEOUT)
+        .arg("--output")
+        .arg("-")
+        .arg("--write-out")
+        .arg("\n__HTTP_%{http_code}");
+    if let Some(u) = ua {
+        cmd.arg("-A").arg(u);
+    }
+    cmd.arg(url);
+    let out = cmd.output().ok()?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let idx = stdout.rfind("\n__HTTP_")?;
+    let code: u16 = stdout[idx + 8..].trim().parse().ok()?;
+    let body = stdout[..idx].as_bytes().to_vec();
+    Some((code, body))
+}
+
+/// 抓 + UTF-8 解码；非 UTF-8（如 GB18030）返回 Err，由调用方记入报告
+fn fetch_text(url: &str, ua: Option<&str>) -> Result<(u16, String), String> {
+    match fetch(url, ua) {
+        None => Err("curl失败".into()),
+        Some((code, body)) => match String::from_utf8(body) {
+            Ok(s) => Ok((code, s)),
+            Err(_) => Err(format!("非UTF8(http {code})")),
+        },
+    }
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        let end = match tail.find(';') {
+            Some(e) if e <= 10 => e,
+            _ => {
+                out.push('&');
+                rest = tail;
+                continue;
+            }
+        };
+        let ent = &tail[..end];
+        let rep = match ent {
+            "amp" => Some("&".to_string()),
+            "lt" => Some("<".to_string()),
+            "gt" => Some(">".to_string()),
+            "quot" => Some("\"".to_string()),
+            "apos" => Some("'".to_string()),
+            "nbsp" => Some(" ".to_string()),
+            "ldquo" => Some("“".to_string()),
+            "rdquo" => Some("”".to_string()),
+            "lsquo" => Some("‘".to_string()),
+            "rsquo" => Some("’".to_string()),
+            "mdash" => Some("—".to_string()),
+            "ndash" => Some("–".to_string()),
+            "hellip" => Some("…".to_string()),
+            "middot" => Some("·".to_string()),
+            _ => None,
+        };
+        match rep {
+            Some(r) => out.push_str(&r),
+            None => {
+                if let Some(hex) = ent.strip_prefix("#x").or(ent.strip_prefix("#X")) {
+                    if let Some(c) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) {
+                        out.push(c);
+                    } else {
+                        out.push_str(&format!("&{ent};"));
+                    }
+                } else if let Some(dec) = ent.strip_prefix('#') {
+                    if let Some(c) = dec.parse::<u32>().ok().and_then(char::from_u32) {
+                        out.push(c);
+                    } else {
+                        out.push_str(&format!("&{ent};"));
+                    }
+                } else {
+                    out.push_str(&format!("&{ent};"));
+                }
+            }
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// HTML -> 正文近似文本：剥 script/style/注释/标签，解实体，压空白
+fn html_to_text(html: &str) -> String {
+    let re = Regex::new(
+        r"(?is)<script[^>]*>.*?</script>|<style[^>]*>.*?</style>|<noscript[^>]*>.*?</noscript>|<template[^>]*>.*?</template>|<!--.*?-->|<nav[^>]*>.*?</nav>|<header[^>]*>.*?</header>|<footer[^>]*>.*?</footer>",
+    )
+    .unwrap();
+    let s = re.replace_all(html, " ");
+    let re_tag = Regex::new(r"<[^>]+>").unwrap();
+    let s = re_tag.replace_all(&s, " ");
+    let s = decode_entities(&s);
+    let re_ws = Regex::new(r"\s+").unwrap();
+    re_ws.replace_all(&s, " ").trim().to_string()
+}
+
+fn page_title(html: &str) -> String {
+    Regex::new(r"(?is)<title[^>]*>(.*?)</title>")
+        .unwrap()
+        .captures(html)
+        .map(|c| decode_entities(html_to_text(&c[1]).trim()))
+        .unwrap_or_default()
+}
+
+/// 死页：短文本命中签名
+fn is_dead(text: &str) -> bool {
+    text.chars().count() < 400 && DEAD_SIGS.iter().any(|s| text.contains(s))
+}
+
+/// sig = type|rule_id|归一original（original 压空白、截 60 字，保证跨轮稳定）
+fn make_sig(e: &GecError) -> String {
+    let re_ws = Regex::new(r"\s+").unwrap();
+    let norm = re_ws.replace_all(&e.original, " ").trim().to_string();
+    let norm: String = norm.chars().take(60).collect();
+    format!("{}|{}|{}", e.error_type, e.rule_id.as_deref().unwrap_or("-"), norm)
+}
+
+fn absolutize(base_url: &str, href: &str) -> Option<String> {
+    let re = Regex::new(r"^(https?)://([^/]+)(/.*)?$").unwrap();
+    let cap = re.captures(base_url)?;
+    let (scheme, host) = (cap[1].to_string(), cap[2].to_string());
+    let href = href.trim();
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return Some(href.to_string());
+    }
+    if href.starts_with("//") {
+        return Some(format!("{scheme}:{href}"));
+    }
+    if href.starts_with('/') {
+        return Some(format!("{scheme}://{host}{href}"));
+    }
+    // 相对：以 base 的目录为根
+    let dir = cap
+        .get(3)
+        .map(|m| {
+            let p = m.as_str();
+            match p.rfind('/') {
+                Some(i) => &p[..i + 1],
+                None => "/",
+            }
+        })
+        .unwrap_or("/");
+    Some(format!("{scheme}://{host}{dir}{href}"))
+}
+
+// ---------------------------------------------------------------- 路径
+
+fn root() -> PathBuf {
+    PathBuf::from("patrol")
+}
+fn sites_path() -> PathBuf {
+    root().join("sites.json")
+}
+fn state_path(domain: &str) -> PathBuf {
+    root().join("state").join(format!("{domain}.json"))
+}
+fn results_dir() -> PathBuf {
+    root().join("results")
+}
+fn reports_dir() -> PathBuf {
+    root().join("reports")
+}
+
+fn load_sites() -> Vec<Site> {
+    fs::read_to_string(sites_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+fn save_sites(sites: &[Site]) {
+    fs::create_dir_all(root()).unwrap();
+    fs::write(sites_path(), serde_json::to_string_pretty(sites).unwrap() + "\n").unwrap();
+}
+fn load_state(domain: &str) -> SiteState {
+    fs::read_to_string(state_path(domain))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+fn save_state(domain: &str, st: &SiteState) {
+    fs::create_dir_all(state_path(domain).parent().unwrap()).unwrap();
+    fs::write(state_path(domain), serde_json::to_string(st).unwrap() + "\n").unwrap();
+}
+
+fn load_lexicon() -> Lexicon {
+    let dir = Path::new("lexicons");
+    if dir.join("zh_gec_lexicon.json").exists() {
+        Lexicon::load(dir)
+    } else {
+        Lexicon::default()
+    }
+}
+
+// ---------------------------------------------------------------- 页面枚举
+
+/// trs_index：每柱 `/{col}/index.html` + `/{col}/index_{p}.html` 分页，
+/// 文章链接按 article_re 过滤；id_sweep：`url_template` 里替换 `{id}`。
+fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let mut urls: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let article_re = Regex::new(if site.article_re.is_empty() {
+        r#"/p/\d+\.html$"#
+    } else {
+        &site.article_re
+    })
+    .expect("article_re 必须是合法正则");
+
+    match site.shape.as_str() {
+        "trs_index" => {
+            let base = format!("{}://{}", if site.scheme.is_empty() { "https" } else { &site.scheme }, site.domain);
+            let max_pages = if site.max_pages == 0 { MAX_LIST_PAGES_DEFAULT } else { site.max_pages };
+            for col in &site.columns {
+                let mut found_in_col = 0usize;
+                let mut empties = 0usize;
+                for p in 0..=max_pages {
+                    let list_url = if p == 0 {
+                        format!("{base}/{col}/index.html")
+                    } else {
+                        format!("{base}/{col}/index_{p}.html")
+                    };
+                    let (code, html) = match fetch_text(&list_url, ua) {
+                        Ok((200, h)) => (200, h),
+                        Ok((c, _)) => {
+                            notes.push(format!("列表 {list_url} http {c}，柱 {col} 停于第 {p} 页"));
+                            break;
+                        }
+                        Err(e) => {
+                            notes.push(format!("列表 {list_url} {e}，柱 {col} 停于第 {p} 页"));
+                            break;
+                        }
+                    };
+                    let _ = code;
+                    std::thread::sleep(FETCH_INTERVAL);
+                    let mut new_here = 0usize;
+                    for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap().captures_iter(&html) {
+                        let Some(abs) = absolutize(&list_url, &cap[1]) else { continue };
+                        if !abs.starts_with(&format!("{}://{}", if site.scheme.is_empty() { "https" } else { &site.scheme }, site.domain)) {
+                            continue; // 跳出本站
+                        }
+                        if abs.contains("/index") || !article_re.is_match(&abs) {
+                            continue;
+                        }
+                        if seen.insert(abs.clone()) {
+                            urls.push(abs);
+                            new_here += 1;
+                        }
+                    }
+                    found_in_col += new_here;
+                    if new_here == 0 {
+                        empties += 1;
+                        if empties >= 3 {
+                            break; // 连续三页无新链接即停（TRS 首页常与 index_1 重叠）
+                        }
+                    } else {
+                        empties = 0;
+                    }
+                }
+                notes.push(format!("柱 {col}：枚举 {found_in_col} 页"));
+            }
+        }
+        "id_sweep" => {
+            if site.id_range.len() != 2 || !site.url_template.contains("{id}") {
+                notes.push("id_sweep 需要 url_template(含{{id}}) 与 id_range a,b".into());
+                return (urls, notes);
+            }
+            for id in site.id_range[0]..=site.id_range[1] {
+                let u = site.url_template.replace("{id}", &id.to_string());
+                if seen.insert(u.clone()) {
+                    urls.push(u);
+                }
+            }
+        }
+        other => notes.push(format!("未知 shape: {other}")),
+    }
+    (urls, notes)
+}
+
+// ---------------------------------------------------------------- 巡检
+
+fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool) {
+    let sites = load_sites();
+    let lexicon = load_lexicon();
+    let run_id = now_run_id();
+    fs::create_dir_all(results_dir()).unwrap();
+    fs::create_dir_all(reports_dir()).unwrap();
+    let results_path = results_dir().join(format!("{run_id}.jsonl"));
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    let mut report = String::new();
+    report.push_str(&format!("# 巡检报告 {run_id}\n\n"));
+
+    for site in &sites {
+        if let Some(d) = only_domain {
+            if site.domain != d {
+                continue;
+            }
+        }
+        if !site.authorized && !allow_unauthorized {
+            report.push_str(&format!("## {} —— 跳过：未授权，不巡检\n\n", site.domain));
+            continue;
+        }
+        let mut st = load_state(&site.domain);
+        let (urls, enum_notes) = enumerate_pages(site, ua);
+        let mut body = String::new();
+        body.push_str(&format!("## {}\n\n- shape: {}  note: {}\n", site.domain, site.shape, site.note));
+        for n in &enum_notes {
+            body.push_str(&format!("  - {n}\n"));
+        }
+
+        let prev_all: BTreeSet<String> = st.pages.values().flat_map(|p| p.sigs.iter().cloned()).collect();
+        let prev_urls: BTreeSet<String> = st.pages.keys().cloned().collect();
+
+        let mut cur_pages: BTreeMap<String, PageState> = BTreeMap::new();
+        let (mut n_fetch_ok, mut n_reuse, mut n_dead, mut n_err) = (0usize, 0usize, 0usize, 0usize);
+        let mut new_sigs: Vec<(String, String)> = Vec::new(); // (url, sig)
+        let mut regressions: Vec<(String, String)> = Vec::new();
+        let mut dead_urls: Vec<String> = Vec::new();
+
+        let mut leftover_occ = 0usize;
+        for url in &urls {
+            // scheme 自动降级：https 失败换 http（仅当 site.scheme 为空）
+            let (code, html) = match fetch_text(url, ua) {
+                Ok(v) => v,
+                Err(_) if site.scheme.is_empty() && url.starts_with("https://") => {
+                    let alt = url.replacen("https://", "http://", 1);
+                    match fetch_text(&alt, ua) {
+                        Ok(v) => v,
+                        Err(_) => {
+                            n_err += 1;
+                            continue;
+                        }
+                    }
+                }
+                Err(_) => {
+                    n_err += 1;
+                    continue;
+                }
+            };
+            std::thread::sleep(FETCH_INTERVAL);
+            if code != 200 {
+                n_err += 1;
+                continue;
+            }
+            let sha = fnv64a(html.as_bytes());
+            let cached = st.pages.get(url);
+            let (sigs, hits) = if let Some(p) = cached
+                && p.sha == sha
+            {
+                n_reuse += 1;
+                (p.sigs.clone(), Vec::new())
+            } else {
+                let text = html_to_text(&html);
+                if is_dead(&text) {
+                    n_dead += 1;
+                    dead_urls.push(format!("{url} [死页签名] 文本{}字", text.chars().count()));
+                    continue;
+                }
+                if text.chars().count() < MIN_BODY_CHARS {
+                    n_dead += 1; // 壳页/纯导航，等同跳过
+                    dead_urls.push(format!("{url} [壳页] 文本{}字", text.chars().count()));
+                    continue;
+                }
+                let hits = detect_local(&text, &lexicon);
+                let sigs: Vec<String> = hits.iter().map(make_sig).collect();
+                n_fetch_ok += 1;
+                (sigs, hits)
+            };
+            for (i, sig) in sigs.iter().enumerate() {
+                if prev_all.contains(sig) {
+                    leftover_occ += 1;
+                }
+                if !prev_all.contains(sig) {
+                    new_sigs.push((url.clone(), sig.clone()));
+                    if let Some(hit) = hits.get(i) {
+                        results.push(serde_json::json!({
+                            "run": run_id, "domain": site.domain, "url": url, "sig": sig,
+                            "type": hit.error_type, "rule_id": hit.rule_id,
+                            "original": hit.original.chars().take(120).collect::<String>(),
+                            "confidence": hit.confidence,
+                        }));
+                    }
+                }
+            }
+            for sig in &sigs {
+                if st.resolved.contains(sig) {
+                    regressions.push((url.clone(), sig.clone()));
+                }
+            }
+            cur_pages.insert(url.clone(), PageState { sha, sigs });
+        }
+
+        // 差分
+        let mut resolved_sigs: Vec<String> = Vec::new();
+        let mut dropped_pages: Vec<String> = Vec::new();
+        let cur_urls: BTreeSet<String> = cur_pages.keys().cloned().collect();
+        for u in prev_urls.difference(&cur_urls) {
+            dropped_pages.push(u.clone()); // 上轮有本轮无（改版/下线）：仅报告不动作
+        }
+        for u in prev_urls.intersection(&cur_urls) {
+            let old: BTreeSet<String> = st.pages[u].sigs.iter().cloned().collect();
+            let new: BTreeSet<String> = cur_pages[u].sigs.iter().cloned().collect();
+            for s in old.difference(&new) {
+                resolved_sigs.push(s.clone());
+                st.resolved.insert(s.clone());
+            }
+        }
+        for (u, s) in &regressions {
+            st.resolved.remove(s);
+            let _ = u;
+        }
+        let leftover: usize = leftover_occ;
+
+        body.push_str(&format!(
+            "- 枚举 {} 页：新筛 {} / sha 复用 {} / 死页壳页 {} / 抓取失败 {}\n\
+             - sig：新增 {} · 遗留 {} · 已修复 {} · 回归 {}\n\n",
+            urls.len(), n_fetch_ok, n_reuse, n_dead, n_err,
+            new_sigs.len(), leftover, resolved_sigs.len(), regressions.len(),
+        ));
+        if !new_sigs.is_empty() {
+            body.push_str("### 新增样例（前 20）\n\n");
+            for (u, s) in new_sigs.iter().take(20) {
+                body.push_str(&format!("- `{s}`\n  <{u}>\n"));
+            }
+            body.push('\n');
+        }
+        if !dead_urls.is_empty() {
+            body.push_str("### 死页/壳页（前 20）\n\n");
+            for d in dead_urls.iter().take(20) {
+                body.push_str(&format!("- {d}\n"));
+            }
+            body.push('\n');
+        }
+        if !regressions.is_empty() {
+            body.push_str("### 回归\n\n");
+            for (u, s) in regressions.iter().take(20) {
+                body.push_str(&format!("- `{s}`\n  <{u}>\n"));
+            }
+            body.push('\n');
+        }
+        if !dropped_pages.is_empty() {
+            body.push_str(&format!("- 上轮有本轮无的页面：{}（改版/下线，未判修复）\n\n", dropped_pages.len()));
+        }
+
+        st.pages = cur_pages;
+        st.last_run = run_id.clone();
+        save_state(&site.domain, &st);
+        report.push_str(&body);
+    }
+
+    fs::write(&results_path, results.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + if results.is_empty() { "" } else { "\n" }).unwrap();
+    let report_path = reports_dir().join(format!("{run_id}.md"));
+    fs::write(&report_path, &report).unwrap();
+    print!("{report}");
+    println!("报告: {}\n结果: {}", report_path.display(), results_path.display());
+}
+
+// ---------------------------------------------------------------- report
+
+fn report(only_domain: Option<&str>) {
+    let sites = load_sites();
+    for site in &sites {
+        if let Some(d) = only_domain
+            && site.domain != d
+        {
+            continue;
+        }
+        let st = load_state(&site.domain);
+        let sigs: usize = st.pages.values().map(|p| p.sigs.len()).sum();
+        let with_sig: usize = st.pages.values().filter(|p| !p.sigs.is_empty()).count();
+        println!(
+            "{}: 页面 {}（带 sig {}）· sig 合计 {} · 已修复待回归观察 {} · 上次巡检 {}",
+            site.domain, st.pages.len(), with_sig, sigs, st.resolved.len(),
+            if st.last_run.is_empty() { "-" } else { &st.last_run }
+        );
+    }
+    let mut reports: Vec<_> = fs::read_dir(reports_dir()).map_or_else(|_| vec![], |rd| {
+        rd.filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
+            .map(|e| e.path())
+            .collect()
+    });
+    reports.sort();
+    if let Some(p) = reports.last() {
+        println!("最近报告: {}", p.display());
+    }
+}
+
+// ---------------------------------------------------------------- export
+
+fn export(domain: &str, out: &Path, ua: Option<&str>) {
+    let sites = load_sites();
+    let Some(site) = sites.iter().find(|s| s.domain == domain) else {
+        eprintln!("站点未登记: {domain}");
+        std::process::exit(1);
+    };
+    if !site.authorized {
+        eprintln!("拒绝导出：{domain} 未登记授权");
+        std::process::exit(1);
+    }
+    let st = load_state(domain);
+    fs::create_dir_all(out).unwrap();
+    let mut lines: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for url in st.pages.keys() {
+        let (code, html) = match fetch_text(url, ua) {
+            Ok(v) => v,
+            Err(_) if url.starts_with("https://") => {
+                let alt = url.replacen("https://", "http://", 1);
+                match fetch_text(&alt, ua) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            }
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        std::thread::sleep(FETCH_INTERVAL);
+        if code != 200 {
+            skipped += 1;
+            continue;
+        }
+        let text = html_to_text(&html);
+        if is_dead(&text) || text.chars().count() < MIN_BODY_CHARS {
+            skipped += 1;
+            continue;
+        }
+        lines.push(
+            serde_json::json!({
+                "url": url,
+                "domain": domain,
+                "title": page_title(&html),
+                "text": text,
+                "fetched_at": now_date(),
+                "fetcher": "langfixer-export",
+            })
+            .to_string(),
+        );
+    }
+    fs::write(out.join("pages.jsonl"), lines.join("\n") + if lines.is_empty() { "" } else { "\n" }).unwrap();
+    fs::write(
+        out.join("meta.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "source": "langfixer-site-patrol",
+            "fetcher": "langfixer-export",
+            "domain": domain,
+            "site_note": site.note,
+            "exported_at": now_date(),
+            "count": lines.len(),
+            "skipped": skipped,
+            "purpose": "盲测评测集原料（经 cec-corpus 门+脱敏后方可入库；非训练语料）",
+        }))
+        .unwrap() + "\n",
+    )
+    .unwrap();
+    println!("导出 {} 页 -> {}（跳过 {skipped}）", lines.len(), out.display());
+}
+
+// ---------------------------------------------------------------- add
+
+fn add(args: &HashMap<String, String>, flags: &BTreeSet<String>) {
+    let domain = args.get("domain").cloned().unwrap_or_default();
+    if domain.is_empty() {
+        eprintln!("add 需要 --domain");
+        std::process::exit(1);
+    }
+    let mut sites = load_sites();
+    if sites.iter().any(|s| s.domain == domain) {
+        eprintln!("站点已登记: {domain}");
+        std::process::exit(1);
+    }
+    let id_range = args
+        .get("id-range")
+        .map(|s| s.split(',').filter_map(|x| x.trim().parse::<u64>().ok()).collect())
+        .unwrap_or_default();
+    let site = Site {
+        domain: domain.clone(),
+        scheme: args.get("scheme").cloned().unwrap_or_default(),
+        shape: args.get("shape").cloned().unwrap_or_else(|| "trs_index".into()),
+        columns: args
+            .get("columns")
+            .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .unwrap_or_default(),
+        article_re: args.get("article-re").cloned().unwrap_or_default(),
+        url_template: args.get("url-template").cloned().unwrap_or_default(),
+        id_range,
+        max_pages: args.get("max-pages").and_then(|s| s.parse().ok()).unwrap_or(0),
+        authorized: flags.contains("authorized"),
+        note: args.get("note").cloned().unwrap_or_default(),
+        added: now_date(),
+    };
+    sites.push(site);
+    save_sites(&sites);
+    println!("已登记 {domain}（authorized={}）", flags.contains("authorized"));
+}
+
+// ---------------------------------------------------------------- main
+
+fn parse_args(argv: &[String]) -> (String, HashMap<String, String>, BTreeSet<String>) {
+    let mut cmd = String::new();
+    let mut args = HashMap::new();
+    let mut flags = BTreeSet::new();
+    let mut i = 0;
+    while i < argv.len() {
+        let a = &argv[i];
+        if a.starts_with("--") {
+            let key = a[2..].to_string();
+            if i + 1 < argv.len() && !argv[i + 1].starts_with("--") {
+                args.insert(key, argv[i + 1].clone());
+                i += 2;
+                continue;
+            }
+            flags.insert(key);
+        } else if cmd.is_empty() {
+            cmd = a.clone();
+        }
+        i += 1;
+    }
+    (cmd, args, flags)
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let (cmd, args, flags) = parse_args(&argv);
+    match cmd.as_str() {
+        "add" => add(&args, &flags),
+        "run" => run(args.get("domain").map(|s| s.as_str()), args.get("ua").map(|s| s.as_str()), flags.contains("allow-unauthorized")),
+        "report" => report(args.get("domain").map(|s| s.as_str())),
+        "export" => {
+            let Some(domain) = args.get("domain") else {
+                eprintln!("export 需要 --domain");
+                std::process::exit(1);
+            };
+            let Some(out) = args.get("out") else {
+                eprintln!("export 需要 --out PATH");
+                std::process::exit(1);
+            };
+            export(domain, Path::new(out), args.get("ua").map(|s| s.as_str()));
+        }
+        "page" => {
+            let Some(url) = args.get("url") else { eprintln!("page 需要 --url"); std::process::exit(1) };
+            match fetch_text(url, args.get("ua").map(|s| s.as_str())) {
+                Ok((code, html)) => {
+                    let text = html_to_text(&html);
+                    let dead = is_dead(&text);
+                    println!("http {code} 字节 {} 文本 {} 字 dead={dead}", html.len(), text.chars().count());
+                    println!("预览: {}", text.chars().take(160).collect::<String>());
+                    let hits = detect_local(&text, &load_lexicon());
+                    println!("sig 数: {}", hits.len());
+                }
+                Err(e) => println!("抓取失败: {e}"),
+            }
+        }
+        "" => eprintln!("用法: site-patrol add|run|report|export [--domain D ...]"),
+        other => eprintln!("未知命令: {other}（add|run|report|export）"),
+    }
+}

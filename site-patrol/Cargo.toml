@@ -1,0 +1,13 @@
+[package]
+name = "site-patrol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gec-zh = { workspace = true }
+shared-model = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
