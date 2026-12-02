@@ -3,15 +3,15 @@
  "published": "2027-01",
  "totals": {
   "pages": 15728,
-  "chars": 23603682,
-  "sentences": 306088,
-  "candidates": 13503
+  "chars": 23605629,
+  "sentences": 306301,
+  "candidates": 13504
  },
  "types": {
   "spelling": 43,
   "grammar": 0,
   "collocation": 0,
-  "punctuation": 12764,
+  "punctuation": 12765,
   "anomaly": 0,
   "numeral": 447,
   "quantity_unit": 0,
@@ -28,16 +28,16 @@
   "semantic_dup": 0
  },
  "genres": {
-  "官网文案": 298693,
+  "官网文案": 298906,
   "其他": 7395
  },
  "eras": {
-  "old": 37960,
-  "mid": 69179,
-  "new": 187158
+  "old": 37962,
+  "mid": 69180,
+  "new": 187368
  },
  "categories": {
-  "core": 298717,
+  "core": 298930,
   "admin": 6521,
   "other": 850
  }
