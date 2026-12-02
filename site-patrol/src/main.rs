@@ -60,6 +60,8 @@ struct Site {
     #[serde(default)]
     url_template: String, // id_sweep 用，含 {id}
     #[serde(default)]
+    seeds: Vec<String>, // link_seed 用：列表页绝对 URL 列表
+    #[serde(default)]
     id_range: Vec<u64>, // id_sweep 用 [start, end]
     #[serde(default)]
     max_pages: usize,
@@ -380,6 +382,43 @@ fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) 
                 }
             }
         }
+        "link_seed" => {
+            // 种子列表页（可带 query）抽一跳文章链；seed 自身匹配 article_re 时也算正文
+            let seed_re = Regex::new(r#"^https?://[^/]+"#).unwrap();
+            for seed in &site.seeds {
+                let (code, html) = match fetch_text(seed, ua) {
+                    Ok((200, h)) => (200, h),
+                    Ok((c, _)) => {
+                        notes.push(format!("列表 {seed} http {c} 跳过"));
+                        continue;
+                    }
+                    Err(e) => {
+                        notes.push(format!("列表 {seed} {e} 跳过"));
+                        continue;
+                    }
+                };
+                let _ = code;
+                std::thread::sleep(FETCH_INTERVAL);
+                let mut new_here = 0usize;
+                if article_re.is_match(seed) && seen.insert(seed.clone()) {
+                    urls.push(seed.clone());
+                    new_here += 1;
+                }
+                for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap().captures_iter(&html) {
+                    let Some(abs) = absolutize(seed, &cap[1]) else { continue };
+                    // 同站（query 可不同）且形如正文
+                    let Some(hostpart) = seed_re.find(seed).map(|m| m.as_str().to_string()) else { continue };
+                    if !abs.starts_with(&hostpart) || abs.contains("/index") || !article_re.is_match(&abs) {
+                        continue;
+                    }
+                    if seen.insert(abs.clone()) {
+                        urls.push(abs);
+                        new_here += 1;
+                    }
+                }
+                notes.push(format!("种子 {seed}：抽 {new_here} 页"));
+            }
+        }
         other => notes.push(format!("未知 shape: {other}")),
     }
     (urls, notes)
@@ -696,6 +735,10 @@ fn add(args: &HashMap<String, String>, flags: &BTreeSet<String>) {
             .unwrap_or_default(),
         article_re: args.get("article-re").cloned().unwrap_or_default(),
         url_template: args.get("url-template").cloned().unwrap_or_default(),
+        seeds: args
+            .get("seeds")
+            .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .unwrap_or_default(),
         id_range,
         max_pages: args.get("max-pages").and_then(|s| s.parse().ok()).unwrap_or(0),
         authorized: flags.contains("authorized"),

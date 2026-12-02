@@ -10,10 +10,48 @@
     ],
     "article_re": "",
     "url_template": "",
+    "seeds": [],
     "id_range": [],
     "max_pages": 12,
     "authorized": true,
     "note": "公开官网自证7",
+    "added": "2026-12-02"
+  },
+  {
+    "domain": "www.crup.com.cn",
+    "scheme": "http",
+    "shape": "link_seed",
+    "columns": [],
+    "article_re": "/News/Detail\\?doi=",
+    "url_template": "",
+    "seeds": [
+      "http://www.crup.com.cn/News",
+      "http://www.crup.com.cn/News/List?type=%E6%96%B0%E9%97%BB%E5%8A%A8%E6%80%81",
+      "http://www.crup.com.cn/News/List?type=%E5%BE%AE%E4%BF%A1%E7%B2%BE%E9%80%89",
+      "http://www.crup.com.cn/News/List?type=%E7%84%A6%E7%82%B9%E8%AE%BF%E8%B0%88",
+      "http://www.crup.com.cn/News/List?type=%E7%B2%BE%E5%BD%A9%E4%B9%A6%E8%AF%84"
+    ],
+    "id_range": [],
+    "max_pages": 0,
+    "authorized": true,
+    "note": "官网自证4 hits",
+    "added": "2026-12-02"
+  },
+  {
+    "domain": "bfwy.com",
+    "scheme": "http",
+    "shape": "link_seed",
+    "columns": [],
+    "article_re": "/(xssdxq/[0-9]+|gywm/[0-9]+|zxtg|xssd)/",
+    "url_template": "",
+    "seeds": [
+      "http://bfwy.com/",
+      "http://bfwy.com/xssd/"
+    ],
+    "id_range": [],
+    "max_pages": 0,
+    "authorized": true,
+    "note": "官网自证6hits；新闻详情在IP站不追",
     "added": "2026-12-02"
   }
 ]

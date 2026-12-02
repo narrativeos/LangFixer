@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 trap 'kill 0' EXIT
 
 echo "==> 启动 api-server (http://localhost:4801)"
-cargo run -p api-server &
+cargo run -p api-server --bin api-server &
 
 echo "==> 启动 web-ui (http://localhost:4805)"
 cd web-ui
