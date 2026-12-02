@@ -1,0 +1,19 @@
+[
+  {
+    "domain": "www.cfemg.cn",
+    "scheme": "http",
+    "shape": "trs_index",
+    "columns": [
+      "jtxw",
+      "cjxw",
+      "xyzx"
+    ],
+    "article_re": "",
+    "url_template": "",
+    "id_range": [],
+    "max_pages": 12,
+    "authorized": true,
+    "note": "公开官网自证7",
+    "added": "2026-12-02"
+  }
+]
