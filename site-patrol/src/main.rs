@@ -231,6 +231,14 @@ fn absolutize(base_url: &str, href: &str) -> Option<String> {
     let cap = re.captures(base_url)?;
     let (scheme, host) = (cap[1].to_string(), cap[2].to_string());
     let href = href.trim();
+    if href.starts_with('#')
+        || href.to_lowercase().starts_with("javascript:")
+        || href.to_lowercase().starts_with("mailto:")
+        || href.to_lowercase().starts_with("tel:")
+        || href.to_lowercase().starts_with("data:")
+    {
+        return None;
+    }
     if href.starts_with("http://") || href.starts_with("https://") {
         return Some(href.to_string());
     }
@@ -306,7 +314,12 @@ fn load_lexicon() -> Lexicon {
 
 /// trs_index：每柱 `/{col}/index.html` + `/{col}/index_{p}.html` 分页，
 /// 文章链接按 article_re 过滤；id_sweep：`url_template` 里替换 `{id}`。
-fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) {
+fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, Vec<String>) {
+    let say = |s: String| {
+        if !quiet {
+            println!("{s}");
+        }
+    };
     let mut urls: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -330,6 +343,7 @@ fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) 
                     } else {
                         format!("{base}/{col}/index_{p}.html")
                     };
+                    say(format!("[枚举] 柱 {col} 第 {p} 页 {list_url}"));
                     let (code, html) = match fetch_text(&list_url, ua) {
                         Ok((200, h)) => (200, h),
                         Ok((c, _)) => {
@@ -386,6 +400,7 @@ fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) 
             // 种子列表页（可带 query）抽一跳文章链；seed 自身匹配 article_re 时也算正文
             let seed_re = Regex::new(r#"^https?://[^/]+"#).unwrap();
             for seed in &site.seeds {
+                say(format!("[枚举] 种子 {seed}"));
                 let (code, html) = match fetch_text(seed, ua) {
                     Ok((200, h)) => (200, h),
                     Ok((c, _)) => {
@@ -417,6 +432,7 @@ fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) 
                     }
                 }
                 notes.push(format!("种子 {seed}：抽 {new_here} 页"));
+                say(format!("[枚举] 抽到 {new_here} 新链"));
             }
         }
         other => notes.push(format!("未知 shape: {other}")),
@@ -426,7 +442,12 @@ fn enumerate_pages(site: &Site, ua: Option<&str>) -> (Vec<String>, Vec<String>) 
 
 // ---------------------------------------------------------------- 巡检
 
-fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool) {
+fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, quiet: bool) {
+    let say = |s: String| {
+        if !quiet {
+            println!("{s}");
+        }
+    };
     let sites = load_sites();
     let lexicon = load_lexicon();
     let run_id = now_run_id();
@@ -448,7 +469,8 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool) {
             continue;
         }
         let mut st = load_state(&site.domain);
-        let (urls, enum_notes) = enumerate_pages(site, ua);
+        say(format!("[站点] {} shape={} 开始巡检", site.domain, site.shape));
+        let (urls, enum_notes) = enumerate_pages(site, ua, quiet);
         let mut body = String::new();
         body.push_str(&format!("## {}\n\n- shape: {}  note: {}\n", site.domain, site.shape, site.note));
         for n in &enum_notes {
@@ -465,27 +487,31 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool) {
         let mut dead_urls: Vec<String> = Vec::new();
 
         let mut leftover_occ = 0usize;
-        for url in &urls {
+        let n = urls.len();
+        for (idx, url) in urls.iter().enumerate() {
             // scheme 自动降级：https 失败换 http（仅当 site.scheme 为空）
             let (code, html) = match fetch_text(url, ua) {
                 Ok(v) => v,
-                Err(_) if site.scheme.is_empty() && url.starts_with("https://") => {
+                Err(e) if !site.scheme.is_empty() || !url.starts_with("https://") => {
+                    say(format!("[{}/{}] {} → 抓取失败({e})", idx + 1, n, url));
+                    n_err += 1;
+                    continue;
+                }
+                Err(_) => {
                     let alt = url.replacen("https://", "http://", 1);
                     match fetch_text(&alt, ua) {
                         Ok(v) => v,
-                        Err(_) => {
+                        Err(e) => {
+                            say(format!("[{}/{}] {} → 抓取失败({e}，http降级亦败)", idx + 1, n, url));
                             n_err += 1;
                             continue;
                         }
                     }
                 }
-                Err(_) => {
-                    n_err += 1;
-                    continue;
-                }
             };
             std::thread::sleep(FETCH_INTERVAL);
             if code != 200 {
+                say(format!("[{}/{}] {} → http {code} 跳过", idx + 1, n, url));
                 n_err += 1;
                 continue;
             }
@@ -494,22 +520,26 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool) {
             let (sigs, hits) = if let Some(p) = cached
                 && p.sha == sha
             {
+                say(format!("[{}/{}] {} → sha未变 复用 {}sig", idx + 1, n, url, p.sigs.len()));
                 n_reuse += 1;
                 (p.sigs.clone(), Vec::new())
             } else {
                 let text = html_to_text(&html);
                 if is_dead(&text) {
+                    say(format!("[{}/{}] {} → 死页签名({}字)", idx + 1, n, url, text.chars().count()));
                     n_dead += 1;
                     dead_urls.push(format!("{url} [死页签名] 文本{}字", text.chars().count()));
                     continue;
                 }
                 if text.chars().count() < MIN_BODY_CHARS {
+                    say(format!("[{}/{}] {} → 壳页({}字)跳过", idx + 1, n, url, text.chars().count()));
                     n_dead += 1; // 壳页/纯导航，等同跳过
                     dead_urls.push(format!("{url} [壳页] 文本{}字", text.chars().count()));
                     continue;
                 }
                 let hits = detect_local(&text, &lexicon);
                 let sigs: Vec<String> = hits.iter().map(make_sig).collect();
+                say(format!("[{}/{}] {} → 新筛 {}字 {}sig", idx + 1, n, url, text.chars().count(), sigs.len()));
                 n_fetch_ok += 1;
                 (sigs, hits)
             };
@@ -780,7 +810,7 @@ fn main() {
     let (cmd, args, flags) = parse_args(&argv);
     match cmd.as_str() {
         "add" => add(&args, &flags),
-        "run" => run(args.get("domain").map(|s| s.as_str()), args.get("ua").map(|s| s.as_str()), flags.contains("allow-unauthorized")),
+        "run" => run(args.get("domain").map(|s| s.as_str()), args.get("ua").map(|s| s.as_str()), flags.contains("allow-unauthorized"), flags.contains("quiet")),
         "report" => report(args.get("domain").map(|s| s.as_str())),
         "export" => {
             let Some(domain) = args.get("domain") else {
