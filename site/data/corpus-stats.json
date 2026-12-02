@@ -2,21 +2,21 @@
  "schema": "cec-ledger/1",
  "published": "2027-01",
  "totals": {
-  "pages": 3471,
-  "chars": 6284283,
-  "sentences": 94125,
-  "candidates": 3626
+  "pages": 4462,
+  "chars": 8097083,
+  "sentences": 123483,
+  "candidates": 3874
  },
  "types": {
-  "spelling": 10,
+  "spelling": 13,
   "grammar": 0,
   "collocation": 0,
-  "punctuation": 3515,
+  "punctuation": 3737,
   "anomaly": 0,
   "numeral": 10,
   "quantity_unit": 0,
   "serial_no": 0,
-  "extra_char": 93,
+  "extra_char": 116,
   "missing_char": 0,
   "pos_error": 0,
   "missing_component": 0,
@@ -28,17 +28,17 @@
   "semantic_dup": 0
  },
  "genres": {
-  "官网文案": 88928,
-  "其他": 5197
+  "官网文案": 116984,
+  "其他": 6499
  },
  "eras": {
   "old": 5392,
-  "mid": 24287,
-  "new": 61466
+  "mid": 24504,
+  "new": 90607
  },
  "categories": {
-  "core": 88952,
-  "admin": 4323,
+  "core": 117008,
+  "admin": 5625,
   "other": 850
  }
 }
