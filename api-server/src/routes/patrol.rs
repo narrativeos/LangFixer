@@ -1,18 +1,20 @@
 //! 站点巡检只读视图（site-patrol 数据文件，见 docs/SITE_PATROL.md）。
 //!
-//! 边界：巡检/导出由 site-patrol CLI 执行；本模块**只读** state/reports，
-//! 唯一的写面是站点登记（POST /patrol/sites，写 `patrol/sites.json`）——
-//! 写面走 `guard_settings_write`，与设置写入同一授权口径。
-//! 只出 url / sha / sig / 报告文本等元数据，仓内本就没有页面正文，
-//! 这里也不产正文、不触发抓取。
+//! 边界：巡检抓取由 site-patrol CLI 执行——面板发起的「巡检任务」也只是
+//! api-server 后台 spawn 同一个 CLI（POST /patrol/run），不另实现抓取；
+//! 导出仍只走 CLI。state/reports 只读；写面（登记/发起/取消）均走
+//! `guard_settings_write`，与设置写入同一授权口径。
+//! 只出 url / sha / sig / 报告/任务日志等元数据，仓内本就没有页面正文，
+//! 这里也不产正文。
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::Extension;
 use axum::Json;
-use axum::extract::Query;
+use axum::extract::{Path as AxPath, Query};
 use chrono::Local;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -269,4 +271,294 @@ pub async fn report(Query(q): Query<HashMap<String, String>>) -> Result<Json<Val
         Ok(md) => Ok(Json(json!({ "run": run, "md": md }))),
         Err(_) => Err(ApiError::NotFound(format!("报告不存在: {run}"))),
     }
+}
+
+// ---------------------------------------------------------------- 巡检后台任务
+//
+// 面板发起 = 后台 spawn site-patrol CLI（同一个执行体，不另实现抓取）。
+// 任务表仅内存（服务重启即丢历史，但巡检结果照常落 patrol/ 文件不受影响）；
+// 每任务保留逐页实时日志尾部，面板轮询展示。
+
+const JOB_LOG_CAP: usize = 2000;
+const JOB_KEEP: usize = 20;
+
+#[derive(Clone)]
+struct PatrolJob {
+    id: String,
+    domain: String,
+    /// running | done | failed | canceled
+    status: String,
+    started_at: String,
+    finished_at: Option<String>,
+    exit_code: Option<i32>,
+    log: Vec<String>,
+    /// 面板已请求终止（子进程退出后据此判 canceled 而非 failed）
+    cancel_requested: bool,
+    pid: u32,
+}
+
+fn job_table() -> &'static Arc<Mutex<HashMap<String, PatrolJob>>> {
+    static JOBS: OnceLock<Arc<Mutex<HashMap<String, PatrolJob>>>> = OnceLock::new();
+    JOBS.get_or_init(Default::default)
+}
+
+fn now_ts() -> String {
+    Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn job_view(j: &PatrolJob, with_log: bool, offset: usize) -> Value {
+    let mut v = json!({
+        "id": j.id,
+        "domain": j.domain,
+        "status": j.status,
+        "started_at": j.started_at,
+        "finished_at": j.finished_at,
+        "exit_code": j.exit_code,
+        "log_lines": j.log.len(),
+    });
+    if with_log {
+        v["log"] = json!(j.log.iter().skip(offset).cloned().collect::<Vec<_>>());
+    }
+    v
+}
+
+/// 定位 site-patrol 执行体：环境变量覆盖 → api-server 同目录兄弟二进制 →
+/// dev 仓库内 cargo run（首次会先编译，稍慢）。
+enum PatrolCmd {
+    Bin(PathBuf),
+    DevCargo,
+}
+
+fn patrol_cmd() -> Option<PatrolCmd> {
+    if let Ok(p) = std::env::var("GEC_SITE_PATROL_BIN") {
+        let p = PathBuf::from(p);
+        if p.exists() {
+            return Some(PatrolCmd::Bin(p));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let sib = exe.parent()?.join("site-patrol");
+        if sib.exists() {
+            return Some(PatrolCmd::Bin(sib));
+        }
+    }
+    if Path::new("target/debug/site-patrol").exists() || Path::new("Cargo.toml").exists() {
+        return Some(PatrolCmd::DevCargo);
+    }
+    None
+}
+
+async fn read_lines<R: tokio::io::AsyncBufRead + Unpin + Send>(
+    r: R,
+    jobs: Arc<Mutex<HashMap<String, PatrolJob>>>,
+    id: String,
+) {
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = r.lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let mut js = jobs.lock().unwrap();
+        if let Some(j) = js.get_mut(&id) {
+            if j.log.len() >= JOB_LOG_CAP {
+                let drop_n = j.log.len() - JOB_LOG_CAP + 1;
+                j.log.drain(..drop_n);
+                j.log.push("…（日志过长，早期行已省略）".into());
+            }
+            j.log.push(line);
+        }
+    }
+}
+
+/// POST /patrol/run {domain} —— 后台发起一轮巡检（仅 authorized 站点）
+pub async fn run(
+    Extension(ctx): Extension<AuthContext>,
+    Extension(cfg): Extension<Arc<GatewayConfig>>,
+    Json(req): Json<RunReq>,
+) -> Result<Json<Value>, ApiError> {
+    guard_settings_write(&ctx, &cfg)?;
+    let domain = req.domain.trim().to_lowercase();
+    if !safe_domain(&domain) {
+        return Err(ApiError::BadRequest("domain 形不合法".into()));
+    }
+    let site = sites_list()
+        .into_iter()
+        .find(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
+        .ok_or_else(|| ApiError::NotFound(format!("站点未登记: {domain}")))?;
+    if site.get("authorized").and_then(Value::as_bool) != Some(true) {
+        return Err(ApiError::Conflict(format!(
+            "{domain} 未授权，面板不发起巡检（授权口径同 CLI）"
+        )));
+    }
+    let id = format!("patrol-{}", Local::now().format("%Y%m%d-%H%M%S"));
+    {
+        let mut js = job_table().lock().unwrap();
+        if js
+            .values()
+            .any(|j| j.domain == domain && j.status == "running")
+        {
+            return Err(ApiError::Conflict(format!(
+                "{domain} 已有巡检任务在跑: {}",
+                js.values()
+                    .find(|j| j.domain == domain && j.status == "running")
+                    .map(|j| j.id.clone())
+                    .unwrap_or_default()
+            )));
+        }
+        if js.len() >= JOB_KEEP {
+            let mut done: Vec<(String, String)> = js
+                .iter()
+                .filter(|(_, j)| j.status != "running")
+                .map(|(k, j)| (k.clone(), j.started_at.clone()))
+                .collect();
+            done.sort();
+            for (k, _) in done.into_iter().take(js.len() - JOB_KEEP + 1) {
+                js.remove(&k);
+            }
+        }
+        js.insert(
+            id.clone(),
+            PatrolJob {
+                id: id.clone(),
+                domain: domain.clone(),
+                status: "running".into(),
+                started_at: now_ts(),
+                finished_at: None,
+                exit_code: None,
+                log: Vec::new(),
+                cancel_requested: false,
+                pid: 0,
+            },
+        );
+    }
+    let cmd = match patrol_cmd() {
+        Some(c) => c,
+        None => {
+            job_table().lock().unwrap().get_mut(&id).unwrap().status = "failed".into();
+            return Err(ApiError::Internal(
+                "找不到 site-patrol 执行体（可设 GEC_SITE_PATROL_BIN）".into(),
+            ));
+        }
+    };
+    let mut cmdx = match cmd {
+        PatrolCmd::Bin(p) => {
+            let mut c = tokio::process::Command::new(p);
+            c.arg("run").arg("--domain").arg(&domain);
+            c
+        }
+        PatrolCmd::DevCargo => {
+            let mut c = tokio::process::Command::new("cargo");
+            c.args([
+                "run",
+                "-q",
+                "-p",
+                "site-patrol",
+                "--bin",
+                "site-patrol",
+                "--",
+                "run",
+                "--domain",
+            ]);
+            c.arg(&domain);
+            c
+        }
+    };
+    let mut child = cmdx
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(false)
+        .spawn()
+        .map_err(|e| ApiError::Internal(format!("spawn site-patrol 失败: {e}")))?;
+    let pid = child.id().unwrap_or(0);
+    job_table().lock().unwrap().get_mut(&id).unwrap().pid = pid;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let jobs_arc = job_table().clone();
+    let jid = id.clone();
+    tokio::spawn(async move {
+        // 日志管道必须与子进程并发消费（管道塞满会卡住 CLI）；退出后再回收状态
+        let out_t = stdout.map(|o| {
+            let (j, i) = (jobs_arc.clone(), jid.clone());
+            tokio::spawn(read_lines(tokio::io::BufReader::new(o), j, i))
+        });
+        let err_t = stderr.map(|e| {
+            let (j, i) = (jobs_arc.clone(), jid.clone());
+            tokio::spawn(read_lines(tokio::io::BufReader::new(e), j, i))
+        });
+        let status = child.wait().await;
+        if let Some(t) = out_t {
+            let _ = t.await;
+        }
+        if let Some(t) = err_t {
+            let _ = t.await;
+        }
+        let mut js = jobs_arc.lock().unwrap();
+        if let Some(j) = js.get_mut(&jid) {
+            let ok = matches!(&status, Ok(s) if s.success());
+            if ok {
+                j.status = "done".into();
+            } else if j.cancel_requested {
+                j.status = "canceled".into();
+            } else {
+                j.status = "failed".into();
+                j.exit_code = status.ok().and_then(|s| s.code());
+            }
+            j.finished_at = Some(now_ts());
+        }
+    });
+    Ok(Json(json!({ "job_id": id, "status": "running" })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunReq {
+    pub domain: String,
+}
+
+/// GET /patrol/jobs —— 近期巡检任务列表（新→旧，不含日志正文）
+pub async fn jobs_view() -> Json<Value> {
+    let js = job_table().lock().unwrap();
+    let mut list: Vec<&PatrolJob> = js.values().collect();
+    list.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    Json(json!({
+        "jobs": list.iter().map(|j| job_view(j, false, 0)).collect::<Vec<_>>()
+    }))
+}
+
+/// GET /patrol/job/:id?offset=N —— 单任务状态 + 日志（offset 增量拉取）
+pub async fn job(
+    AxPath(id): AxPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let js = job_table().lock().unwrap();
+    let j = js
+        .get(&id)
+        .ok_or_else(|| ApiError::NotFound(format!("任务不存在: {id}")))?;
+    let offset = q.get("offset").and_then(|s| s.parse().ok()).unwrap_or(0);
+    Ok(Json(job_view(j, true, offset)))
+}
+
+/// POST /patrol/job/:id/cancel —— 终止运行中的巡检任务
+pub async fn job_cancel(
+    Extension(ctx): Extension<AuthContext>,
+    Extension(cfg): Extension<Arc<GatewayConfig>>,
+    AxPath(id): AxPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    guard_settings_write(&ctx, &cfg)?;
+    let pid = {
+        let mut js = job_table().lock().unwrap();
+        let j = js
+            .get_mut(&id)
+            .ok_or_else(|| ApiError::NotFound(format!("任务不存在: {id}")))?;
+        if j.status != "running" {
+            return Err(ApiError::Conflict(format!("任务已终态: {}", j.status)));
+        }
+        j.cancel_requested = true;
+        j.log.push("（面板已请求终止）".into());
+        j.pid
+    };
+    if pid > 0 {
+        let _ = std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .output();
+    }
+    Ok(Json(json!({ "id": id, "status": "canceling" })))
 }

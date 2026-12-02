@@ -48,9 +48,11 @@ cargo run -p site-patrol -- export --domain www.cfemg.cn \
 - `shape`：`trs_index`（TRS 柱目分页）| `id_sweep`（`--url-template` 含
   `{id}` + `--id-range a,b`）| `link_seed`（`--seeds` 列表页绝对 URL 逗号串，
   抽一跳 `article_re` 匹配的链接；query 分页站/MVC 站通用）。
-- 登记也可走管理台「站点巡检」面板的「添加站点」表单（POST
-  `/patrol/sites`，与设置写入同一写授权口径）；面板只做登记与查看，
-  巡检发起与导出仍只走上面的 CLI。
+- 登记与巡检发起都可走管理台「站点巡检」面板：「添加站点」登记（POST
+  `/patrol/sites`）；站点表「巡检」后台发起一轮（POST `/patrol/run`，
+  api-server spawn 同一个 CLI，面板实时展日志、可终止；任务表仅内存，
+  巡检结果照常落 `patrol/` 文件）；写面与设置写入同一授权口径。
+  导出仍只走下面的 CLI。
 - `run` 默认实时逐页打日志（`[n/total] url → 复用/新筛/壳页/失败`），
   调试时便于盯过仓过程；不要日志加 `--quiet`。
 - 抓取串行 + 300ms 间隔；https 失败自动降级 http（未显式 `--scheme` 时）。

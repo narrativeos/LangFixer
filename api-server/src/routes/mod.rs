@@ -186,7 +186,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/gec/eval/compare", axum::routing::get(eval::compare))
         .route("/gec/eval/report/:id", axum::routing::get(eval::report))
         .route("/gec/eval/layers", axum::routing::get(eval::layers))
-        // ── 站点巡检只读视图（site-patrol 数据文件；元数据，不触发抓取）──
+        // ── 站点巡检（site-patrol 数据文件；登记/发起走写守卫，巡检本体由
+        // 后台 spawn CLI 执行；视图只出元数据，不产正文）──
         .nest(
             "/patrol",
             Router::new()
@@ -194,6 +195,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                     "/sites",
                     axum::routing::get(patrol::sites).post(patrol::add_site),
                 )
+                .route("/run", axum::routing::post(patrol::run))
+                .route("/jobs", axum::routing::get(patrol::jobs_view))
+                .route("/job/:id", axum::routing::get(patrol::job))
+                .route("/job/:id/cancel", axum::routing::post(patrol::job_cancel))
                 .route("/state", axum::routing::get(patrol::state))
                 .route("/reports", axum::routing::get(patrol::reports))
                 .route("/report", axum::routing::get(patrol::report)),

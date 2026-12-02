@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { LButton, LCheckbox, LDialog, LEmpty, LInput, LSection, LSelect, LTable, LTag, toast } from '../ui'
 import { api } from '../api/client'
 import { errMsg } from '../lib/err'
@@ -29,6 +29,15 @@ interface PageRow {
   sigs: string[]
   sha: string
 }
+interface JobRow {
+  id: string
+  domain: string
+  status: string
+  started_at: string
+  finished_at: string | null
+  exit_code: number | null
+  log_lines: number
+}
 
 const rows = ref<SiteRow[]>([])
 const error = ref('')
@@ -49,7 +58,7 @@ const siteColumns: LColumn<SiteRow>[] = [
   { key: 'pages_with_sig', label: '带sig页', width: '76px', align: 'right' },
   { key: 'sig_total', label: 'sig', width: '60px', align: 'right' },
   { key: 'last_run', label: '上次巡检', width: '150px' },
-  { key: 'ops', label: '操作', width: '90px', align: 'right' },
+  { key: 'ops', label: '操作', width: '140px', align: 'right' },
 ]
 const pageColumns: LColumn<PageRow>[] = [
   { key: 'url', label: 'URL' },
@@ -112,7 +121,13 @@ async function openSite(domain: string) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadJobs()
+})
+onBeforeUnmount(() => {
+  if (poll) clearInterval(poll)
+})
 
 // ── 添加站点（只登记，不抓取；巡检仍由 CLI 发起）──
 const addOpen = ref(false)
@@ -179,6 +194,98 @@ async function submitAdd() {
     adding.value = false
   }
 }
+
+// ── 巡检任务（面板发起：api-server 后台 spawn site-patrol CLI，不另实现抓取）──
+const jobs = ref<JobRow[]>([])
+const selJob = ref('')
+const jobLog = ref<string[]>([])
+const jobOff = ref(0)
+const jobLogEl = ref<HTMLElement | null>(null)
+let poll: ReturnType<typeof setInterval> | null = null
+
+const jobStatusTone: Record<string, 'ok' | 'warn' | 'danger' | 'neutral'> = {
+  running: 'warn', done: 'ok', failed: 'danger', canceled: 'neutral',
+}
+const jobStatusLabel: Record<string, string> = {
+  running: '巡检中', done: '完成', failed: '失败', canceled: '已终止',
+}
+const jobColumns: LColumn<JobRow>[] = [
+  { key: 'domain', label: '站点', width: '200px' },
+  { key: 'status', label: '状态', width: '110px' },
+  { key: 'started_at', label: '开始', width: '150px' },
+  { key: 'finished_at', label: '结束', width: '150px' },
+  { key: 'ops', label: '操作', width: '140px', align: 'right' },
+]
+const running = computed(() => jobs.value.some((j) => j.status === 'running'))
+const runningDomain = (d: string) => jobs.value.some((j) => j.domain === d && j.status === 'running')
+
+async function loadJobs() {
+  try {
+    jobs.value = (await api.patrolJobs()).jobs
+  } catch {
+    /* 任务表缺失不阻断站点视图 */
+  }
+  ensurePoll()
+}
+
+function ensurePoll() {
+  if (running.value && !poll) poll = setInterval(tick, 2000)
+  if (!running.value && poll) {
+    clearInterval(poll)
+    poll = null
+    load() // 任务收尾后刷新站点摘要
+    if (selected.value) openSite(selected.value)
+  }
+}
+
+async function tick() {
+  try {
+    jobs.value = (await api.patrolJobs()).jobs
+  } catch {
+    /* 轮询瞬断不中断 */
+  }
+  if (selJob.value) await pullLog()
+  ensurePoll()
+}
+
+async function pullLog() {
+  try {
+    const j = await api.patrolJob(selJob.value, jobOff.value)
+    jobLog.value.push(...j.log)
+    jobOff.value += j.log.length
+    await nextTick()
+    if (jobLogEl.value) jobLogEl.value.scrollTop = jobLogEl.value.scrollHeight
+  } catch {
+    /* 日志增量拉取失败下一轮重试 */
+  }
+}
+
+async function runSite(domain: string) {
+  try {
+    const r = await api.patrolRun(domain)
+    toast(`已发起 ${domain} 巡检（后台任务 ${r.job_id}）`, 'ok')
+    await openJob(r.job_id)
+    ensurePoll()
+  } catch (e) {
+    toast(errMsg(e), 'danger')
+  }
+}
+
+async function openJob(id: string) {
+  selJob.value = id
+  jobLog.value = []
+  jobOff.value = 0
+  await pullLog()
+}
+
+async function cancelJob(id: string) {
+  try {
+    await api.patrolJobCancel(id)
+    toast('已请求终止，待当前页收尾', 'warn')
+  } catch (e) {
+    toast(errMsg(e), 'danger')
+  }
+}
 </script>
 
 <template>
@@ -203,7 +310,15 @@ async function submitAdd() {
           <LTag v-else tone="warn">未巡检</LTag>
         </template>
         <template #col-ops="{ row }">
-          <LButton size="sm" :disabled="!row.patrolled" @click="openSite(row.domain)">明细</LButton>
+          <span class="pp-ops">
+            <LButton
+              size="sm"
+              :disabled="!row.authorized || runningDomain(row.domain)"
+              :title="row.authorized ? '后台发起一轮巡检' : '未授权站点不发起巡检（授权口径同 CLI）'"
+              @click="runSite(row.domain)"
+            >巡检</LButton>
+            <LButton size="sm" :disabled="!row.patrolled" @click="openSite(row.domain)">明细</LButton>
+          </span>
         </template>
       </LTable>
     </LSection>
@@ -220,6 +335,29 @@ async function submitAdd() {
       <LEmpty v-if="reportLoading" text="载入中…" />
       <LEmpty v-else-if="!reportMd" text="暂无报告" />
       <pre v-else class="pp-md">{{ reportMd }}</pre>
+    </LSection>
+
+    <LSection class="pp-card" title="巡检任务" desc="面板发起的后台巡检（api-server 后台拉起 site-patrol，同一执行体）；日志为 CLI 实时逐页输出">
+      <LEmpty v-if="!jobs.length" text="暂无巡检任务：在站点表点「巡检」发起一轮" />
+      <template v-else>
+        <LTable :columns="jobColumns" :rows="jobs" row-key="id" compact>
+          <template #col-domain="{ row }"><code>{{ row.domain }}</code></template>
+          <template #col-status="{ row }">
+            <LTag :tone="jobStatusTone[row.status] ?? 'neutral'">{{ jobStatusLabel[row.status] ?? row.status }}</LTag>
+            <span v-if="row.exit_code" class="pp-exit">退出码 {{ row.exit_code }}</span>
+          </template>
+          <template #col-ops="{ row }">
+            <span class="pp-ops">
+              <LButton size="sm" @click="openJob(row.id)">日志</LButton>
+              <LButton v-if="row.status === 'running'" size="sm" variant="danger" @click="cancelJob(row.id)">终止</LButton>
+            </span>
+          </template>
+        </LTable>
+        <template v-if="selJob">
+          <div class="pp-joblog-head">任务日志 · {{ selJob }}</div>
+          <pre ref="jobLogEl" class="pp-md">{{ jobLog.join('\n') || '（暂无输出）' }}</pre>
+        </template>
+      </template>
     </LSection>
 
     <LDialog v-model:visible="addOpen" title="添加巡检站点（仅登记，不抓取）" width="560px">
@@ -293,6 +431,20 @@ async function submitAdd() {
 }
 .pp-tag {
   margin-left: 6px;
+}
+.pp-ops {
+  display: inline-flex;
+  gap: 6px;
+}
+.pp-exit {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--text-dim, inherit);
+}
+.pp-joblog-head {
+  margin: var(--space-3) 0 4px;
+  font-size: 12px;
+  color: var(--text-dim, inherit);
 }
 .pp-form {
   display: flex;

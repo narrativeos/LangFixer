@@ -2291,5 +2291,36 @@ export const api = {
   }): Promise<{ site: Record<string, unknown> }> {
     return http.post('/patrol/sites', body).then((r) => r.data)
   },
+  patrolRun(domain: string): Promise<{ job_id: string; status: string }> {
+    return http.post('/patrol/run', { domain }).then((r) => r.data)
+  },
+  patrolJobs(): Promise<{
+    jobs: {
+      id: string
+      domain: string
+      status: string
+      started_at: string
+      finished_at: string | null
+      exit_code: number | null
+      log_lines: number
+    }[]
+  }> {
+    return http.get('/patrol/jobs').then((r) => r.data)
+  },
+  patrolJob(id: string, offset = 0): Promise<{
+    id: string
+    domain: string
+    status: string
+    started_at: string
+    finished_at: string | null
+    exit_code: number | null
+    log_lines: number
+    log: string[]
+  }> {
+    return http.get(`/patrol/job/${encodeURIComponent(id)}`, { params: { offset } }).then((r) => r.data)
+  },
+  patrolJobCancel(id: string): Promise<{ id: string; status: string }> {
+    return http.post(`/patrol/job/${encodeURIComponent(id)}/cancel`).then((r) => r.data)
+  },
 }
 
