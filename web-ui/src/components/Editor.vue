@@ -112,6 +112,11 @@ function syncMirror() {
   // 宽＝ textarea 内容宽（clientWidth 已排滚动条），镜像换行才会一致
   inner.style.boxSizing = 'border-box'
   inner.style.width = `${ta.clientWidth}px`
+  // backdrop inset:0 贴的是包装层 padding-box 原点，而文字画在 content-box
+  // 原点（纸面 padding 在包装层上，textarea 自身 padding 为 0）；把镜像层
+  // 钉回 textarea 在包装层内的偏移，色块才不会整体左上漂移。
+  inner.style.left = `${ta.offsetLeft}px`
+  inner.style.top = `${ta.offsetTop}px`
 }
 
 function syncScroll() {
