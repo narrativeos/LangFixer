@@ -328,6 +328,8 @@ dialog.l-dialog menu.l-dialog__foot {
   line-height: var(--lh-body);
   color: var(--text);
   max-width: 76ch;
+  /* 全宽窗口下正文列居中：空自分到两侧而不是一侧裂开 */
+  margin-inline: auto;
   white-space: pre-wrap;
   word-break: break-word;
 }

@@ -380,6 +380,8 @@ watch(segments, () => nextTick(syncScroll))
   display: block;
   width: 100%;
   max-width: 76ch;
+  /* 与校样态正文列同一口径：全宽下居中 */
+  margin-inline: auto;
   min-height: 40vh;
   padding: var(--space-4) var(--space-2);
   border: 0;
@@ -413,7 +415,7 @@ html.desktop .l-editor-area {
   width: 180px;
 }
 .editor-warn {
-  margin: 0;
+  margin: 0 auto;
   max-width: 76ch;
   padding: var(--space-2) var(--space-3);
   background: var(--warn-soft);
