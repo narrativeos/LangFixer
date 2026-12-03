@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LangFixer —— The grammar checker that teaches you why you got it wrong</title>
-<meta name="description" content="LangFixer is an open-source grammar checker and grammar teacher. It flags errors in Chinese, English and Japanese text, explains why each mistake happens, and gives knowledge-point lessons and levelled practice. Fully offline desktop, self-hostable server. Apache-2.0.">
+<meta name="description" content="LangFixer is an open-source grammar checker and grammar teacher. It flags errors in Chinese, English and Japanese text, explains why each mistake happens, gives knowledge-point lessons and levelled practice, and runs scheduled patrols over your authorized websites. Fully offline desktop, self-hostable server. Apache-2.0.">
 <meta property="og:title" content="LangFixer —— The grammar checker that teaches you why you got it wrong">
 <meta property="og:description" content="Beyond flagging errors in Chinese, English and Japanese text, it explains why each mistake happens — the goal is not to fix this sentence, but to eliminate this class of mistakes.">
 <meta property="og:type" content="website">
@@ -15,16 +15,15 @@
   --ink:#0b0d10;
   --ink-2:#3d434c;
   --ink-3:#6b7280;
-  --accent:#4f46e5;
-  --accent-ink:#4338ca;
-  --accent-soft:rgba(79,70,229,.09);
+  --accent:#4338ca;
+  --accent-ink:#3730a3;
+  --accent-soft:rgba(55,48,163,.07);
   --bg:#ffffff;
-  --surface:#f5f6fc;
-  --hairline:#e5e7f0;
-  --radius:18px;
+  --surface:#f6f7fa;
+  --hairline:#e3e5ec;
+  --radius:12px;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
 body{
   margin:0;
   font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Helvetica","Noto Sans",sans-serif;
@@ -34,7 +33,10 @@ body{
 }
 a{color:var(--accent-ink);text-decoration:none}
 a:hover{text-decoration:underline}
-h1,h2,h3{letter-spacing:-.02em;line-height:1.15;margin:0}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.skip-link{position:absolute;left:-9999px;top:0;z-index:100;background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;font-weight:650}
+.skip-link:focus{left:12px;top:12px;text-decoration:none;color:#fff}
+h1,h2,h3,h4{font-family:ui-serif,"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,serif;letter-spacing:0;line-height:1.3;margin:0;font-weight:700}
 p{margin:0}
 .wrap{max-width:1120px;margin:0 auto;padding:0 24px}
 
@@ -68,18 +70,17 @@ h1 em{font-style:normal;color:var(--accent)}
 /* strip */
 .strip{border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);margin-top:76px;background:var(--surface)}
 .strip-in{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:18px 24px;color:var(--ink-3);font-size:14px;font-weight:550}
-.pill{border:1px solid var(--hairline);background:#fff;border-radius:999px;padding:4px 14px;font-weight:650;color:var(--ink);font-size:13px;letter-spacing:.02em}
+.pill{border:1px solid var(--hairline);background:#fff;border-radius:5px;padding:4px 14px;font-weight:650;color:var(--ink);font-size:13px;letter-spacing:.02em}
 
 /* sections */
 section{padding:96px 0}
-.eyebrow{font-weight:700;font-size:14px;letter-spacing:.06em;color:var(--accent-ink)}
-h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:780px}
+.eyebrow{font-weight:700;font-size:13px;letter-spacing:.18em;color:var(--accent-ink)}
+h2{margin-top:12px;font-size:clamp(25px,3.4vw,38px);max-width:780px}
 .lede{margin-top:14px;max-width:740px;color:var(--ink-2);font-size:18px}
 
 .grid{margin-top:48px;display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
-.card{border:1px solid var(--hairline);border-radius:var(--radius);padding:26px;background:#fff}
-.card .emoji{font-size:26px;display:block;margin-bottom:14px}
-.card h3{font-size:17px;font-weight:700}
+.card{border:1px solid var(--hairline);border-radius:var(--radius);padding:28px;background:#fff}
+.card h3{font-size:17.5px}
 .card p{margin-top:8px;color:var(--ink-2);font-size:15px}
 
 /* dark band */
@@ -113,7 +114,6 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:78
 .dl-switch button[aria-pressed="true"]{background:var(--ink);color:#fff}
 .dl-switch button:hover:not([aria-pressed="true"]){color:var(--ink);text-decoration:underline}
 .dl-hint{margin-top:24px;max-width:880px;display:flex;gap:12px;align-items:flex-start;border:1px solid #c7d2fe;background:var(--accent-soft);border-radius:14px;padding:16px 20px;font-size:15px;color:var(--ink-2)}
-.dl-hint .ico{font-size:18px;line-height:1.5}
 .dl-hint b{color:var(--accent-ink)}
 .guard{margin-top:32px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--surface);padding:28px}
 .guard h3{font-size:19px}
@@ -135,6 +135,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 .f-legal p{margin-top:10px}
 
 @media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
   .reveal{opacity:0;transform:translateY(14px);transition:opacity .5s ease,transform .5s ease}
   .reveal.on{opacity:1;transform:none}
 }
@@ -156,7 +157,8 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 </head>
 <body>
 
-<nav></nav>
+<a class="skip-link" href="#main">Skip to main content</a>
+<nav>
   <div class="wrap nav-in">
     <a class="logo" href="/" aria-label="LangFixer home">Lang<b>Fixer</b></a>
     <div class="nav-links">
@@ -164,6 +166,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       <a href="#positioning">Positioning</a>
       <a href="#open-source">Open source</a>
       <a href="#server">Server</a>
+      <a href="#patrol">Site patrol</a>
       <a href="/app/">Try online</a>
       <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">Download</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
@@ -173,6 +176,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   </div>
 </nav>
 
+<main id="main">
 <header class="hero">
   <div class="wrap">
     <p class="kicker">Free &amp; open source<span class="dot">·</span>Apache-2.0<span class="dot">·</span>macOS · Windows · Self-hosted</p>
@@ -191,7 +195,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     Grammar checking that teaches
     <span class="pill">Chinese</span><span class="pill">English</span><span class="pill">Japanese</span>
     <span class="pill">ZEN decision-table attribution</span><span class="pill">CEFR A1–C2 levels</span>
-    <span class="pill">FSRS spaced repetition</span><span class="pill">Tauri 2 offline desktop</span><span class="pill">Docker self-hosting</span><span class="pill">Apache-2.0 · free for commercial use</span>
+    <span class="pill">FSRS spaced repetition</span><span class="pill">Scheduled site patrol</span><span class="pill">Tauri 2 offline desktop</span><span class="pill">Docker self-hosting</span><span class="pill">Apache-2.0 · free for commercial use</span>
   </div>
 </div>
 
@@ -202,42 +206,34 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <p class="lede">After detection it answers "why does this error happen" and "how to fix it for good"; feedback you accept becomes training data, so capability grows from your domain's data, not from model scale.</p>
     <div class="grid">
       <div class="card reveal">
-        <span class="emoji">🔍</span>
         <h3>Detection</h3>
         <p>Chinese, English and Japanese. The rule layer runs fully offline — if external tokenizer services are unreachable it degrades to local dictionaries and rules. Lexicons are external JSON: extend them without recompiling, plus domain glossaries that prevent false corrections.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🧭</span>
         <h3>Attribution</h3>
         <p>ZEN decision tables (GoRules JDM standard) emit error labels, Weiner's three dimensions (locus × stability × controllability), CEFR A1–C2 difficulty and remediation steps — every decision traceable.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">📚</span>
         <h3>Knowledge base</h3>
         <p>Import a knowledge source → mine knowledge points → derive decision-table rules → publish after human review. End-to-end self-learning from a single book is productized.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🎓</span>
         <h3>Teaching</h3>
         <p>Personalized LLM explanations (prompts per language × CEFR level) plus a mistake notebook with FSRS review — a complete learning loop.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🔄</span>
         <h3>Training flywheel</h3>
         <p>Accepted corrections become training samples; at threshold the feature model retrains, a dev-set eval gate blocks regressions, and the new model hot-swaps — the LLM long tail keeps shrinking.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🖼</span>
         <h3>Document review</h3>
         <p>Review images, PDFs and Word files directly: annotations are overlaid on the original and never modify it, with expert correction sheets replayable and exportable for editorial and publishing workflows.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🖥</span>
         <h3>Offline desktop</h3>
         <p>A Tauri 2 desktop app that runs fully offline; an Axum API server (Dockerized) plus a Vue 3 web app — desktop and server share one core engine.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🔐</span>
         <h3>Local &amp; private</h3>
         <p>Individuals run it offline on their own machine; teams self-host inside their network, tailoring lexicons, glossaries and knowledge rules to their domain. Your text never leaves the boundary by default.</p>
       </div>
@@ -282,7 +278,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 <section id="open-source" class="dark">
   <div class="wrap">
     <p class="eyebrow">Free &amp; open source · Apache-2.0</p>
-    <h2>Don't just install it — put it in front of your third-party proofreader.</h2>
+    <h2>An open-source foundation that sits in front of your third-party proofreader.</h2>
     <p class="lede">LangFixer ships under Apache-2.0: zero licensing cost, free for commercial use, modification and redistribution, and the whole stack self-hosts on your own servers. The license also enables an architectural position — run LangFixer as open-source proofreading <b>middleware</b>, the first layer, with third-party proofreading services behind it as a pluggable, switchable second layer.</p>
     <div class="grid">
       <div class="card reveal">
@@ -298,7 +294,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         <p>Third-party proofreading services are pluggable “arms” behind one open-source engine: the built-in evaluation center compares recall, false positives, latency and per-10k-character cost on public gold data before you switch or drop an arm. Vendor price hikes or outages never strand you — the rules, the benchmarks and your private data stay yours.</p>
       </div>
     </div>
-    <p class="lede">Honest note: the local rule layer never claims full detection — the middleware doesn't replace layer two; it makes layer two catch exactly what layer one missed, and that learning then flows back down. Money goes where it matters; capability accumulates at home.</p>
+    <p class="lede">Honest note: the local rule layer never claims full detection — the middleware doesn't replace layer two; it makes layer two catch exactly what layer one missed, and that learning then flows back down. Cost lands only where the call is necessary; capability accumulates in data you own.</p>
   </div>
 </section>
 
@@ -325,22 +321,42 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <p class="lede">Beyond the desktop app, LangFixer ships a complete server form: self-hosted on an intranet server, it gives you API + web app + admin plane in one deployment — members install nothing and simply open the web app, while business systems call one shared engine. Same core as the desktop app.</p>
     <div class="grid">
       <div class="card reveal">
-        <span class="emoji">🔌</span>
         <h3>One way to call</h3>
         <p>A one-line HTTP API (<code>POST /gec/detect</code>) integrates with business systems and <code>POST /mcp</code> connects agents, while members handle everyday drafts in the web app. One engine for Chinese, English and Japanese checking — consistent results across the organization, no scattered versions and wordlists.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🗂</span>
         <h3>One place to manage</h3>
         <p>The admin plane issues accounts and API tokens, sets per-token daily quotas and usage statistics, and keeps call-level logs; text and keys stay inside the network, and log retention is configurable per your rules — centralized deployment with a centrally managed compliance boundary.</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">📖</span>
         <h3>Customize once, live for all</h3>
         <p>Lexicons are external JSON — extend without rebuilding; glossaries, decision tables and knowledge rules are tuned to your institution's standards and apply to the API, the web app and the desktop at once. Corrections the team accepts feed the institution's own samples and grow into its own asset, not someone else's training set.</p>
       </div>
     </div>
     <p class="lede">Deploy with systemd or Docker (<code>./setup.sh server</code>); service and sources live under <code>/srv/langfixer</code>, and only the reverse proxy holds HTTPS. Steps plus the auth and data-retention red lines: the repository README and <a href="https://github.com/narrativeos/LangFixer/blob/main/docs/GATEWAY_AUTH.md">GATEWAY_AUTH.md</a>.</p>
+  </div>
+</section>
+
+<section id="patrol">
+  <div class="wrap">
+    <p class="eyebrow">Site patrol</p>
+    <h2>Proofreading should not stop at the manuscript: published content needs routine inspection too.</h2>
+    <p class="lede">The websites and clients of newspapers, journals and publishing houses stay online for years, where errors are visible to the public — yet few organizations inspect them on a schedule. Site patrol covers your <b>registered, authorized site estate</b>: it walks the public pages on a fixed cadence, scans each one with the same rule engine that powers the server, and produces an auditable ledger with a closed repair loop.</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>Authorization and boundaries</h3>
+        <p>Only domains registered and marked authorized are ever crawled. Fetches identify themselves with a dedicated user agent, stay rate-limited and use http(s) only; pages that redirect outside the registered domain are excluded. Results store URLs, content fingerprints and error summaries — <b>never page text</b>. Ledgers and reports stay in your self-hosted admin plane.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Incremental diffs</h3>
+        <p>Unchanged pages reuse the previous verdict, so routine patrols cost only the delta. Every run reports four kinds of change — new, carried over, fixed, regressed — while redesigned or retired pages are flagged separately and never counted as fixed. Each round can be audited against the history before it.</p>
+      </div>
+      <div class="card reveal">
+        <h3>A closed repair loop</h3>
+        <p>Find → per-page suggestions → the site team fixes → the next patrol verifies automatically → recurrence raises a regression alert. Start or cancel runs from the admin panel with full job history, or let patrols run on a fixed schedule with no one on watch.</p>
+      </div>
+    </div>
+    <p class="lede">Registration, authorization and data handling: see <a href="https://github.com/narrativeos/LangFixer/blob/main/docs/SITE_PATROL.md">SITE_PATROL.md</a> in the repository.</p>
   </div>
 </section>
 
@@ -376,9 +392,9 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         </ul>
       </div>
     </div>
-    <p class="dl-hint"><span class="ico">🔁</span><span>Downloading from <b id="dlSrcName">AtomGit</b> — <span id="dlSrcTip">the mainland-China mirror with a faster direct connection, and installers identical to GitHub Releases. Prefer the original? Click “GitHub” above; your choice is remembered.</span></span></p>
+    <p class="dl-hint"><span>Downloading from <b id="dlSrcName">AtomGit</b> — <span id="dlSrcTip">the mainland-China mirror with a faster direct connection, and installers identical to GitHub Releases. Prefer the original? Click “GitHub” above; your choice is remembered.</span></span></p>
     <div class="guard reveal" id="install-help">
-      <h3>🛡 Blocked by your OS on the first download or launch? That's expected — here's how to allow it.</h3>
+      <h3>Blocked by your operating system on the first download or launch? This is expected; follow the steps below.</h3>
       <p class="g-why">The desktop installers are not code-signed or notarized yet: macOS builds are ad-hoc signed and skipped Apple notarization, and Windows builds carry no Authenticode certificate. So <b>macOS Gatekeeper</b> and <b>Windows SmartScreen</b> will both interrupt the first download or launch. That doesn't mean the files are unsafe: the app is fully open source, runs offline, and its builds are reproducible in public CI; every installer ships a <code>.sig</code> file that the in-app updater verifies before installing.</p>
       <div class="g-grid">
         <div>
@@ -406,7 +422,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 <section id="works-with">
   <div class="wrap">
     <p class="eyebrow">Works with</p>
-    <h2>Write it, then run the full text through a proofreader — pairs with OneDesk.</h2>
+    <h2>Pairs with OneDesk: after drafting and editing, run the full text through a proofreader.</h2>
     <p class="lede">OneDesk is an open-source office suite — documents, spreadsheets and slides on real files. Draft and edit in OneDesk, then hand the finished text to LangFixer for Chinese, English and Japanese checks; the two projects are independent, and proofreading happens on LangFixer's side.</p>
     <div class="dl reveal" style="margin-top:32px;max-width:420px">
       <h3>OneDesk</h3>
@@ -417,6 +433,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     </div>
   </div>
 </section>
+</main>
 
 <footer>
   <div class="wrap">
