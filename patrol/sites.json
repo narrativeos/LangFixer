@@ -69,5 +69,21 @@
     "authorized": true,
     "note": "公开官网自证（换站测试）",
     "added": "2026-12-03"
+  },
+  {
+    "domain": "www.ccppg.cn",
+    "scheme": "",
+    "shape": "link_seed",
+    "columns": [],
+    "article_re": "/t\\d+_\\d+\\.html",
+    "url_template": "",
+    "seeds": [
+      "https://www.ccppg.cn/"
+    ],
+    "id_range": [],
+    "max_pages": 0,
+    "authorized": true,
+    "note": "中少在线官网自证；镜像域 www.ccppg.com.cn 同站已归并",
+    "added": "2026-12-03"
   }
 ]
