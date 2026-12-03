@@ -36,7 +36,7 @@ const FETCH_TIMEOUT: &str = "30";
 /// 分页 enumeration 上限（防御性）
 const MAX_LIST_PAGES_DEFAULT: usize = 30;
 /// 死页签名：短文本命中即判死页
-const DEAD_SIGS: &[&str] = &["没有办法找到", "页面不存在", "您访问的页面", "404"];
+const DEAD_SIGS: &[&str] = &["没有办法找到", "页面不存在", "您访问的页面"];
 /// 正文最短长度，低于此值不做快筛（壳页/死页/纯导航页）
 const MIN_BODY_CHARS: usize = 120;
 
@@ -300,20 +300,66 @@ fn page_title(html: &str) -> String {
 
 /// 死页：短文本命中签名
 fn is_dead(text: &str) -> bool {
-    text.chars().count() < 400 && DEAD_SIGS.iter().any(|s| text.contains(s))
+    if text.chars().count() >= 400 {
+        return false;
+    }
+    if DEAD_SIGS.iter().any(|s| text.contains(s)) {
+        return true;
+    }
+    // 404 从严：正文里单独出现数字 404（如「404 页报告」）不得判死页
+    Regex::new(
+        r"(?i)404\s*(not\s+found|错误|出错|页面无法访问)|(页面|访问|此链接)[^0-9]{0,12}404|错误码?[:：]?\s*404",
+    )
+    .unwrap()
+    .is_match(text)
 }
 
-/// sig = type|rule_id|归一original（original 压空白、截 60 字，保证跨轮稳定）
-fn make_sig(e: &GecError) -> String {
+/// 归一原文：压空白后的全文（60 字截断前缀展示用，指纹用全文保稳定）
+fn norm_full(original: &str) -> String {
     let re_ws = Regex::new(r"\s+").unwrap();
-    let norm = re_ws.replace_all(&e.original, " ").trim().to_string();
-    let norm: String = norm.chars().take(60).collect();
+    re_ws.replace_all(original, " ").trim().to_string()
+}
+/// sig = type|rule_id|归一原文(截 60)|原文指纹（fnv8）；指纹消掉 60 字截断
+/// 把同前缀不同错误合并漏报的问题；旧 state 无指纹的按 legacy 双口径对齐
+fn sig_new(t: &str, r: Option<&str>, original: &str) -> String {
+    let nf = norm_full(original);
+    let norm: String = nf.chars().take(60).collect();
     format!(
-        "{}|{}|{}",
-        e.error_type,
-        e.rule_id.as_deref().unwrap_or("-"),
-        norm
+        "{t}|{}|{norm}|h{}",
+        r.unwrap_or("-"),
+        &fnv64a(nf.as_bytes())[..8]
     )
+}
+/// 旧口径 sig（截 60 无指纹）：仅用于迁移轮对齐历史 state
+fn sig_legacy(t: &str, r: Option<&str>, original: &str) -> String {
+    format!(
+        "{t}|{}|{}",
+        r.unwrap_or("-"),
+        norm_full(original).chars().take(60).collect::<String>()
+    )
+}
+fn make_sig(e: &GecError) -> String {
+    sig_new(&e.error_type, e.rule_id.as_deref(), &e.original)
+}
+fn make_sig_legacy(e: &GecError) -> String {
+    sig_legacy(&e.error_type, e.rule_id.as_deref(), &e.original)
+}
+/// 新口径 sig 尾部带 |h+8hex 指纹段
+fn has_fp(s: &str) -> bool {
+    match s.rsplit_once('|') {
+        Some((_, t)) => {
+            t.len() == 9 && t.as_bytes()[0] == b'h' && t[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        None => false,
+    }
+}
+/// 新口径 sig 去指纹段 = 它的旧口径别名（对齐历史 state 用）
+fn strip_fp(s: &str) -> Option<&str> {
+    if has_fp(s) {
+        s.rsplit_once('|').map(|(p, _)| p)
+    } else {
+        None
+    }
 }
 
 /// page --json：单条错误的整改建议条目（供管理台「处理建议」视图）。
@@ -840,11 +886,19 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                 n_fetch_ok += 1;
                 (sigs, hits)
             };
+            // 双口径对齐：迁移期 state 里可能仍存旧格式 sig（sha 未变页原样复用），
+            // 新检出的命中同时按旧串比对，避免口径迁移轮把遗留误报成新增。
+            let legacy_sigs: Vec<String> = hits.iter().map(make_sig_legacy).collect();
             for (i, sig) in sigs.iter().enumerate() {
-                if prev_all.contains(sig) {
+                let seen = prev_all.contains(sig)
+                    || legacy_sigs
+                        .get(i)
+                        .map(|l| prev_all.contains(l))
+                        .unwrap_or(false);
+                if seen {
                     leftover_occ += 1;
                 }
-                if !prev_all.contains(sig) {
+                if !seen {
                     new_sigs.push((url.clone(), sig.clone()));
                     if let Some(hit) = hits.get(i) {
                         results.push(serde_json::json!({
@@ -856,8 +910,13 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                     }
                 }
             }
-            for sig in &sigs {
-                if st.resolved.contains(sig) {
+            for (i, sig) in sigs.iter().enumerate() {
+                let was_resolved = st.resolved.contains(sig)
+                    || legacy_sigs
+                        .get(i)
+                        .map(|l| st.resolved.contains(l))
+                        .unwrap_or(false);
+                if was_resolved {
                     regressions.push((url.clone(), sig.clone()));
                 }
             }
@@ -867,6 +926,7 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         // 差分
         let mut resolved_sigs: Vec<String> = Vec::new();
         let mut dropped_pages: Vec<String> = Vec::new();
+        let mut sig_migration_round = false;
         let cur_urls: BTreeSet<String> = cur_pages.keys().cloned().collect();
         for u in prev_urls.difference(&cur_urls) {
             dropped_pages.push(u.clone()); // 上轮有本轮无（改版/下线）：仅报告不动作
@@ -874,16 +934,35 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         for u in prev_urls.intersection(&cur_urls) {
             let old: BTreeSet<String> = st.pages[u].sigs.iter().cloned().collect();
             let new: BTreeSet<String> = cur_pages[u].sigs.iter().cloned().collect();
+            // 口径迁移别名：同 type|rule|归一60、仅多指纹段的旧串不算「已修复」，
+            // 否则迁移轮会把全部旧 sig 误判已修复、下轮再误判回归。
+            let new_alias: BTreeSet<String> = new
+                .iter()
+                .filter_map(|s| strip_fp(s).map(str::to_string))
+                .collect();
             for s in old.difference(&new) {
+                if new_alias.contains(s.as_str()) {
+                    sig_migration_round = true;
+                    continue;
+                }
                 resolved_sigs.push(s.clone());
                 st.resolved.insert(s.clone());
             }
         }
         for (u, s) in &regressions {
+            // 双串一并出表：只删新串会让旧串永驻 resolved，之后每轮误报回归。
             st.resolved.remove(s);
+            if let Some(l) = strip_fp(s) {
+                st.resolved.remove(l);
+            }
             let _ = u;
         }
         let leftover: usize = leftover_occ;
+        if sig_migration_round {
+            body.push_str(
+                "注：本轮为 sig 口径迁移轮（双口径对齐），不应出现批量「已修复+新增」跳变；复核后此注不再出现。\n\n",
+            );
+        }
 
         body.push_str(&format!(
             "- 枚举 {} 页：新筛 {} / sha 复用 {} / 死页壳页 {} / 抓取失败 {}\n\
@@ -1570,5 +1649,65 @@ mod tests {
         let span = ["公司最近的".len(), "公司最近的经营".len()];
         let c = context_of(text, span);
         assert!(c.contains("经营"));
+    }
+
+    fn err(t: &str, rule: Option<&str>, original: &str) -> GecError {
+        GecError {
+            lang: "zh".into(),
+            error_type: t.into(),
+            confidence: 0.9,
+            span: [0, original.len()],
+            original: original.into(),
+            correction: None,
+            message: String::new(),
+            category: None,
+            rule_id: rule.map(str::to_string),
+            suggestions: Vec::new(),
+            issue_type: None,
+            source: None,
+            also_found_by: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sig_fingerprint_breaks_prefix_collision() {
+        // 共享 60 字前缀、后缀不同的两条错误：旧口径同串（漏报），新口径靠指纹分开
+        let prefix: String = "的".repeat(60);
+        let a = err("zi", Some("z001"), &format!("{prefix}甲"));
+        let b = err("zi", Some("z001"), &format!("{prefix}乙"));
+        assert_eq!(make_sig_legacy(&a), make_sig_legacy(&b));
+        assert_ne!(make_sig(&a), make_sig(&b));
+        // 迁移别名依赖这个恒等式：新串去掉指纹段 == 旧串
+        assert_eq!(strip_fp(&make_sig(&a)), Some(make_sig_legacy(&a).as_str()));
+    }
+
+    #[test]
+    fn sig_whitespace_insensitive() {
+        let a = err("zi", Some("z1"), "经营  状况\n良好");
+        let b = err("zi", Some("z1"), "经营 状况 良好");
+        assert_eq!(make_sig(&a), make_sig(&b));
+    }
+
+    #[test]
+    fn fingerprint_helpers() {
+        let s = sig_new("zi", Some("z1"), "测试文本");
+        assert!(has_fp(&s));
+        assert_eq!(
+            strip_fp(&s),
+            Some(sig_legacy("zi", Some("z1"), "测试文本").as_str())
+        );
+        assert!(!has_fp("zi|z1|纯旧串"));
+        assert_eq!(strip_fp("zi|z1|纯旧串"), None);
+    }
+
+    #[test]
+    fn dead_404_strict_no_false_positive() {
+        assert!(!is_dead("404 页报告")); // 正文里単独提到 404，不是死页
+        assert!(is_dead("404 Not Found"));
+        assert!(is_dead("错误码：404"));
+        assert!(is_dead("您访问的页面不存在"));
+        // 长正文里提到 404 不判死页（长度闸）
+        let long = format!("{}本文介绍 404 页面设计原则。", "纠".repeat(400));
+        assert!(!is_dead(&long));
     }
 }
