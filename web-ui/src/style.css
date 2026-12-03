@@ -79,8 +79,10 @@ body {
   color: var(--text);
 }
 
-/* 网页端也全宽（与桌面端一致）：正文类面板自行限宽，宽表格页直接吃满窗口 */
+/* 网页端壳层宽度策略：工作台（编辑器+右侧栏）保持居中限宽，全宽会把正文栏和侧栏拉散；
+   运营台表格页全宽吃满窗口；桌面端（html.desktop）本就全宽铺满，不受此限 */
 #app { max-width: none; margin: 0 auto; padding: 20px 24px 64px; }
+html:not(.desktop) .l-main { width: 100%; max-width: 1240px; margin: 0 auto; }
 
 /* ── 桌面端（Tauri）自适应：应用壳式布局 ──
    body 不滚动，主区域内部滚动（无双滚动条）；内容区全宽铺满窗口 */
