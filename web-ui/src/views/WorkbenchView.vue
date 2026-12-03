@@ -63,13 +63,13 @@ onBeforeUnmount(() => window.removeEventListener('langfixer:focus-history-search
 </template>
 
 <style scoped>
-/* 全宽窗口的版面：画布内一条居中正文列（76ch，字号取 fs-lg 与正文同度量），
-   标题行/meta/正文/操作条/图例全部落在此列内共享同一左缘；
-   空白对称分到两侧，侧栏属应用壳贴窗口右缘，文档编辑器式布局 */
+/* 全宽窗口的版面：文档编辑器式三层——画布通铺、纸居中、纸周围只留对称留白；
+   纸宽 = 76ch 行宽 + 纸面内衬，所以窗口加宽只长留白不长行长；
+   meta/操作条/图例落在纸宽轨上，与纸缘对齐 */
 .l-canvas-col {
-  font-size: var(--fs-lg);
+  font-size: var(--fs-lg); /* 供 calc() 里的 ch 与正文同度量 */
   width: 100%;
-  max-width: 76ch;
+  max-width: calc(76ch + var(--doc-pad-x) * 2 + 2px);
   margin-inline: auto;
   min-width: 0;
   display: flex;
@@ -81,6 +81,7 @@ onBeforeUnmount(() => window.removeEventListener('langfixer:focus-history-search
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  font-size: var(--fs-ui);
 }
 .l-canvas-note {
   font-size: var(--fs-sm);

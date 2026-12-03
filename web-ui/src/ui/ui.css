@@ -322,12 +322,28 @@ dialog.l-dialog menu.l-dialog__foot {
   padding: 0;
 }
 
-/* 校样画布:大一号正文 + 行长 ≤ 80ch;衬线不入场(HIG 系统字体),用尺度与留白分层 */
+/* 工作台文档层 token：纸在画布中居中；行宽由内衬决定（纸宽随窗口，行长不随窗口）。
+   两处 --doc-pad-x 成对修改：.l-canvas-col 的 calc() 与纸面自身 padding，否则行长偏离 76ch */
+:root {
+  --doc-pad-x: 44px;
+  --doc-pad-y: var(--space-4);
+}
+
+/* 纸面：编辑态 textarea 与校样态正文共用，两态尺寸/换行一致 */
+.l-doc-sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  padding: var(--doc-pad-y) var(--doc-pad-x);
+}
+
+/* 校样画布:大一号正文 + 行长 ≤ 80ch;衬线不入场(HIG 系统字体),用尺度与留白分层；
+   行长由纸面内衬决定 */
 .l-canvas-text {
   font-size: var(--fs-lg);
   line-height: var(--lh-body);
   color: var(--text);
-  /* 行长与居中由 .l-canvas-col 正文列统一控制，两态换行宽度一致 */
   white-space: pre-wrap;
   word-break: break-word;
 }
