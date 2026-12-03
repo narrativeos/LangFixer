@@ -24,9 +24,13 @@ use crate::routes::settings::guard_settings_write;
 
 use super::ApiError;
 
-/// 数据目录：与 site-patrol 一致，相对进程工作目录（dev 起在仓库根）
-fn root() -> &'static Path {
-    Path::new("patrol")
+/// 数据目录：与 site-patrol 同口径——LANGFIXER_PATROL_ROOT 可钉死，
+/// 否则相对进程工作目录（dev 起在仓库根）；两边必须一致。
+fn root() -> PathBuf {
+    match std::env::var("LANGFIXER_PATROL_ROOT") {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => PathBuf::from("patrol"),
+    }
 }
 
 fn read_json(path: &Path) -> Option<Value> {

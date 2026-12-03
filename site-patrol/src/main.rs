@@ -110,10 +110,10 @@ fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>)> {
         .arg("--output")
         .arg("-")
         .arg("--write-out")
-        .arg("\n__HTTP_%{http_code}");
-    if let Some(u) = ua {
-        cmd.arg("-A").arg(u);
-    }
+        .arg("\n__HTTP_%{http_code}")
+        // 裸 curl UA 会被不少政府站直接拒；默认亮明身份，--ua 可覆盖
+        .arg("-A")
+        .arg(ua.unwrap_or("Mozilla/5.0 (compatible; LangFixerPatrol/1.0)"));
     cmd.arg(url);
     let out = cmd.output().ok()?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -125,6 +125,10 @@ fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>)> {
 
 /// 抓 + UTF-8 解码；非 UTF-8（如 GB18030）返回 Err，由调用方记入报告
 fn fetch_text(url: &str, ua: Option<&str>) -> Result<(u16, String), String> {
+    // 只走 http(s)：curl 吃 file:// 等 scheme 会把本地文件读进巡检面
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("仅支持 http(s) URL".into());
+    }
     match fetch(url, ua) {
         None => Err("curl失败".into()),
         Some((code, body)) => match String::from_utf8(body) {
@@ -304,7 +308,12 @@ fn absolutize(base_url: &str, href: &str) -> Option<String> {
 // ---------------------------------------------------------------- 路径
 
 fn root() -> PathBuf {
-    PathBuf::from("patrol")
+    // 巡检产物根：非仓库根 CWD 下跑会静默读空 sites.json 空转，
+    // 部署侧用 LANGFIXER_PATROL_ROOT 钉死；run 遇空表拒跑兑底。
+    match std::env::var("LANGFIXER_PATROL_ROOT") {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => PathBuf::from("patrol"),
+    }
 }
 fn sites_path() -> PathBuf {
     root().join("sites.json")
@@ -494,6 +503,16 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
                 return (urls, notes);
             }
             for id in site.id_range[0]..=site.id_range[1] {
+                // 护栏：id_range 配错可炸出百万 URL（trs_index 有 max_pages，这里也要有）
+                let cap: usize = if site.max_pages > 0 {
+                    site.max_pages
+                } else {
+                    2000
+                };
+                if urls.len() >= cap {
+                    notes.push(format!("枚举达上限 {cap} 页截断（如需更多请调 max_pages）"));
+                    break;
+                }
                 let u = site.url_template.replace("{id}", &id.to_string());
                 if seen.insert(u.clone()) {
                     urls.push(u);
@@ -590,6 +609,12 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
     let mut report = String::new();
     report.push_str(&format!("# 巡检报告 {run_id}\n\n"));
 
+    if sites.is_empty() {
+        die(&format!(
+            "站点表为空：先用 add 登记，或检查工作目录/LANGFIXER_PATROL_ROOT（当前根={}）",
+            root().display()
+        ));
+    }
     for site in &sites {
         if let Some(d) = only_domain {
             if site.domain != d {
@@ -627,6 +652,7 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         let mut new_sigs: Vec<(String, String)> = Vec::new(); // (url, sig)
         let mut regressions: Vec<(String, String)> = Vec::new();
         let mut dead_urls: Vec<String> = Vec::new();
+        let mut err_urls: Vec<String> = Vec::new();
 
         let mut leftover_occ = 0usize;
         let n = urls.len();
@@ -637,6 +663,8 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                 Err(e) if !site.scheme.is_empty() || !url.starts_with("https://") => {
                     say(format!("[{}/{}] {} → 抓取失败({e})", idx + 1, n, url));
                     n_err += 1;
+                    err_urls.push(url.clone());
+                    std::thread::sleep(FETCH_INTERVAL); // 失败也要限速，死站不连击
                     continue;
                 }
                 Err(_) => {
@@ -651,6 +679,8 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                                 url
                             ));
                             n_err += 1;
+                            err_urls.push(url.clone());
+                            std::thread::sleep(FETCH_INTERVAL);
                             continue;
                         }
                     }
@@ -784,6 +814,13 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             body.push_str("### 死页/壳页（前 20）\n\n");
             for d in dead_urls.iter().take(20) {
                 body.push_str(&format!("- {d}\n"));
+            }
+            body.push('\n');
+        }
+        if !err_urls.is_empty() {
+            body.push_str(&format!("### 抓取失败（{} 页，前 20）\n\n", err_urls.len()));
+            for u in err_urls.iter().take(20) {
+                body.push_str(&format!("- {u}\n"));
             }
             body.push('\n');
         }
