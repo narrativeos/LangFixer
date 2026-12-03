@@ -327,9 +327,7 @@ dialog.l-dialog menu.l-dialog__foot {
   font-size: var(--fs-lg);
   line-height: var(--lh-body);
   color: var(--text);
-  max-width: 76ch;
-  /* 全宽窗口下正文列居中：空自分到两侧而不是一侧裂开 */
-  margin-inline: auto;
+  /* 行长与居中由 .l-canvas-col 正文列统一控制，两态换行宽度一致 */
   white-space: pre-wrap;
   word-break: break-word;
 }

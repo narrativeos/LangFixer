@@ -38,14 +38,16 @@ onBeforeUnmount(() => window.removeEventListener('langfixer:focus-history-search
 <template>
   <div class="l-workbench">
     <section class="l-canvas" :aria-label="canvasMode === 'edit' ? '编辑' : '校样'">
-      <div class="l-canvas-head">
-        <LSegmented v-model="canvasMode" :options="canvasOptions" />
-        <span v-if="canvasMode === 'proof' && store.resultsStale" class="l-canvas-note">
-          文本已改动,标记可能过期,按 ⌘Enter 重新检测
-        </span>
+      <div class="l-canvas-col">
+        <div class="l-canvas-head">
+          <LSegmented v-model="canvasMode" :options="canvasOptions" />
+          <span v-if="canvasMode === 'proof' && store.resultsStale" class="l-canvas-note">
+            文本已改动,标记可能过期,按 ⌘Enter 重新检测
+          </span>
+        </div>
+        <Editor v-show="canvasMode === 'edit'" />
+        <PreviewPanel v-show="canvasMode === 'proof'" />
       </div>
-      <Editor v-show="canvasMode === 'edit'" />
-      <PreviewPanel v-show="canvasMode === 'proof'" />
     </section>
 
     <aside class="l-rail" aria-label="摘要与历史">
@@ -61,12 +63,24 @@ onBeforeUnmount(() => window.removeEventListener('langfixer:focus-history-search
 </template>
 
 <style scoped>
+/* 全宽窗口的版面：画布内一条居中正文列（76ch，字号取 fs-lg 与正文同度量），
+   标题行/meta/正文/操作条/图例全部落在此列内共享同一左缘；
+   空白对称分到两侧，侧栏属应用壳贴窗口右缘，文档编辑器式布局 */
+.l-canvas-col {
+  font-size: var(--fs-lg);
+  width: 100%;
+  max-width: 76ch;
+  margin-inline: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
 .l-canvas-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
 }
 .l-canvas-note {
   font-size: var(--fs-sm);

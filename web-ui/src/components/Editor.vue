@@ -344,7 +344,7 @@ watch(segments, () => nextTick(syncScroll))
   color: var(--muted);
   cursor: default;
 }
-/* 画布即正文:无边框、留白即容器;行长在 .l-canvas-text 内已限 76ch */
+/* 画布即正文:无边框、留白即容器;行长与居中由 WorkbenchView 的 .l-canvas-col 统一控制 */
 /* 镜像底纹层：绝对定位在 textarea 后面，文字透明只出半透明色块；
    尺寸/字体由脚本从 textarea 计算样式复制，保证逐行对齐 */
 .l-editor-mirror {
@@ -379,9 +379,6 @@ watch(segments, () => nextTick(syncScroll))
 .l-editor-area {
   display: block;
   width: 100%;
-  max-width: 76ch;
-  /* 与校样态正文列同一口径：全宽下居中 */
-  margin-inline: auto;
   min-height: 40vh;
   padding: var(--space-4) var(--space-2);
   border: 0;
@@ -415,8 +412,7 @@ html.desktop .l-editor-area {
   width: 180px;
 }
 .editor-warn {
-  margin: 0 auto;
-  max-width: 76ch;
+  margin: 0;
   padding: var(--space-2) var(--space-3);
   background: var(--warn-soft);
   border: 1px solid var(--warn-line);
