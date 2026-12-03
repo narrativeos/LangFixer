@@ -256,7 +256,10 @@ async function submitAdd() {
     toast(`已登记 ${domain}（${fitted}），点行内「巡检」开始检查`)
     await load()
   } catch (e) {
-    addError.value = errMsg(e)
+    const msg = errMsg(e)
+    addError.value = msg
+    // 撞了重复登记（含 www 前缀等价）：站点其实已在册，刷新列表让真实行立刻现身
+    if (msg.includes('已登记')) await load()
   } finally {
     adding.value = false
   }
