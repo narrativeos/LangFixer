@@ -319,33 +319,65 @@ fn reports_dir() -> PathBuf {
     root().join("reports")
 }
 
+fn die(msg: &str) -> ! {
+    eprintln!("{msg}");
+    std::process::exit(1);
+}
+/// 同目录 temp+rename：原子落盘，进程被 kill 也不会留下半截 JSON。
+fn write_atomic(path: &Path, data: &str) {
+    let tmp = path.with_file_name(format!(
+        "{}.tmp",
+        path.file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    if let Err(e) = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, path)) {
+        die(&format!("写入 {} 失败：{e}", path.display()));
+    }
+}
+
 fn load_sites() -> Vec<Site> {
-    fs::read_to_string(sites_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let p = sites_path();
+    match fs::read_to_string(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => die(&format!("sites.json 读取失败：{e}")),
+        // 解析失败必须拒跑：静默当空表会把巡检跑成零站点空报告还退 0。
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+            die(&format!(
+                "sites.json 解析失败：{e}——拒绝在坏表上运行，请先修复 {}",
+                p.display()
+            ))
+        }),
+    }
 }
 fn save_sites(sites: &[Site]) {
     fs::create_dir_all(root()).unwrap();
-    fs::write(
-        sites_path(),
-        serde_json::to_string_pretty(sites).unwrap() + "\n",
-    )
-    .unwrap();
+    write_atomic(
+        &sites_path(),
+        &(serde_json::to_string_pretty(sites).unwrap() + "\n"),
+    );
 }
 fn load_state(domain: &str) -> SiteState {
-    fs::read_to_string(state_path(domain))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let p = state_path(domain);
+    match fs::read_to_string(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SiteState::default(),
+        Err(e) => die(&format!("state {} 读取失败：{e}", p.display())),
+        // 半截/损坏的 state 若静默回退 default，该站历史会悄悄清零、
+        // 下轮全部报「新增」且修复记录丢失，必须报错拒跑。
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+            die(&format!(
+                "state {} 解析失败：{e}——拒绝在坏 state 上运行，请先修复或显式删除该文件",
+                p.display()
+            ))
+        }),
+    }
 }
 fn save_state(domain: &str, st: &SiteState) {
     fs::create_dir_all(state_path(domain).parent().unwrap()).unwrap();
-    fs::write(
-        state_path(domain),
-        serde_json::to_string(st).unwrap() + "\n",
-    )
-    .unwrap();
+    write_atomic(
+        &state_path(domain),
+        &(serde_json::to_string(st).unwrap() + "\n"),
+    );
 }
 
 fn load_lexicon() -> Lexicon {
@@ -531,6 +563,24 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         }
     };
     let sites = load_sites();
+    // article_re 预校验前置：若等站点循环里编译，后面的站写坏正则会 panic，
+    // 而前面站点的 state 已落盘、results 最后才写，新 sig 会永远失踪。
+    for site in &sites {
+        if only_domain.is_some() && only_domain != Some(site.domain.as_str()) {
+            continue;
+        }
+        let re = if site.article_re.is_empty() {
+            r#"/p/\d+\.html$"#
+        } else {
+            &site.article_re
+        };
+        if let Err(e) = Regex::new(re) {
+            die(&format!(
+                "站点 {} 的 article_re 非法：{e}——先修 sites.json 再巡检",
+                site.domain
+            ));
+        }
+    }
     let lexicon = load_lexicon();
     let run_id = now_run_id();
     fs::create_dir_all(results_dir()).unwrap();

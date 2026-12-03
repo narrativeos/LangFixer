@@ -26,6 +26,9 @@ https://langfixer.jiulu.ltd {
     handle /mcp* {
         reverse_proxy 172.18.0.1:4801
     }
+    handle /patrol/* {
+        reverse_proxy 172.18.0.1:4801
+    }
     # 网页产品挂在 /app/（dist 用 vite --base=/app/ 构建，铺在 app/ 子目录）
     handle /app/* {
         try_files {path} /app/index.html
