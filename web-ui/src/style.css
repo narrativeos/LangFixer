@@ -79,7 +79,8 @@ body {
   color: var(--text);
 }
 
-#app { max-width: 1240px; margin: 0 auto; padding: 20px 24px 64px; }
+/* 网页端上限放宽到 1600px：宽表格页不再两侧留大片空白；正文类面板自行限宽， ultrawide 下仍有留白；桌面端见下方 max-width:none */
+#app { max-width: 1600px; margin: 0 auto; padding: 20px 24px 64px; }
 
 /* ── 桌面端（Tauri）自适应：应用壳式布局 ──
    body 不滚动，主区域内部滚动（无双滚动条）；内容区全宽铺满窗口 */
