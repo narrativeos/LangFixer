@@ -50,20 +50,25 @@ const reportRun = ref('')
 const reportMd = ref('')
 const reportLoading = ref(false)
 
+const shapeLabel: Record<string, string> = {
+  trs_index: '列表分页',
+  id_sweep: '编号遍历',
+  link_seed: '链接抽取',
+}
 const siteColumns: LColumn<SiteRow>[] = [
   { key: 'domain', label: '站点' },
-  { key: 'shape', label: '形', width: '92px' },
+  { key: 'shape', label: '站点类型', width: '100px' },
   { key: 'authorized', label: '授权', width: '70px' },
-  { key: 'pages', label: '页', width: '64px', align: 'right' },
-  { key: 'pages_with_sig', label: '带sig页', width: '76px', align: 'right' },
-  { key: 'sig_total', label: 'sig', width: '60px', align: 'right' },
+  { key: 'pages', label: '检查页数', width: '92px', align: 'right' },
+  { key: 'pages_with_sig', label: '带问题页', width: '90px', align: 'right' },
+  { key: 'sig_total', label: '疑似错误', width: '84px', align: 'right' },
   { key: 'last_run', label: '上次巡检', width: '150px' },
   { key: 'ops', label: '操作', width: '140px', align: 'right' },
 ]
 const pageColumns: LColumn<PageRow>[] = [
-  { key: 'url', label: 'URL' },
-  { key: 'n_sig', label: 'sig', width: '56px', align: 'right' },
-  { key: 'sigs', label: '签名（type|rule|原文片段）' },
+  { key: 'url', label: '网页链接' },
+  { key: 'n_sig', label: '问题数', width: '72px', align: 'right' },
+  { key: 'sigs', label: '疑似错误（类型｜规则｜原文片段）' },
 ]
 
 async function load() {
@@ -148,10 +153,10 @@ const addForm = reactive({
   note: '',
 })
 const shapeOptions = [
-  { value: '', label: '自动（探测适配）' },
-  { value: 'trs_index', label: 'trs_index · TRS 列表页（按栏目 index 分页）' },
-  { value: 'id_sweep', label: 'id_sweep · ID 扫描（url_template 含 {id}）' },
-  { value: 'link_seed', label: 'link_seed · 种子列表页抽一跳链接' },
+  { value: '', label: '自动探测（推荐）' },
+  { value: 'trs_index', label: '列表分页 · TRS 栏目列表页' },
+  { value: 'id_sweep', label: '编号遍历 · 按文章编号逐个访问' },
+  { value: 'link_seed', label: '链接抽取 · 从列表页提取文章链接' },
 ]
 const splitList = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
 const idRange = computed(() => splitList(addForm.id_range).map((x) => Number(x)).filter((n) => Number.isFinite(n)))
@@ -196,11 +201,11 @@ async function submitAdd() {
     addOpen.value = false
     const s = r.site as { shape?: string; columns?: string[]; seeds?: string[]; article_re?: string }
     const fitted = s.shape === 'trs_index'
-      ? `trs_index · ${(s.columns ?? []).length} 柱`
+      ? `${shapeLabel.trs_index}（${(s.columns ?? []).length} 个栏目）`
       : s.shape === 'link_seed'
-        ? `link_seed · ${(s.seeds ?? []).length} 种子${s.article_re ? ' · 正文正则已判' : ''}`
-        : String(s.shape ?? '')
-    toast(`已登记 ${domain}（自动适配：${fitted}），点行内「巡检」发起`)
+        ? `${shapeLabel.link_seed}（${(s.seeds ?? []).length} 个列表页${s.article_re ? '，已识别正文链接规则' : ''}）`
+        : shapeLabel[String(s.shape ?? '')] ?? '已按站点结构自动适配'
+    toast(`已登记 ${domain}（${fitted}），点行内「巡检」开始检查`)
     await load()
   } catch (e) {
     addError.value = errMsg(e)
@@ -209,7 +214,7 @@ async function submitAdd() {
   }
 }
 
-// ── 巡检任务（面板发起：api-server 后台 spawn site-patrol CLI，不另实现抓取）──
+// ── 巡检任务（面板发起：服务端后台拉起 site-patrol，不另实现抓取）──
 const jobs = ref<JobRow[]>([])
 const selJob = ref('')
 const jobLog = ref<string[]>([])
@@ -277,7 +282,7 @@ async function pullLog() {
 async function runSite(domain: string) {
   try {
     const r = await api.patrolRun(domain)
-    toast(`已发起 ${domain} 巡检（后台任务 ${r.job_id}）`, 'ok')
+    toast(`已开始巡检 ${domain}，进度见下方「巡检任务」`, 'ok')
     selJob.value = r.job_id
     jobLog.value = []
     jobOff.value = 0
@@ -309,18 +314,19 @@ async function cancelJob(id: string) {
 
 <template>
   <div class="pp">
-    <LSection class="pp-card" title="站点巡检" :desc="`登记 ${rows.length} 站 · 巡检执行与导出在 site-patrol CLI（本视图只读）`">
+    <LSection class="pp-card" title="站点巡检" :desc="`已登记 ${rows.length} 个站点 · 巡检在服务器后台运行，这里查看进度和结果`">
       <template #actions>
         <LButton variant="primary" size="sm" @click="openAdd">添加站点</LButton>
         <LButton variant="ghost" size="sm" :loading="loading" @click="load">刷新</LButton>
       </template>
       <LEmpty v-if="error" :text="error" />
-      <LEmpty v-else-if="!loading && !rows.length" text="尚未登记站点：点右上「添加站点」或用 site-patrol add --domain D --authorized 登记" />
+      <LEmpty v-else-if="!loading && !rows.length" text="还没有登记站点：点右上角「添加站点」，登记要巡检的网站" />
       <LTable v-else-if="!loading" :columns="siteColumns" :rows="rows" row-key="domain" compact>
         <template #col-domain="{ row }">
           <code>{{ row.domain }}</code>
           <LTag v-if="row.note" tone="neutral" class="pp-tag">{{ row.note }}</LTag>
         </template>
+        <template #col-shape="{ row }">{{ shapeLabel[row.shape] ?? (row.shape || '自动') }}</template>
         <template #col-authorized="{ row }">
           <LTag :tone="row.authorized ? 'ok' : 'warn'">{{ row.authorized ? '已授权' : '未授权' }}</LTag>
         </template>
@@ -333,7 +339,7 @@ async function cancelJob(id: string) {
             <LButton
               size="sm"
               :disabled="!row.authorized || runningDomain(row.domain)"
-              :title="row.authorized ? '后台发起一轮巡检' : '未授权站点不发起巡检（授权口径同 CLI）'"
+              :title="row.authorized ? '开始一轮巡检，进度见下方「巡检任务」' : '该站点尚未授权监测，不会开始巡检'"
               @click="runSite(row.domain)"
             >巡检</LButton>
             <LButton size="sm" :disabled="!row.patrolled" @click="openSite(row.domain)">明细</LButton>
@@ -342,7 +348,7 @@ async function cancelJob(id: string) {
       </LTable>
     </LSection>
 
-    <LSection v-if="selected" class="pp-card" :title="`明细 · ${selected}`" :desc="detail ? `上次巡检 ${detail.last_run || '-'} · 已修复待回归观察 ${detail.resolved}` : ''">
+    <LSection v-if="selected" class="pp-card" :title="`明细 · ${selected}`" :desc="detail ? `上次巡检 ${detail.last_run || '-'} · 已标记修复 ${detail.resolved} 处，若再次出现会重新提醒` : ''">
       <LEmpty v-if="pagesLoading" text="载入中…" />
       <LTable v-else :columns="pageColumns" :rows="pages.filter((p) => p.n_sig > 0)" row-key="url" compact>
         <template #col-url="{ row }"><code class="pp-url">{{ row.url }}</code></template>
@@ -356,14 +362,14 @@ async function cancelJob(id: string) {
       <pre v-else class="pp-md">{{ reportMd }}</pre>
     </LSection>
 
-    <LSection class="pp-card" title="巡检任务" desc="面板发起的后台巡检（api-server 后台拉起 site-patrol，同一执行体）；日志为 CLI 实时逐页输出">
-      <LEmpty v-if="!jobs.length" text="暂无巡检任务：在站点表点「巡检」发起一轮" />
+    <LSection class="pp-card" title="巡检任务" desc="点「巡检」后在服务器后台运行，日志逐页实时刷新；也可在这里终止或查看历史">
+      <LEmpty v-if="!jobs.length" text="暂无巡检任务：在上表点「巡检」开始一轮检查" />
       <template v-else>
         <LTable :columns="jobColumns" :rows="jobs" row-key="id" compact>
           <template #col-domain="{ row }"><code>{{ row.domain }}</code></template>
           <template #col-status="{ row }">
             <LTag :tone="jobStatusTone[row.status] ?? 'neutral'">{{ jobStatusLabel[row.status] ?? row.status }}</LTag>
-            <span v-if="row.exit_code" class="pp-exit">退出码 {{ row.exit_code }}</span>
+            <span v-if="row.exit_code" class="pp-exit">结束码 {{ row.exit_code }}</span>
           </template>
           <template #col-ops="{ row }">
             <span class="pp-ops">
@@ -389,28 +395,28 @@ async function cancelJob(id: string) {
         </label>
         <LCheckbox v-model="addForm.authorized" label="已获授权监测（不勾选则巡检与导出均跳过该站）" />
         <button type="button" class="pp-adv-toggle" @click="adv = !adv">
-          {{ adv ? '收起高级' : '高级选项（自动判形不满意时，手动指定抓取形态）' }}
+          {{ adv ? '收起高级' : '高级选项（自动识别不准确时，手动指定网站类型）' }}
         </button>
         <template v-if="adv">
-          <label>抓取形态
+          <label>网站类型
             <LSelect :model-value="addForm.shape" :options="shapeOptions" @update:model-value="addForm.shape = String($event)" />
           </label>
           <label v-if="addForm.shape === 'trs_index'">栏目（逗号分隔）
             <LInput v-model="addForm.columns" placeholder="如 news,mtbd" />
           </label>
-          <label v-if="addForm.shape === 'id_sweep'">URL 模板（含 {id}）
+          <label v-if="addForm.shape === 'id_sweep'">网址模板（文章编号处写 {id}）
             <LInput v-model="addForm.url_template" placeholder="如 www.example.com/show?id={id}" />
           </label>
-          <label v-if="addForm.shape === 'id_sweep'">ID 区间（a,b）
+          <label v-if="addForm.shape === 'id_sweep'">文章编号范围（如 1,500）
             <LInput v-model="addForm.id_range" placeholder="如 1,500" />
           </label>
-          <label v-if="addForm.shape === 'link_seed'">种子列表页（每行一个绝对 URL）
+          <label v-if="addForm.shape === 'link_seed'">列表页地址（每行一个完整网址）
             <LInput v-model="addForm.seeds" placeholder="https://www.example.com/news/index.html" />
           </label>
-          <label>正文链接正则（留空用默认/探测）
+          <label>正文链接规则（正则表达式，可留空自动）
             <LInput v-model="addForm.article_re" placeholder="如 /article/\\d+\\.html" />
           </label>
-          <label>scheme（留空 = https 失败后自动降 http）
+          <label>网址协议（留空 = https 不通时自动改用 http）
             <LInput v-model="addForm.scheme" placeholder="https | http" />
           </label>
           <label>页数上限（0 = 默认）

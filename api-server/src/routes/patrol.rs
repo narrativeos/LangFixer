@@ -145,7 +145,7 @@ async fn probe_site(domain: &str) -> Result<Value, ApiError> {
         }
         None => {
             return Err(ApiError::Internal(
-                "找不到 site-patrol 执行体（可设 GEC_SITE_PATROL_BIN）".into(),
+                "巡检程序未就绪，暂时无法探测站点".into(),
             ));
         }
     };
@@ -153,18 +153,18 @@ async fn probe_site(domain: &str) -> Result<Value, ApiError> {
         .stdin(std::process::Stdio::null())
         .output()
         .await
-        .map_err(|e| ApiError::Internal(format!("spawn site-patrol probe 失败: {e}")))?;
+        .map_err(|e| ApiError::Internal(format!("站点探测启动失败: {e}")))?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() {
         serde_json::from_str(&stdout)
-            .map_err(|e| ApiError::Internal(format!("probe 输出不可解析: {e}")))
+            .map_err(|e| ApiError::Internal(format!("站点探测结果无法解析: {e}")))
     } else {
         let msg = serde_json::from_str::<Value>(&stdout)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
             .unwrap_or(stdout);
         Err(ApiError::BadRequest(format!(
-            "站点探测失败: {msg}；可在面板「高级」手动指定形态"
+            "站点探测失败: {msg}；可在「高级选项」中手动选择站点类型"
         )))
     }
 }
@@ -182,7 +182,7 @@ pub async fn add_site(
     let domain = req.domain.trim().to_lowercase();
     if !safe_domain(&domain) {
         return Err(ApiError::BadRequest(
-            "domain 形不合法（仅允许字母/数字/./-/_）".into(),
+            "域名格式不正确（仅允许字母、数字、点、连字符、下划线）".into(),
         ));
     }
     let sites_path = root().join("sites.json");
@@ -191,7 +191,7 @@ pub async fn add_site(
         .iter()
         .any(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
     {
-        return Err(ApiError::Conflict(format!("站点已登记: {domain}")));
+        return Err(ApiError::Conflict(format!("该站点已登记：{domain}")));
     }
     const SHAPES: [&str; 3] = ["trs_index", "id_sweep", "link_seed"];
     let clean = |v: Vec<String>| -> Vec<String> {
@@ -245,9 +245,8 @@ pub async fn add_site(
     };
     if !SHAPES.contains(&shape.as_str()) {
         return Err(ApiError::BadRequest(format!(
-            "shape 非法 {:?}（{}）",
-            shape,
-            SHAPES.join(" | ")
+            "站点类型无法识别：{shape}（仅支持 {}）",
+            SHAPES.join(" / ")
         )));
     }
     let url_template = pick_str(&req.url_template, "url_template");
@@ -265,12 +264,12 @@ pub async fn add_site(
     };
     if shape == "id_sweep" && (!url_template.contains("{id}") || id_range.len() != 2) {
         return Err(ApiError::BadRequest(
-            "id_sweep 需要 url_template（含 {id}）与 id_range a,b".into(),
+            "「编号遍历」需要填写含 {id} 的网址模板和编号范围（如 1,500）".into(),
         ));
     }
     if shape == "link_seed" && seeds.is_empty() {
         return Err(ApiError::BadRequest(
-            "link_seed 需要至少一个 seeds 列表页 URL".into(),
+            "「链接抽取」需要至少填写一个列表页地址".into(),
         ));
     }
     if shape != "link_seed" && req_seeds_empty {
@@ -323,7 +322,7 @@ pub async fn state(Query(q): Query<HashMap<String, String>>) -> Result<Json<Valu
             .iter()
             .any(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
     {
-        return Err(ApiError::NotFound(format!("站点未登记: {domain}")));
+        return Err(ApiError::NotFound(format!("该站点尚未登记：{domain}")));
     }
     let Some(st) = read_json(&root().join("state").join(format!("{domain}.json"))) else {
         return Ok(Json(
@@ -500,10 +499,10 @@ pub async fn run(
     let site = sites_list()
         .into_iter()
         .find(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
-        .ok_or_else(|| ApiError::NotFound(format!("站点未登记: {domain}")))?;
+        .ok_or_else(|| ApiError::NotFound(format!("该站点尚未登记：{domain}")))?;
     if site.get("authorized").and_then(Value::as_bool) != Some(true) {
         return Err(ApiError::Conflict(format!(
-            "{domain} 未授权，面板不发起巡检（授权口径同 CLI）"
+            "{domain} 尚未授权监测，无法开始巡检"
         )));
     }
     let id = format!("patrol-{}", Local::now().format("%Y%m%d-%H%M%S"));
@@ -514,11 +513,7 @@ pub async fn run(
             .any(|j| j.domain == domain && j.status == "running")
         {
             return Err(ApiError::Conflict(format!(
-                "{domain} 已有巡检任务在跑: {}",
-                js.values()
-                    .find(|j| j.domain == domain && j.status == "running")
-                    .map(|j| j.id.clone())
-                    .unwrap_or_default()
+                "{domain} 已有巡检任务正在进行，请等待完成或先终止"
             )));
         }
         if js.len() >= JOB_KEEP {
@@ -552,7 +547,7 @@ pub async fn run(
         None => {
             job_table().lock().unwrap().get_mut(&id).unwrap().status = "failed".into();
             return Err(ApiError::Internal(
-                "找不到 site-patrol 执行体（可设 GEC_SITE_PATROL_BIN）".into(),
+                "巡检程序未就绪，暂时无法开始巡检".into(),
             ));
         }
     };
@@ -585,7 +580,7 @@ pub async fn run(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(false)
         .spawn()
-        .map_err(|e| ApiError::Internal(format!("spawn site-patrol 失败: {e}")))?;
+        .map_err(|e| ApiError::Internal(format!("巡检任务启动失败: {e}")))?;
     let pid = child.id().unwrap_or(0);
     job_table().lock().unwrap().get_mut(&id).unwrap().pid = pid;
     let stdout = child.stdout.take();
@@ -667,7 +662,7 @@ pub async fn job_cancel(
             .get_mut(&id)
             .ok_or_else(|| ApiError::NotFound(format!("任务不存在: {id}")))?;
         if j.status != "running" {
-            return Err(ApiError::Conflict(format!("任务已终态: {}", j.status)));
+            return Err(ApiError::Conflict("该任务已结束，无需终止".into()));
         }
         j.cancel_requested = true;
         j.log.push("（面板已请求终止）".into());
