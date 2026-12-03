@@ -85,6 +85,13 @@ const issuesUrl = ref('')
 const issues = ref<IssueRow[]>([])
 const issuesLoading = ref(false)
 const issuesError = ref('')
+// 弹窗而非表下内嵌：明细表很长，内嵌面板会被挤到屏幕外，点了像没反应
+const issuesOpen = computed({
+  get: () => issuesUrl.value !== '',
+  set: (v: boolean) => {
+    if (!v) issuesUrl.value = ''
+  },
+})
 const typeLabel: Record<string, string> = {
   spelling: '用字错误',
   punctuation: '标点问题',
@@ -416,10 +423,12 @@ async function cancelJob(id: string) {
           </LButton>
         </template>
       </LTable>
-      <div v-if="issuesUrl" class="pp-issues">
+    </LSection>
+
+    <LDialog v-model:visible="issuesOpen" title="处理建议" width="760px">
+      <div class="pp-issues">
         <div class="pp-joblog-head">
-          处理建议 · <code class="pp-url">{{ issuesUrl }}</code> · 正文现场读取，不保存在本机
-          <LButton size="sm" variant="ghost" @click="issuesUrl = ''">收起</LButton>
+          <code class="pp-url">{{ issuesUrl }}</code> · 正文现场读取，不保存在本机
         </div>
         <LEmpty v-if="issuesLoading" text="正在读取页面…" />
         <LEmpty v-else-if="issuesError" :text="issuesError" />
@@ -440,7 +449,10 @@ async function cancelJob(id: string) {
           </div>
         </template>
       </div>
-    </LSection>
+      <template #footer>
+        <LButton variant="primary" @click="issuesOpen = false">关闭</LButton>
+      </template>
+    </LDialog>
 
     <LSection v-if="selected" class="pp-card" :title="`最近报告${reportRun ? ' · ' + reportRun : ''}`">
       <LEmpty v-if="reportLoading" text="载入中…" />
@@ -588,10 +600,8 @@ async function cancelJob(id: string) {
   color: var(--text-dim, inherit);
 }
 .pp-issues {
-  margin-top: var(--space-3);
-  border: 1px solid var(--border, currentColor);
-  border-radius: 8px;
-  padding: 0 var(--space-3) var(--space-3);
+  /* 在弹窗内展示：边框由 dialog 本身承担 */
+  padding: 0;
 }
 .pp-issues .pp-joblog-head {
   display: flex;
