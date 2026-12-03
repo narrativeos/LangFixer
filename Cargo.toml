@@ -49,6 +49,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # 词表写回（sync_rules_to_file 等）重序列化时不重排顶层键
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
+encoding_rs = "0.8"
 tokio-util = "0.7"
 axum = "0.7"
 sha2 = "0.10"

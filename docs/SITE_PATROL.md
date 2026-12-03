@@ -24,8 +24,12 @@ patrol/
   state/<domain>.json # 页面 sha + sig 集 + resolved 集（差分基线）
   results/<runid>.jsonl # 每轮新增 sig（url/type/rule_id/original 截断）
   reports/<runid>.md    # 每轮差分报告
+  jobs.json           # 面板任务表（gitignore）；.run.lock 串行锁（gitignore）
   export/             # export 产物（gitignore）
 ```
+
+所有路径相对工作目录的 `patrol/`；部署时用 `LANGFIXER_PATROL_ROOT` 钉死
+（CLI 与 api-server 同口径），`run` 遇空站点表会拒跑而非空转。
 
 ## 用法
 
@@ -60,15 +64,22 @@ cargo run -p site-patrol -- page --url https://www.example.com/p/1.html --json
   +必要时 1 个栏目页，属登记适配而非巡检监控；不满意可展开「高级」手动
   指定，显式字段永远优先于探测；查重把 www 前缀视作同一站，裸域名探测
   不通时会提示改填 www 版）；站点表「巡检」后台发起一轮
-  （POST `/patrol/run`，面板实时展日志、可终止；任务表仅内存，
+  （POST `/patrol/run`，面板实时展日志、可终止；任务表落 `patrol/jobs.json`
+  （gitignore），重启后面板历史不丢，重启时在途任务标「服务重启中断」，
   巡检结果照常落 `patrol/` 文件）；写面与设置写入同一授权口径。
   明细表的逐页「处理建议」也走面板（GET `/patrol/page-issues`，现场重抓
   不落盘，见下节）；导出仍只走下面的 CLI。
+- **定时巡检**：设 `LANGFIXER_PATROL_EVERY_MIN=<分钟>` 后 api-server 自动
+  按周期串行巡检全部授权站（未设=不启，仅面板手动）；与面板/手跑同受
+  `patrol/.run.lock` 串行保护，不会互相踩 state。
 - `run` 默认实时逐页打日志（`[n/total] url → 复用/新筛/壳页/失败`），
   调试时便于盯过仓过程；不要日志加 `--quiet`。
-- 抓取串行 + 300ms 间隔；https 失败自动降级 http（未显式 `--scheme` 时）。
+- 抓取串行 + 300ms 间隔（**失败也限速**，死站不连击）；https 失败自动降级
+  http（未显式 `--scheme` 时）；默认带 LangFixerPatrol UA（`--ua` 可覆盖）；
+  重定向落点跳出登记域/子域的页**不计内容**（防站外正文记在授权域 sig 下）。
 - 页 sha 未变则复用上次 sig（不重筛）；死页签名（「没有办法找到」等）与
-  <120 字壳页自动跳过；非 UTF-8 页计失败并在报告注明。
+  <120 字壳页自动跳过；非 UTF-8 页按 BOM/meta 嗅探解码，无声明时 GB18030
+  兑底；仍解不出的计失败并进报告 URL 清单。
 - 差分口径：`新增`= 上次 state 没有的 sig；`遗留`= 两边都有；
   `修复`= 同页上次有本次无（入 resolved 集）；`回归`= resolved 再次出现；
   上轮有本轮枚举不到的页只报「改版/下线」，不判修复。

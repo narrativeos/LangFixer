@@ -87,3 +87,8 @@ design/
 
 # site-patrol 导出正文（盲测原料，交 cec-corpus 用，绝不入库）
 patrol/export/
+# 面板巡检任务表落盘与串行锁（运行态，不入库）
+patrol/jobs.json
+patrol/jobs.json.tmp
+patrol/.run.lock
+*.tmp

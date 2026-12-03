@@ -101,8 +101,8 @@ fn fnv64a(bytes: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-/// curl 抓取：返回 (http_code, body_bytes)；curl 失败返回 None
-fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>)> {
+/// curl 抓取：返回 (http_code, body_bytes, 重定向落点 URL)；curl 失败返回 None
+fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>, String)> {
     let mut cmd = Command::new("curl");
     cmd.arg("-sL")
         .arg("--max-time")
@@ -110,7 +110,7 @@ fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>)> {
         .arg("--output")
         .arg("-")
         .arg("--write-out")
-        .arg("\n__HTTP_%{http_code}")
+        .arg("\n__HTTP_%{http_code}\n__URL_%{url_effective}")
         // 裸 curl UA 会被不少政府站直接拒；默认亮明身份，--ua 可覆盖
         .arg("-A")
         .arg(ua.unwrap_or("Mozilla/5.0 (compatible; LangFixerPatrol/1.0)"));
@@ -118,24 +118,104 @@ fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>)> {
     let out = cmd.output().ok()?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let idx = stdout.rfind("\n__HTTP_")?;
-    let code: u16 = stdout[idx + 8..].trim().parse().ok()?;
+    let rest = &stdout[idx + 8..];
+    let uidx = rest.rfind("\n__URL_")?;
+    let code: u16 = rest[..uidx].trim().parse().ok()?;
+    let final_url = rest[uidx + 7..].trim().to_string();
     let body = stdout[..idx].as_bytes().to_vec();
-    Some((code, body))
+    Some((code, body, final_url))
 }
 
-/// 抓 + UTF-8 解码；非 UTF-8（如 GB18030）返回 Err，由调用方记入报告
+/// 抓 + 解码；非 UTF-8（GB18030 等）自动回退，解不出才 Err
 fn fetch_text(url: &str, ua: Option<&str>) -> Result<(u16, String), String> {
+    fetch_text_ex(url, ua).map(|(c, s, _)| (c, s))
+}
+/// 同 fetch_text，另带回重定向落点 URL（落点域校验用）
+fn fetch_text_ex(url: &str, ua: Option<&str>) -> Result<(u16, String, String), String> {
     // 只走 http(s)：curl 吃 file:// 等 scheme 会把本地文件读进巡检面
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("仅支持 http(s) URL".into());
     }
-    match fetch(url, ua) {
-        None => Err("curl失败".into()),
-        Some((code, body)) => match String::from_utf8(body) {
-            Ok(s) => Ok((code, s)),
-            Err(_) => Err(format!("非UTF8(http {code})")),
-        },
+    let (code, body, final_url) = match fetch(url, ua) {
+        Some(v) => v,
+        None => return Err("curl失败".into()),
+    };
+    match decode_body(&body) {
+        Some(s) => Ok((code, s, final_url)),
+        None => Err(format!("解码失败(http {code})")),
     }
+}
+/// UTF-8/BOM 直通；失败嗅探 meta charset；无声明或未知声明用 GB18030 兑底
+/// （中文站群常见无声明 GBK 页，windows-1252 乱码会污染检测）
+fn decode_body(bytes: &[u8]) -> Option<String> {
+    if let Some(s) = bytes.strip_prefix("\u{feff}".as_bytes()) {
+        return std::str::from_utf8(s).ok().map(str::to_string);
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return Some(s.to_string());
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
+    let re = Regex::new(r#"charset\s*=\s*["']?([a-z0-9_\-]+)"#).unwrap();
+    if let Some(c) = re.captures(&head) {
+        if let Some(enc) = encoding_rs::Encoding::for_label(c[1].as_bytes()) {
+            // 未知声明对中文站也比 windows-1252 更可能是 GBK 系
+            let enc = if enc == encoding_rs::WINDOWS_1252 {
+                encoding_rs::GB18030
+            } else {
+                enc
+            };
+            return Some(enc.decode(bytes).0.into_owned());
+        }
+    }
+    Some(encoding_rs::GB18030.decode(bytes).0.into_owned())
+}
+
+fn url_host(u: &str) -> Option<&str> {
+    let rest = u.split_once("://")?.1;
+    Some(rest.split(['/', '?', '#']).next()?.split('@').next_back()?)
+}
+/// host 就是本站或本站子域；防 evil-a.cn / a.cn.evil.com 前缀后缀花招
+fn host_in_site(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+/// 全局串行锁：面板任务与人肉 CLI 撞车时 state 会互相覆盖，先到先得。
+/// 持有者已死（文件里 pid 不存在）则可抢占；锁文件随进程退出自然变陈旧。
+fn acquire_run_lock() -> Option<fs::File> {
+    fs::create_dir_all(root()).ok()?;
+    let p = root().join(".run.lock");
+    for fresh in [true, false] {
+        match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = writeln!(f, "{}", std::process::id());
+                return Some(f);
+            }
+            Err(_) if !fresh => return None,
+            Err(_) => {
+                let dead = fs::read_to_string(&p)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .map(|pid| !pid_alive(pid))
+                    .unwrap_or(true);
+                if !dead {
+                    return None;
+                }
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+    None
+}
+
+fn pid_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn decode_entities(s: &str) -> String {
@@ -600,6 +680,10 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             ));
         }
     }
+    let _lock = match acquire_run_lock() {
+        Some(f) => f,
+        None => die("已有一轮巡检在跑（.run.lock 被占），等它结束后再试"),
+    };
     let lexicon = load_lexicon();
     let run_id = now_run_id();
     fs::create_dir_all(results_dir()).unwrap();
@@ -658,7 +742,7 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         let n = urls.len();
         for (idx, url) in urls.iter().enumerate() {
             // scheme 自动降级：https 失败换 http（仅当 site.scheme 为空）
-            let (code, html) = match fetch_text(url, ua) {
+            let (code, html, final_url) = match fetch_text_ex(url, ua) {
                 Ok(v) => v,
                 Err(e) if !site.scheme.is_empty() || !url.starts_with("https://") => {
                     say(format!("[{}/{}] {} → 抓取失败({e})", idx + 1, n, url));
@@ -669,7 +753,7 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                 }
                 Err(_) => {
                     let alt = url.replacen("https://", "http://", 1);
-                    match fetch_text(&alt, ua) {
+                    match fetch_text_ex(&alt, ua) {
                         Ok(v) => v,
                         Err(e) => {
                             say(format!(
@@ -687,6 +771,17 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                 }
             };
             std::thread::sleep(FETCH_INTERVAL);
+            if !host_in_site(url_host(&final_url).unwrap_or_default(), &site.domain) {
+                say(format!(
+                    "[{}/{}] {} → 重定向跳出本站({final_url})，跳过",
+                    idx + 1,
+                    n,
+                    url
+                ));
+                n_err += 1;
+                err_urls.push(format!("{url} → 跳出本站 {final_url}"));
+                continue;
+            }
             if code != 200 {
                 say(format!("[{}/{}] {} → http {code} 跳过", idx + 1, n, url));
                 n_err += 1;
@@ -923,24 +1018,30 @@ fn export(domain: &str, out: &Path, ua: Option<&str>) {
     let mut lines: Vec<String> = Vec::new();
     let mut skipped = 0usize;
     for url in st.pages.keys() {
-        let (code, html) = match fetch_text(url, ua) {
+        let (code, html, final_url) = match fetch_text_ex(url, ua) {
             Ok(v) => v,
             Err(_) if url.starts_with("https://") => {
                 let alt = url.replacen("https://", "http://", 1);
-                match fetch_text(&alt, ua) {
+                match fetch_text_ex(&alt, ua) {
                     Ok(v) => v,
                     Err(_) => {
                         skipped += 1;
+                        std::thread::sleep(FETCH_INTERVAL);
                         continue;
                     }
                 }
             }
             Err(_) => {
                 skipped += 1;
+                std::thread::sleep(FETCH_INTERVAL);
                 continue;
             }
         };
         std::thread::sleep(FETCH_INTERVAL);
+        if !host_in_site(url_host(&final_url).unwrap_or_default(), domain) {
+            skipped += 1; // 重定向落点在站外：正文不是本站授权内容，不进语料
+            continue;
+        }
         if code != 200 {
             skipped += 1;
             continue;
@@ -1393,5 +1494,81 @@ fn main() {
         "probe" => probe(&args),
         "" => eprintln!("用法: site-patrol add|run|report|export|probe [--domain D ...]"),
         other => eprintln!("未知命令: {other}（add|run|report|export|probe）"),
+    }
+}
+
+// ---------------------------------------------------------------- 单测（纯函数，不碰网络）
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fnv_stable_and_distinct() {
+        assert_eq!(fnv64a(b"abc"), fnv64a(b"abc"));
+        assert_ne!(fnv64a(b"abc"), fnv64a(b"abd"));
+    }
+
+    #[test]
+    fn absolutize_paths() {
+        assert_eq!(
+            absolutize("https://a.cn/x/y.html", "/z").as_deref(),
+            Some("https://a.cn/z")
+        );
+        assert_eq!(
+            absolutize("https://a.cn/x/y.html", "//b.cn/z").as_deref(),
+            Some("https://b.cn/z")
+        );
+        assert_eq!(
+            absolutize("https://a.cn/x/y.html", "w.html").as_deref(),
+            Some("https://a.cn/x/w.html")
+        );
+        assert!(absolutize("https://a.cn/x/y.html", "#frag").is_none());
+        assert!(absolutize("https://a.cn/x/y.html", "javascript:void(0)").is_none());
+    }
+
+    #[test]
+    fn entities_named_and_numeric() {
+        assert_eq!(decode_entities("A&amp;B &#38169;&#38169;"), "A&B 错错");
+        assert_eq!(decode_entities("x&y"), "x&y");
+        assert_eq!(decode_entities("&ldquo;quote&rdquo;"), "“quote”");
+    }
+
+    #[test]
+    fn regexify_collapses_digits() {
+        assert_eq!(
+            regexify_path("https://a.cn/p/123.html").as_deref(),
+            Some(r"/p/\d+\.html")
+        );
+        assert_eq!(regexify_path("https://a.cn"), None);
+    }
+
+    #[test]
+    fn host_membership_no_trick() {
+        assert!(host_in_site("www.a.cn", "a.cn"));
+        assert!(host_in_site("a.cn", "a.cn"));
+        assert!(!host_in_site("evil-a.cn", "a.cn"));
+        assert!(!host_in_site("a.cn.evil.com", "a.cn"));
+        assert_eq!(url_host("http://d.x.cn/a?b=1#c").as_deref(), Some("d.x.cn"));
+    }
+
+    #[test]
+    fn decode_body_utf8_gbk_gb18030() {
+        assert_eq!(decode_body("纠错".as_bytes()).as_deref(), Some("纠错"));
+        assert_eq!(
+            decode_body(b"<html>ok</html>").as_deref(),
+            Some("<html>ok</html>")
+        );
+        // 无声明的 GBK 字节：嗅探落到 windows-1252 时必须走 GB18030 兑底
+        let (gbk, _, _) = encoding_rs::GBK.encode("中文纠错测试");
+        assert_eq!(decode_body(&gbk).as_deref(), Some("中文纠错测试"));
+    }
+
+    #[test]
+    fn context_of_char_boundary_safe() {
+        let text = "公司最近的经营情况，数据不错。";
+        let span = ["公司最近的".len(), "公司最近的经营".len()];
+        let c = context_of(text, span);
+        assert!(c.contains("经营"));
     }
 }

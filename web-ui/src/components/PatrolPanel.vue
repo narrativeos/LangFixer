@@ -287,10 +287,10 @@ const jobLogEl = ref<HTMLElement | null>(null)
 let poll: ReturnType<typeof setInterval> | null = null
 
 const jobStatusTone: Record<string, 'ok' | 'warn' | 'danger' | 'neutral'> = {
-  running: 'warn', done: 'ok', failed: 'danger', canceled: 'neutral',
+  running: 'warn', done: 'ok', failed: 'danger', canceled: 'neutral', interrupted: 'warn',
 }
 const jobStatusLabel: Record<string, string> = {
-  running: '巡检中', done: '完成', failed: '失败', canceled: '已终止',
+  running: '巡检中', done: '完成', failed: '失败', canceled: '已终止', interrupted: '服务重启中断',
 }
 const jobColumns: LColumn<JobRow>[] = [
   { key: 'domain', label: '站点', width: '200px' },

@@ -5807,6 +5807,7 @@ name = "site-patrol"
 version = "1.2.0"
 dependencies = [
  "chrono",
+ "encoding_rs",
  "gec-zh",
  "regex",
  "serde",

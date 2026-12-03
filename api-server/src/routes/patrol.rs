@@ -16,7 +16,7 @@ use axum::Extension;
 use axum::Json;
 use axum::extract::{Path as AxPath, Query};
 use chrono::Local;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{AuthContext, GatewayConfig};
@@ -153,11 +153,16 @@ async fn probe_site(domain: &str) -> Result<Value, ApiError> {
             ));
         }
     };
-    let out = cmd
-        .stdin(std::process::Stdio::null())
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("站点探测启动失败: {e}")))?;
+    // 服务端超时：CLI 内部单页 30s 超时管不到探测多页的累计
+    let out = match tokio::time::timeout(
+        std::time::Duration::from_secs(240),
+        cmd.stdin(std::process::Stdio::null()).output(),
+    )
+    .await
+    {
+        Ok(r) => r.map_err(|e| ApiError::Internal(format!("站点探测启动失败: {e}")))?,
+        Err(_) => return Err(ApiError::Internal("站点探测超时，稍后再试".into())),
+    };
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() {
         serde_json::from_str(&stdout)
@@ -439,10 +444,10 @@ pub async fn page_issues(
     };
     cmd.args(["--url", &url, "--json"])
         .stdin(std::process::Stdio::null());
-    let out = cmd
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("页面查看启动失败: {e}")))?;
+    let out = match tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output()).await {
+        Ok(r) => r.map_err(|e| ApiError::Internal(format!("页面查看启动失败: {e}")))?,
+        Err(_) => return Err(ApiError::Internal("页面查看超时，稍后再试".into())),
+    };
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let parsed: Value = serde_json::from_str(&stdout)
         .map_err(|_| ApiError::Internal("页面查看结果无法解析".into()))?;
@@ -513,11 +518,11 @@ pub async fn report(Query(q): Query<HashMap<String, String>>) -> Result<Json<Val
 const JOB_LOG_CAP: usize = 2000;
 const JOB_KEEP: usize = 20;
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PatrolJob {
     id: String,
     domain: String,
-    /// running | done | failed | canceled
+    /// running | done | failed | canceled | interrupted
     status: String,
     started_at: String,
     finished_at: Option<String>,
@@ -530,7 +535,40 @@ struct PatrolJob {
 
 fn job_table() -> &'static Arc<Mutex<HashMap<String, PatrolJob>>> {
     static JOBS: OnceLock<Arc<Mutex<HashMap<String, PatrolJob>>>> = OnceLock::new();
-    JOBS.get_or_init(Default::default)
+    JOBS.get_or_init(|| {
+        // 重启后从盘上恢复：上一世标 running 的任务不可能还有活进程，标中断
+        let mut m: HashMap<String, PatrolJob> = fs::read_to_string(root().join("jobs.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        for j in m.values_mut() {
+            if j.status == "running" {
+                j.status = "interrupted".into();
+                j.finished_at = Some(now_ts());
+                j.log.clear();
+            }
+        }
+        Arc::new(Mutex::new(m))
+    })
+}
+
+/// 任务表落盘（temp+rename；日志不落盘）：重启不丢面板历史
+fn persist_jobs() {
+    let slim: HashMap<String, PatrolJob> = job_table()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, j)| {
+            let mut j = j.clone();
+            j.log.clear();
+            (k.clone(), j)
+        })
+        .collect();
+    let p = root().join("jobs.json");
+    if let Ok(s) = serde_json::to_string_pretty(&slim) {
+        let tmp = root().join("jobs.json.tmp");
+        let _ = fs::write(&tmp, s).and_then(|()| fs::rename(&tmp, &p));
+    }
 }
 
 fn now_ts() -> String {
@@ -610,9 +648,15 @@ pub async fn run(
     if !safe_domain(&domain) {
         return Err(ApiError::BadRequest("domain 形不合法".into()));
     }
+    let id = start_run(&domain).await?;
+    Ok(Json(json!({ "job_id": id, "status": "running" })))
+}
+
+/// 面板与定时调度共用：查站 → 查重入表 → spawn CLI → 后台收日志
+pub async fn start_run(domain: &str) -> Result<String, ApiError> {
     let site = sites_list()
         .into_iter()
-        .find(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
+        .find(|s| s.get("domain").and_then(Value::as_str) == Some(domain))
         .ok_or_else(|| ApiError::NotFound(format!("该站点尚未登记：{domain}")))?;
     if site.get("authorized").and_then(Value::as_bool) != Some(true) {
         return Err(ApiError::Conflict(format!(
@@ -645,7 +689,7 @@ pub async fn run(
             id.clone(),
             PatrolJob {
                 id: id.clone(),
-                domain: domain.clone(),
+                domain: domain.to_string(),
                 status: "running".into(),
                 started_at: now_ts(),
                 finished_at: None,
@@ -656,10 +700,12 @@ pub async fn run(
             },
         );
     }
+    persist_jobs();
     let cmd = match patrol_cmd() {
         Some(c) => c,
         None => {
             job_table().lock().unwrap().get_mut(&id).unwrap().status = "failed".into();
+            persist_jobs();
             return Err(ApiError::Internal(
                 "巡检程序未就绪，暂时无法开始巡检".into(),
             ));
@@ -688,6 +734,9 @@ pub async fn run(
             c
         }
     };
+    // 独立进程组：终止时按负 pid 杀整组（cargo 包装+孙进程一起走）
+    #[cfg(unix)]
+    cmdx.process_group(0);
     let mut child = cmdx
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -731,13 +780,64 @@ pub async fn run(
             }
             j.finished_at = Some(now_ts());
         }
+        drop(js);
+        persist_jobs();
     });
-    Ok(Json(json!({ "job_id": id, "status": "running" })))
+    Ok(id)
 }
 
 #[derive(Debug, Deserialize)]
 pub struct RunReq {
     pub domain: String,
+}
+
+// ---------------------------------------------------------------- 定时巡检（可选）
+
+/// 设了 LANGFIXER_PATROL_EVERY_MIN 才开：api-server 起来后按周期串行巡检授权站；
+/// 默认不启（仅面板手动）。CLI 侧 .run.lock 保证与人肉手跑不撞。
+pub fn spawn_scheduler() {
+    let Ok(v) = std::env::var("LANGFIXER_PATROL_EVERY_MIN") else {
+        return;
+    };
+    let Ok(min) = v.trim().parse::<u64>() else {
+        eprintln!("LANGFIXER_PATROL_EVERY_MIN 不是数字，定时巡检未启动");
+        return;
+    };
+    if min == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut tk = tokio::time::interval(std::time::Duration::from_secs(min * 60));
+        tk.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tk.tick().await;
+        loop {
+            tk.tick().await;
+            for s in sites_list() {
+                let Some(d) = s.get("domain").and_then(Value::as_str) else {
+                    continue;
+                };
+                if s.get("authorized").and_then(Value::as_bool) != Some(true) || !safe_domain(d) {
+                    continue;
+                }
+                match start_run(d).await {
+                    Ok(id) => loop {
+                        // 单轮内串行：等本站走完再走下一站，避免 N 站并发抓取
+                        let done = job_table()
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .map(|j| j.status != "running")
+                            .unwrap_or(true);
+                        if done {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    },
+                    Err(e) => eprintln!("定时巡检 {d} 启动失败: {e:?}"),
+                }
+            }
+        }
+    });
 }
 
 /// GET /patrol/jobs —— 近期巡检任务列表（新→旧，不含日志正文）
@@ -783,9 +883,18 @@ pub async fn job_cancel(
         j.pid
     };
     if pid > 0 {
-        let _ = std::process::Command::new("kill")
-            .arg(pid.to_string())
-            .output();
+        // 负 pid＝整组：dev cargo 包装形态不留孤儿抓取进程；组杀败则退杀单进程
+        let group_ok = std::process::Command::new("kill")
+            .arg(format!("-{pid}"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !group_ok {
+            let _ = std::process::Command::new("kill")
+                .arg(pid.to_string())
+                .output();
+        }
     }
+    persist_jobs();
     Ok(Json(json!({ "id": id, "status": "canceling" })))
 }

@@ -60,6 +60,8 @@ async fn main() {
         let st = state.clone();
         tokio::spawn(async move { api_server::deps::keepalive_loop(st).await });
     }
+    // 站点定时巡检：仅当设了 LANGFIXER_PATROL_EVERY_MIN 才启动（见 docs/SITE_PATROL.md）
+    api_server::routes::patrol::spawn_scheduler();
     // 网关形态（评测通道）：.env 提供开关与超管令牌，单机形态鉴权整体关闭（见 docs/GATEWAY_AUTH.md）
     let dotenv = api_server::auth::load_dotenv(std::path::Path::new(".env"));
     let gateway = Arc::new(api_server::auth::GatewayConfig::from_env(&dotenv));
