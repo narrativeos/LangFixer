@@ -197,7 +197,7 @@ const addForm = reactive({
   seeds: '',
   id_range: '',
   max_pages: '',
-  authorized: false,
+  authorized: true,
   note: '',
 })
 const shapeOptions = [
@@ -214,7 +214,7 @@ function openAdd() {
   adv.value = false
   Object.assign(addForm, {
     domain: '', shape: '', scheme: '', columns: '', article_re: '', url_template: '',
-    seeds: '', id_range: '', max_pages: '', authorized: false, note: '',
+    seeds: '', id_range: '', max_pages: '', authorized: true, note: '',
   })
   addOpen.value = true
 }
