@@ -1008,7 +1008,17 @@ fn majority_shape(urls: &[String]) -> Option<String> {
     }
     cnt.into_iter()
         .max_by_key(|(s, n)| (*n, std::cmp::Reverse(s.len())))
-        .map(|(s, _)| s)
+        .map(|(s, _)| generalize_static(s))
+}
+
+/// 静态正文名（TRS 的 t日期_编号.html）与栏目无关：去掉多数派顺带抽到的栏目前缀，
+/// 否则 article_re 只会命中采样到的那一两个栏目，其余栏目正文会被枚举过滤掉。
+fn generalize_static(shape: String) -> String {
+    if shape.ends_with(r"/t\d+_\d+\.html") {
+        r"/t\d+_\d+\.html".to_string()
+    } else {
+        shape
+    }
 }
 
 /// 抽同站链接（去重、保序；协议护栏由 absolutize 保证）
@@ -1156,6 +1166,33 @@ fn probe(args: &HashMap<String, String>) {
         notes.push(
             "未能判出正文形：登记为 link_seed + 首页种子，建议在面板「高级」补正文正则".into(),
         );
+        // 站外正文诊断：同站链判不出形时，看正文是否托管在别的域名。
+        // 只统计首页已抓 HTML 里的链接，不再发起任何抓取。
+        let host_re = Regex::new(r"(?i)^https?://([^/]+)").unwrap();
+        let href_re = Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap();
+        let mut offsite: BTreeMap<String, usize> = BTreeMap::new();
+        for cap in href_re.captures_iter(&html) {
+            let Some(abs) = absolutize(&base, &cap[1]) else {
+                continue;
+            };
+            if abs.starts_with(&base) || abs.contains("/index") {
+                continue;
+            }
+            if !(static_re.is_match(&abs) || id_re.is_match(&abs)) {
+                continue;
+            }
+            let Some(h) = host_re.captures(&abs) else {
+                continue;
+            };
+            *offsite.entry(h[1].to_string()).or_default() += 1;
+        }
+        if let Some((host, n)) = offsite.into_iter().max_by_key(|(_h, n)| *n) {
+            if n >= 5 {
+                notes.push(format!(
+                    "首页的 {n} 条正文形链接指向站外域名 {host}：本站正文疑托管于 {host}，建议改登记 {host} 并在「高级」补正文正则"
+                ));
+            }
+        }
     }
     println!(
         "{}",

@@ -253,7 +253,13 @@ async function submitAdd() {
       : s.shape === 'link_seed'
         ? `${shapeLabel.link_seed}（${(s.seeds ?? []).length} 个列表页${s.article_re ? '，已识别正文链接规则' : ''}）`
         : shapeLabel[String(s.shape ?? '')] ?? '已按站点结构自动适配'
-    toast(`已登记 ${domain}（${fitted}），点行内「巡检」开始检查`)
+    // 探测注记（如「正文疑托管于站外域名，建议改登记…」）必须让运营者看到，否则会以为是工具坏了
+    const hint = (r.probe_notes ?? []).find((n) => n.trim())
+    toast(
+      hint
+        ? `已登记 ${domain}（${fitted}）。${hint}`
+        : `已登记 ${domain}（${fitted}），点行内「巡检」开始检查`,
+    )
     await load()
   } catch (e) {
     const msg = errMsg(e)
