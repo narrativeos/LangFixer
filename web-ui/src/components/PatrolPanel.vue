@@ -381,7 +381,7 @@ async function cancelJob(id: string) {
       <LTable v-else-if="!loading" :columns="siteColumns" :rows="rows" row-key="domain" compact>
         <template #col-domain="{ row }">
           <code>{{ row.domain }}</code>
-          <LTag v-if="row.note" tone="neutral" class="pp-tag">{{ row.note }}</LTag>
+          <LTag v-if="row.note" tone="neutral" class="pp-tag" :title="row.note">{{ row.note }}</LTag>
         </template>
         <template #col-shape="{ row }">{{ shapeLabel[row.shape] ?? (row.shape || '自动') }}</template>
         <template #col-authorized="{ row }">
@@ -547,6 +547,10 @@ async function cancelJob(id: string) {
 }
 .pp-tag {
   margin-left: 6px;
+  /* 长备注不得撑宽站点列挤压其余列：截断省略，全文见悬停提示 */
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pp-ops {
   display: inline-flex;
