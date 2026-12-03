@@ -163,10 +163,21 @@ async fn probe_site(domain: &str) -> Result<Value, ApiError> {
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
             .unwrap_or(stdout);
+        // 裸域名打不开而带 www 的同站往往可达：直接给出改填建议
+        let www_hint = if !domain.starts_with("www.") && msg.contains("首页不可达") {
+            format!("；若该站网址带 www，可把站点域名改为 www.{domain} 再试")
+        } else {
+            String::new()
+        };
         Err(ApiError::BadRequest(format!(
-            "站点探测失败: {msg}；可在「高级选项」中手动选择站点类型"
+            "站点探测失败: {msg}{www_hint}；或在「高级选项」中手动选择站点类型"
         )))
     }
+}
+
+/// www 前缀等价比较用：去头 www. 后的裸域名
+fn www_bare(d: &str) -> &str {
+    d.strip_prefix("www.").unwrap_or(d)
 }
 
 /// POST /patrol/sites —— 登记巡检站点（追加写 patrol/sites.json，与 CLI 同形）。
@@ -187,11 +198,14 @@ pub async fn add_site(
     }
     let sites_path = root().join("sites.json");
     let mut sites = sites_list();
-    if sites
-        .iter()
-        .any(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
-    {
-        return Err(ApiError::Conflict(format!("该站点已登记：{domain}")));
+    // www 前缀等价：cfemg.cn 与 www.cfemg.cn 视作同一站，报错时报已登记的写法
+    if let Some(dup) = sites.iter().find(|s| {
+        s.get("domain")
+            .and_then(Value::as_str)
+            .is_some_and(|x| www_bare(x) == www_bare(&domain))
+    }) {
+        let existing = dup.get("domain").and_then(Value::as_str).unwrap_or(&domain);
+        return Err(ApiError::Conflict(format!("该站点已登记：{existing}")));
     }
     const SHAPES: [&str; 3] = ["trs_index", "id_sweep", "link_seed"];
     let clean = |v: Vec<String>| -> Vec<String> {

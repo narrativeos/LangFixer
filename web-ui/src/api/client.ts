@@ -114,8 +114,9 @@ const http = axios.create({ baseURL: '/', timeout: 60000 })
 http.interceptors.response.use(
   (r) => r,
   (e: unknown) => {
-    const resp = (e as { response?: { status?: number; data?: { login_required?: boolean } } })
-      ?.response
+    const resp = (e as {
+      response?: { status?: number; data?: { login_required?: boolean; message?: string; error?: string } }
+    })?.response
     if (
       resp?.status === 401 &&
       resp.data?.login_required &&
@@ -123,6 +124,10 @@ http.interceptors.response.use(
     ) {
       window.dispatchEvent(new Event('langfixer:locked'))
     }
+    // ApiError 体带中文 message（次选 error）：换进 e.message，errMsg(e) 不再
+    // 露出「Request failed with status code NNN」这类英文 axios 默认文案
+    const cnMsg = resp?.data?.message ?? resp?.data?.error
+    if (cnMsg && e instanceof Error) e.message = cnMsg
     return Promise.reject(e)
   },
 )
