@@ -53,5 +53,21 @@
     "authorized": true,
     "note": "官网自证6hits；新闻详情在IP站不追",
     "added": "2026-12-02"
+  },
+  {
+    "domain": "www.cmpbook.com",
+    "scheme": "",
+    "shape": "link_seed",
+    "columns": [],
+    "article_re": "/news/detail\\?id=\\d+",
+    "url_template": "",
+    "seeds": [
+      "https://www.cmpbook.com/"
+    ],
+    "id_range": [],
+    "max_pages": 0,
+    "authorized": true,
+    "note": "公开官网自证（换站测试）",
+    "added": "2026-12-03"
   }
 ]
