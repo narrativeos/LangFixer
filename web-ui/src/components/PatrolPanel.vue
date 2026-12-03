@@ -278,8 +278,13 @@ async function runSite(domain: string) {
   try {
     const r = await api.patrolRun(domain)
     toast(`已发起 ${domain} 巡检（后台任务 ${r.job_id}）`, 'ok')
-    await openJob(r.job_id)
-    ensurePoll()
+    selJob.value = r.job_id
+    jobLog.value = []
+    jobOff.value = 0
+    // 刷新任务列表后由 loadJobs 内部 ensurePoll：刚发起的任务还不在
+    // 旧列表里，直接 ensurePoll 会因 running=false 而不启动轮询
+    await loadJobs()
+    await pullLog()
   } catch (e) {
     toast(errMsg(e), 'danger')
   }
