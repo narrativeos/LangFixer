@@ -8,7 +8,9 @@
 //!
 //! 命令：
 //! - `add`    登记站点
-//! - `run`    巡检一轮（枚举页面 → 快筛 → 与上次 state 差分 → 报告）
+//! - `run`    巡检一轮（枚举页面 → 快筛 → 与上次 state 差分 → 报告）；
+//!   `--deep` 把每页正文送服务端 `/gec/detect` 完整审校（规则→L3→决策→LLM 灰区
+//!   复查）代替本地快筛，需 LANGFIXER_ADMIN_TOKEN，见 detect_endpoint
 //! - `report` 打印站点状态摘要与最近报告路径
 //! - `export` 重抓正文写 `pages.jsonl` + `meta.json` 到指定目录（交 cec-corpus 过门）
 //! - `probe`  登记判形：取首页（trs 判形必要时再取 1 个栏目页）输出登记候选
@@ -33,6 +35,8 @@ use shared_model::Error as GecError;
 const FETCH_INTERVAL: Duration = Duration::from_millis(300);
 /// 单页抓取超时
 const FETCH_TIMEOUT: &str = "30";
+/// 深度检测单页调用超时（灰区句要走 LLM 外呼，比抓页宽得多）
+const DETECT_TIMEOUT: &str = "240";
 /// 分页 enumeration 上限（防御性）
 const MAX_LIST_PAGES_DEFAULT: usize = 30;
 /// 死页签名：短文本命中即判死页
@@ -88,6 +92,11 @@ struct SiteState {
     /// 已判「已修复」的 sig（再次出现即回归）
     resolved: BTreeSet<String>,
     last_run: String,
+    /// 上一轮检出的模式：""（老 state，按快检算）| quick | deep。
+    /// 模式切换轮不判「已修复」——深度轮的 LLM 灰区 sig 在快检轮天然消失，
+    /// 照常差分会被批量误判已修复、再下轮批量误判回归。
+    #[serde(default)]
+    mode: String,
 }
 
 // ---------------------------------------------------------------- 工具
@@ -168,6 +177,115 @@ fn decode_body(bytes: &[u8]) -> Option<String> {
         }
     }
     Some(encoding_rs::GB18030.decode(bytes).0.into_owned())
+}
+
+/// 深度检测入口 URL 派生（纯函数便于单测）：GEC_PATROL_DETECT_URL 优先；
+/// 否则由 LANGFIXER_BIND（host:port）拼，通配绑定回环化；再缺省 127.0.0.1:PORT。
+fn detect_url_from(lookup: impl Fn(&str) -> Option<String>) -> String {
+    if let Some(u) = lookup("GEC_PATROL_DETECT_URL") {
+        return u;
+    }
+    let authority = lookup("LANGFIXER_BIND")
+        .filter(|b| !b.is_empty())
+        .map(|b| {
+            if b.starts_with("0.0.0.0") || b.starts_with("[::]") || b.starts_with(":") {
+                let port = b.rsplit(':').next().unwrap_or("4801").to_string();
+                format!("127.0.0.1:{port}")
+            } else {
+                b
+            }
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "127.0.0.1:{}",
+                lookup("PORT").unwrap_or_else(|| "4801".into())
+            )
+        });
+    format!("http://{authority}/gec/detect")
+}
+
+/// 深度检测入口 + 管理凭证；token 缺失直接报错（拒跑比每页超时诚实）。
+fn detect_endpoint() -> Result<(String, String), String> {
+    let url = detect_url_from(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
+    let token = std::env::var("LANGFIXER_ADMIN_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return Err(
+            "未配置 LANGFIXER_ADMIN_TOKEN：深度检查要用服务端管理凭证调用 /gec/detect（不占用户配额）"
+                .into(),
+        );
+    }
+    Ok((url, token))
+}
+
+/// 深度检查：把页面正文 POST 给服务端 /gec/detect 完整审校管线。失败返回 Err
+/// 由调用侧计入失败页——**不静默回退本地快筛**：快筛 sig 混进深度账本比缺一页
+/// 入账更有误导性。HTTP 走 curl（与本文件 fetch 同一形态，不引异步依赖）。
+fn detect_deep(text: &str, url: &str, token: &str) -> Result<Vec<GecError>, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let body = serde_json::json!({ "lang": "zh", "text": text }).to_string();
+    let mut child = Command::new("curl")
+        .arg("-s")
+        .arg("--max-time")
+        .arg(DETECT_TIMEOUT)
+        .arg("-X")
+        .arg("POST")
+        .arg("-H")
+        .arg("Content-Type: application/json")
+        .arg("-H")
+        .arg(format!("Authorization: Bearer {token}"))
+        .arg("--data-binary")
+        .arg("@-")
+        .arg("--output")
+        .arg("-")
+        .arg("--write-out")
+        .arg("\n__HTTP_%{http_code}")
+        .arg(url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("curl 启动失败: {e}"))?;
+    child
+        .stdin
+        .as_mut()
+        .ok_or_else(|| "curl stdin 不可用".to_string())?
+        .write_all(body.as_bytes())
+        .map_err(|e| format!("正文写入失败: {e}"))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl 等待失败: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("curl 退出码 {:?}", out.status.code()));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let idx = stdout
+        .rfind("\n__HTTP_")
+        .ok_or_else(|| "detect 响应缺少状态行".to_string())?;
+    let code: u16 = stdout[idx + 8..]
+        .trim()
+        .parse()
+        .map_err(|_| "detect 状态行解析失败".to_string())?;
+    let resp = &stdout[..idx];
+    if code != 200 {
+        return Err(format!(
+            "http {code}: {}",
+            resp.chars().take(160).collect::<String>()
+        ));
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(resp).map_err(|e| format!("detect 响应解析失败: {e}"))?;
+    serde_json::from_value(
+        v.get("errors")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])),
+    )
+    .map_err(|e| format!("detect errors 解析失败: {e}"))
+}
+
+/// 是否「模式切换轮」：上一轮记过模式且与本轮不同。首轮（mode 为空）不算切换，
+/// 此时账本本为空，无需特殊处理。
+fn mode_switch_round(prev_mode: &str, mode_now: &str) -> bool {
+    !prev_mode.is_empty() && prev_mode != mode_now
 }
 
 fn url_host(u: &str) -> Option<&str> {
@@ -701,12 +819,28 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
 
 // ---------------------------------------------------------------- 巡检
 
-fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, quiet: bool) {
+fn run(
+    only_domain: Option<&str>,
+    ua: Option<&str>,
+    allow_unauthorized: bool,
+    quiet: bool,
+    deep: bool,
+) {
     let say = |s: String| {
         if !quiet {
             println!("{s}");
         }
     };
+    // 深度模式 fail-fast：缺入口/凭证就拒跑整轮，别烧完一整轮逐页超时。
+    let deep_ep = if deep {
+        match detect_endpoint() {
+            Ok(v) => Some(v),
+            Err(e) => die(&format!("深度巡检无法开始：{e}")),
+        }
+    } else {
+        None
+    };
+    let mode_now = if deep_ep.is_some() { "deep" } else { "quick" };
     let sites = load_sites();
     // article_re 预校验前置：若等站点循环里编译，后面的站写坏正则会 panic，
     // 而前面站点的 state 已落盘、results 最后才写，新 sig 会永远失踪。
@@ -756,6 +890,10 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             continue;
         }
         let mut st = load_state(&site.domain);
+        // 模式切换轮：快检与深度检出口径不同（深度多出 LLM 灰区 sig），
+        // 本轮 sha 未变页也要用新模式重检一遍，且 sig 增减不判「已修复」；
+        // 回归判定照常（同源 sig，不存在口径漂移）。
+        let mode_switch = mode_switch_round(&st.mode, mode_now);
         say(format!(
             "[站点] {} shape={} 开始巡检",
             site.domain, site.shape
@@ -765,6 +903,14 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         body.push_str(&format!(
             "## {}\n\n- shape: {}  note: {}\n",
             site.domain, site.shape, site.note
+        ));
+        body.push_str(&format!(
+            "- 检查模式：{}\n",
+            if deep {
+                "深度（服务端完整审校：规则→L3→决策→LLM 灰区复查；约数秒/页，费用主要来自灰区句 LLM 外呼）"
+            } else {
+                "快速（本地规则快筛）"
+            }
         ));
         for n in &enum_notes {
             body.push_str(&format!("  - {n}\n"));
@@ -837,6 +983,7 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             let cached = st.pages.get(url);
             let (sigs, hits) = if let Some(p) = cached
                 && p.sha == sha
+                && !mode_switch
             {
                 say(format!(
                     "[{}/{}] {} → sha未变 复用 {}sig",
@@ -873,13 +1020,25 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                     dead_urls.push(format!("{url} [壳页] 文本{}字", text.chars().count()));
                     continue;
                 }
-                let hits = detect_local(&text, &lexicon);
+                let hits = match &deep_ep {
+                    Some((d_url, d_token)) => match detect_deep(&text, d_url, d_token) {
+                        Ok(h) => h,
+                        Err(e) => {
+                            say(format!("[{}/{}] {} → 深度检测失败({e})", idx + 1, n, url));
+                            n_err += 1;
+                            err_urls.push(format!("{url} [深度检测失败] {e}"));
+                            continue;
+                        }
+                    },
+                    None => detect_local(&text, &lexicon),
+                };
                 let sigs: Vec<String> = hits.iter().map(make_sig).collect();
                 say(format!(
-                    "[{}/{}] {} → 新筛 {}字 {}sig",
+                    "[{}/{}] {} → {} {}字 {}sig",
                     idx + 1,
                     n,
                     url,
+                    if deep { "深检" } else { "新筛" },
                     text.chars().count(),
                     sigs.len()
                 ));
@@ -945,6 +1104,12 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                     sig_migration_round = true;
                     continue;
                 }
+                if mode_switch {
+                    // 模式切换轮跳判修复：sig 消失只是检出口径变了（LLM 灰区 sig
+                    // 快检不产出），不是错误被修了；不跳会让深度轮 LLM sig 在快检轮
+                    // 批量误判已修复、再下轮批量误判回归。
+                    continue;
+                }
                 resolved_sigs.push(s.clone());
                 st.resolved.insert(s.clone());
             }
@@ -962,6 +1127,13 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             body.push_str(
                 "注：本轮为 sig 口径迁移轮（双口径对齐），不应出现批量「已修复+新增」跳变；复核后此注不再出现。\n\n",
             );
+        }
+        if mode_switch {
+            body.push_str(&format!(
+                "注：本轮为检查模式切换轮（{}→{}）：未变页已用新模式重检；本轮 sig 差异不判「已修复」，新增与回归照常上报。下轮起恢复常规判定。\n\n",
+                if st.mode == "deep" { "深度" } else { "快速" },
+                if mode_now == "deep" { "深度" } else { "快速" }
+            ));
         }
 
         body.push_str(&format!(
@@ -1014,6 +1186,7 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
 
         st.pages = cur_pages;
         st.last_run = run_id.clone();
+        st.mode = mode_now.to_string();
         save_state(&site.domain, &st);
         report.push_str(&body);
     }
@@ -1052,7 +1225,7 @@ fn report(only_domain: Option<&str>) {
         let sigs: usize = st.pages.values().map(|p| p.sigs.len()).sum();
         let with_sig: usize = st.pages.values().filter(|p| !p.sigs.is_empty()).count();
         println!(
-            "{}: 页面 {}（带 sig {}）· sig 合计 {} · 已修复待回归观察 {} · 上次巡检 {}",
+            "{}: 页面 {}（带 sig {}）· sig 合计 {} · 已修复待回归观察 {} · 上次巡检 {} · 模式 {}",
             site.domain,
             st.pages.len(),
             with_sig,
@@ -1062,6 +1235,11 @@ fn report(only_domain: Option<&str>) {
                 "-"
             } else {
                 &st.last_run
+            },
+            match st.mode.as_str() {
+                "deep" => "深度",
+                "quick" => "快速",
+                _ => "-",
             }
         );
     }
@@ -1513,6 +1691,7 @@ fn main() {
             args.get("ua").map(|s| s.as_str()),
             flags.contains("allow-unauthorized"),
             flags.contains("quiet"),
+            flags.contains("deep"),
         ),
         "report" => report(args.get("domain").map(|s| s.as_str())),
         "export" => {
@@ -1581,6 +1760,72 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detect_url_derivation() {
+        let env = |pairs: &[(&str, &str)]| {
+            let m: std::collections::HashMap<String, String> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            move |k: &str| m.get(k).cloned()
+        };
+        // 显式入口最优先
+        assert_eq!(
+            detect_url_from(env(&[
+                ("GEC_PATROL_DETECT_URL", "http://10.0.0.9:9999/gec/detect"),
+                ("LANGFIXER_BIND", "172.18.0.1:4801"),
+            ])),
+            "http://10.0.0.9:9999/gec/detect"
+        );
+        // 生产绑定地址直拼（容器网 IP:port）
+        assert_eq!(
+            detect_url_from(env(&[("LANGFIXER_BIND", "172.18.0.1:4801")])),
+            "http://172.18.0.1:4801/gec/detect"
+        );
+        // 通配绑定不可直连 → 回环化保留端口
+        assert_eq!(
+            detect_url_from(env(&[("LANGFIXER_BIND", "0.0.0.0:4900")])),
+            "http://127.0.0.1:4900/gec/detect"
+        );
+        // dev 缺省：回环 + PORT（缺 4801）
+        assert_eq!(
+            detect_url_from(env(&[])),
+            "http://127.0.0.1:4801/gec/detect"
+        );
+        assert_eq!(
+            detect_url_from(env(&[("PORT", "5000")])),
+            "http://127.0.0.1:5000/gec/detect"
+        );
+    }
+
+    #[test]
+    fn mode_switch_round_semantics() {
+        // 首轮（state 无 mode，含老 state 的 ""）不算切换
+        assert!(!mode_switch_round("", "quick"));
+        assert!(!mode_switch_round("", "deep"));
+        // 同模式连续轮不算切换（照常判修复）
+        assert!(!mode_switch_round("quick", "quick"));
+        assert!(!mode_switch_round("deep", "deep"));
+        // 双向切换都算：深度→快检是误判修复的主雷区，快检→深度重检一遍也要跳
+        assert!(mode_switch_round("deep", "quick"));
+        assert!(mode_switch_round("quick", "deep"));
+    }
+
+    #[test]
+    fn state_mode_field_backward_compatible() {
+        // 存量 state（无 mode 字段）必须照常解析，mode 落空串 = 按快检参与切换判定
+        let st: SiteState =
+            serde_json::from_str(r#"{"pages":{},"resolved":[],"last_run":"20260101-010101"}"#)
+                .unwrap();
+        assert_eq!(st.mode, "");
+        assert!(!mode_switch_round(&st.mode, "quick"));
+        // 深度账本后的快检轮 → 必须判为切换轮
+        let deep: SiteState =
+            serde_json::from_str(r#"{"pages":{},"resolved":[],"last_run":"x","mode":"deep"}"#)
+                .unwrap();
+        assert!(mode_switch_round(&deep.mode, "quick"));
+    }
 
     #[test]
     fn fnv_stable_and_distinct() {

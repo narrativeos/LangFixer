@@ -530,6 +530,9 @@ struct PatrolJob {
     log: Vec<String>,
     /// 面板已请求终止（子进程退出后据此判 canceled 而非 failed）
     cancel_requested: bool,
+    /// 深度轮（spawn CLI 带 --deep）；定时调度永远 false
+    #[serde(default)]
+    deep: bool,
     pid: u32,
 }
 
@@ -584,6 +587,7 @@ fn job_view(j: &PatrolJob, with_log: bool, offset: usize) -> Value {
         "finished_at": j.finished_at,
         "exit_code": j.exit_code,
         "log_lines": j.log.len(),
+        "deep": j.deep,
     });
     if with_log {
         v["log"] = json!(j.log.iter().skip(offset).cloned().collect::<Vec<_>>());
@@ -637,7 +641,8 @@ async fn read_lines<R: tokio::io::AsyncBufRead + Unpin + Send>(
     }
 }
 
-/// POST /patrol/run {domain} —— 后台发起一轮巡检（仅 authorized 站点）
+/// POST /patrol/run {domain, deep?} —— 后台发起一轮巡检（仅 authorized 站点）；
+/// deep=true 走服务端完整审校（费 LLM，面板侧二次确认过才到这里）
 pub async fn run(
     Extension(ctx): Extension<AuthContext>,
     Extension(cfg): Extension<Arc<GatewayConfig>>,
@@ -648,12 +653,13 @@ pub async fn run(
     if !safe_domain(&domain) {
         return Err(ApiError::BadRequest("domain 形不合法".into()));
     }
-    let id = start_run(&domain).await?;
+    let id = start_run(&domain, req.deep).await?;
     Ok(Json(json!({ "job_id": id, "status": "running" })))
 }
 
-/// 面板与定时调度共用：查站 → 查重入表 → spawn CLI → 后台收日志
-pub async fn start_run(domain: &str) -> Result<String, ApiError> {
+/// 面板与定时调度共用：查站 → 查重入表 → spawn CLI → 后台收日志。
+/// 调度侧固定 deep=false；深度只从面板 run 请求体进。
+pub async fn start_run(domain: &str, deep: bool) -> Result<String, ApiError> {
     let site = sites_list()
         .into_iter()
         .find(|s| s.get("domain").and_then(Value::as_str) == Some(domain))
@@ -696,6 +702,7 @@ pub async fn start_run(domain: &str) -> Result<String, ApiError> {
                 exit_code: None,
                 log: Vec::new(),
                 cancel_requested: false,
+                deep,
                 pid: 0,
             },
         );
@@ -735,6 +742,9 @@ pub async fn start_run(domain: &str) -> Result<String, ApiError> {
         }
     };
     // 独立进程组：终止时按负 pid 杀整组（cargo 包装+孙进程一起走）
+    if deep {
+        cmdx.arg("--deep");
+    }
     #[cfg(unix)]
     cmdx.process_group(0);
     let mut child = cmdx
@@ -789,6 +799,9 @@ pub async fn start_run(domain: &str) -> Result<String, ApiError> {
 #[derive(Debug, Deserialize)]
 pub struct RunReq {
     pub domain: String,
+    /// true = 深度巡检（服务端完整审校）；缺省 false = 快检
+    #[serde(default)]
+    pub deep: bool,
 }
 
 // ---------------------------------------------------------------- 定时巡检（可选）
@@ -819,7 +832,7 @@ pub fn spawn_scheduler() {
                 if s.get("authorized").and_then(Value::as_bool) != Some(true) || !safe_domain(d) {
                     continue;
                 }
-                match start_run(d).await {
+                match start_run(d, false).await {
                     Ok(id) => loop {
                         // 单轮内串行：等本站走完再走下一站，避免 N 站并发抓取
                         let done = job_table()

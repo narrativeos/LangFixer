@@ -2307,8 +2307,8 @@ export const api = {
   }): Promise<{ site: Record<string, unknown>; probe_notes: string[] }> {
     return http.post('/patrol/sites', body).then((r) => r.data)
   },
-  patrolRun(domain: string): Promise<{ job_id: string; status: string }> {
-    return http.post('/patrol/run', { domain }).then((r) => r.data)
+  patrolRun(domain: string, deep = false): Promise<{ job_id: string; status: string }> {
+    return http.post('/patrol/run', { domain, deep }).then((r) => r.data)
   },
   patrolJobs(): Promise<{
     jobs: {
@@ -2318,6 +2318,7 @@ export const api = {
       started_at: string
       finished_at: string | null
       exit_code: number | null
+      deep?: boolean
       log_lines: number
     }[]
   }> {

@@ -36,6 +36,8 @@ interface JobRow {
   started_at: string
   finished_at: string | null
   exit_code: number | null
+  /** 深度轮（带 --deep 发起）；旧 jobs.json 无此字段 */
+  deep?: boolean
   log_lines: number
 }
 
@@ -63,7 +65,7 @@ const siteColumns: LColumn<SiteRow>[] = [
   { key: 'pages_with_sig', label: '带问题页', width: '90px', align: 'right' },
   { key: 'sig_total', label: '疑似错误', width: '84px', align: 'right' },
   { key: 'last_run', label: '上次巡检', width: '150px' },
-  { key: 'ops', label: '操作', width: '140px', align: 'right' },
+  { key: 'ops', label: '操作', width: '220px', align: 'right' },
 ]
 const pageColumns: LColumn<PageRow>[] = [
   { key: 'url', label: '网页链接' },
@@ -343,10 +345,10 @@ async function pullLog() {
   }
 }
 
-async function runSite(domain: string) {
+async function runSite(domain: string, deep = false) {
   try {
-    const r = await api.patrolRun(domain)
-    toast(`已开始巡检 ${domain}，进度见下方「巡检任务」`, 'ok')
+    const r = await api.patrolRun(domain, deep)
+    toast(deep ? `已开始深度巡检 ${domain}，进度见下方「巡检任务」` : `已开始巡检 ${domain}，进度见下方「巡检任务」`, 'ok')
     selJob.value = r.job_id
     jobLog.value = []
     jobOff.value = 0
@@ -357,6 +359,26 @@ async function runSite(domain: string) {
   } catch (e) {
     toast(errMsg(e), 'danger')
   }
+}
+
+// 深度巡检走行内二次确认（同历史面板删除惯例）：这一轮每页都走服务端
+// 完整审校管线，花 LLM 的钱且明显变慢，不能一下点进。
+const deepArmed = ref('')
+let deepTimer: ReturnType<typeof setTimeout> | null = null
+function armDeep(domain: string) {
+  if (deepTimer) clearTimeout(deepTimer)
+  deepTimer = null
+  if (deepArmed.value === domain) {
+    deepArmed.value = ''
+    void runSite(domain, true)
+    return
+  }
+  deepArmed.value = domain
+  toast('深度巡检会逐页调用服务端完整审校（含 LLM 复查），产生模型调用费用且每页约数秒，5 秒内再点一次开始', 'warn')
+  deepTimer = setTimeout(() => {
+    deepArmed.value = ''
+    deepTimer = null
+  }, 5000)
 }
 
 async function openJob(id: string) {
@@ -406,6 +428,13 @@ async function cancelJob(id: string) {
               :title="row.authorized ? '开始一轮巡检，进度见下方「巡检任务」' : '该站点尚未授权监测，不会开始巡检'"
               @click="runSite(row.domain)"
             >巡检</LButton>
+            <LButton
+              size="sm"
+              :variant="deepArmed === row.domain ? 'danger' : 'default'"
+              :disabled="!row.authorized || runningDomain(row.domain)"
+              :title="'深度检查：逐页走服务端完整审校（规则→模型→LLM 复查），更全但更慢且产生模型费用；点两次确认'"
+              @click="armDeep(row.domain)"
+            >{{ deepArmed === row.domain ? '确认深度巡检' : '深度巡检' }}</LButton>
             <LButton size="sm" :disabled="!row.patrolled" @click="openSite(row.domain)">明细</LButton>
           </span>
         </template>
@@ -467,6 +496,7 @@ async function cancelJob(id: string) {
           <template #col-domain="{ row }"><code>{{ row.domain }}</code></template>
           <template #col-status="{ row }">
             <LTag :tone="jobStatusTone[row.status] ?? 'neutral'">{{ jobStatusLabel[row.status] ?? row.status }}</LTag>
+            <LTag v-if="row.deep" tone="neutral" title="服务端完整审校（含 LLM 复查）">深度</LTag>
             <span v-if="row.exit_code" class="pp-exit">结束码 {{ row.exit_code }}</span>
           </template>
           <template #col-ops="{ row }">
