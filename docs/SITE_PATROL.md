@@ -43,14 +43,19 @@ cargo run -p site-patrol -- report
 # 导出正文交 cec-corpus（由 cec-corpus tools/ingest_export.py 过门+脱敏）
 cargo run -p site-patrol -- export --domain www.cfemg.cn \
   --out ../cec-corpus/inbox/langfixer/<YYYY-MM-DD>
+
+# 登记判形（只取首页，trs 判形必要时再取 1 个栏目页；输出登记候选 JSON，不落正文）
+cargo run -p site-patrol -- probe --domain www.cmpbook.com
 ```
 
 - `shape`：`trs_index`（TRS 柱目分页）| `id_sweep`（`--url-template` 含
   `{id}` + `--id-range a,b`）| `link_seed`（`--seeds` 列表页绝对 URL 逗号串，
   抽一跳 `article_re` 匹配的链接；query 分页站/MVC 站通用）。
-- 登记与巡检发起都可走管理台「站点巡检」面板：「添加站点」登记（POST
-  `/patrol/sites`）；站点表「巡检」后台发起一轮（POST `/patrol/run`，
-  api-server spawn 同一个 CLI，面板实时展日志、可终止；任务表仅内存，
+- 登记与巡检发起都可走管理台「站点巡检」面板：「添加站点」**只需填域名**，
+  形态、栏目/种子、正文正则由后台 spawn `probe` 自动判形适配（只取首页
+  +必要时 1 个栏目页，属登记适配而非巡检监控；不满意可展开「高级」手动
+  指定，显式字段永远优先于探测）；站点表「巡检」后台发起一轮
+  （POST `/patrol/run`，面板实时展日志、可终止；任务表仅内存，
   巡检结果照常落 `patrol/` 文件）；写面与设置写入同一授权口径。
   导出仍只走下面的 CLI。
 - `run` 默认实时逐页打日志（`[n/total] url → 复用/新筛/壳页/失败`），

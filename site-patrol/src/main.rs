@@ -11,6 +11,8 @@
 //! - `run`    巡检一轮（枚举页面 → 快筛 → 与上次 state 差分 → 报告）
 //! - `report` 打印站点状态摘要与最近报告路径
 //! - `export` 重抓正文写 `pages.jsonl` + `meta.json` 到指定目录（交 cec-corpus 过门）
+//! - `probe`  登记判形：取首页（trs 判形必要时再取 1 个栏目页）输出登记候选
+//!   JSON；只出 url/统计元数据，不落正文（管理台登记未指定形态时后台调它）
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -780,6 +782,212 @@ fn add(args: &HashMap<String, String>, flags: &BTreeSet<String>) {
     println!("已登记 {domain}（authorized={}）", flags.contains("authorized"));
 }
 
+// ---------------------------------------------------------------- probe
+
+/// 把 URL 的 path+query 正则化：转义元字符，数字段→ \d+（scheme/域名剔除，
+/// 便于 http/https 两侧都能命中）
+fn regexify_path(url: &str) -> Option<String> {
+    let i_host = url.find("://")? + 3;
+    let i_path = url[i_host..].find('/')? + i_host;
+    let path = &url[i_path..];
+    if path.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut in_digits = false;
+    for ch in path.chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push_str(r"\d+");
+                in_digits = true;
+            }
+        } else {
+            in_digits = false;
+            if ".^$*+?()[]{}|\\".contains(ch) {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+/// 从样本 URL 集推导多数形正则（频次最高；并列取更短的）
+fn majority_shape(urls: &[String]) -> Option<String> {
+    let mut cnt: HashMap<String, usize> = HashMap::new();
+    for u in urls.iter().take(20) {
+        if let Some(s) = regexify_path(u) {
+            *cnt.entry(s).or_default() += 1;
+        }
+    }
+    cnt.into_iter()
+        .max_by_key(|(s, n)| (*n, std::cmp::Reverse(s.len())))
+        .map(|(s, _)| s)
+}
+
+/// 抽同站链接（去重、保序；协议护栏由 absolutize 保证）
+fn site_links(base: &str, html: &str) -> Vec<String> {
+    let href_re = Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap();
+    let mut out: Vec<String> = Vec::new();
+    for cap in href_re.captures_iter(html) {
+        let Some(abs) = absolutize(base, &cap[1]) else {
+            continue;
+        };
+        if !abs.starts_with(base) {
+            continue;
+        }
+        let tail = &abs[base.len()..];
+        if !(tail.is_empty()
+            || tail.starts_with('/')
+            || tail.starts_with('?')
+            || tail.starts_with('#'))
+        {
+            continue; // 防 https://domain-evil.com 这类前缀误判
+        }
+        if !out.contains(&abs) {
+            out.push(abs);
+        }
+    }
+    out
+}
+
+/// 登记判形：首页抽链分类 → trs_index / link_seed 候选 + 正文正则，输出 JSON。
+/// 只取首页（trs 判形必要时再取 1 个栏目页），属登记适配而非巡检监控；
+/// 输出仅 url/统计元数据，不落正文。管理台登记未指定形态时后台调它。
+fn probe(args: &HashMap<String, String>) {
+    let domain = args.get("domain").cloned().unwrap_or_default();
+    if domain.is_empty() {
+        eprintln!("probe 需要 --domain");
+        std::process::exit(1);
+    }
+    let ua = args.get("ua").map(|s| s.as_str());
+    // scheme：https 通→自动（空）；仅 http 通→http；都死→探测失败
+    let mut scheme = String::new();
+    let mut html: Option<String> = None;
+    for s in ["https", "http"] {
+        match fetch_text(&format!("{s}://{domain}/"), ua) {
+            Ok((c, h)) if (200..400).contains(&c) && !h.trim().is_empty() => {
+                scheme = if s == "https" {
+                    String::new()
+                } else {
+                    "http".into()
+                };
+                html = Some(h);
+                break;
+            }
+            _ => std::thread::sleep(FETCH_INTERVAL),
+        }
+    }
+    let Some(html) = html else {
+        println!(
+            "{}",
+            serde_json::json!({"domain": domain, "error": "首页不可达（https/http 均失败）"})
+        );
+        std::process::exit(1);
+    };
+    let base = format!(
+        "{}://{domain}",
+        if scheme.is_empty() { "https" } else { &scheme }
+    );
+    let links = site_links(&base, &html);
+
+    let trs_re = Regex::new(&format!(
+        r#"^https?://{}/([A-Za-z0-9_-]+)/index(_\d+)?\.html"#,
+        regex::escape(&domain)
+    ))
+    .unwrap();
+    let id_re = Regex::new(r"(?i)[?&][a-z_]*(?:id|doi|guid)=\d+").unwrap();
+    let static_re = Regex::new(
+        r"/[A-Za-z0-9_./-]*\d{3,}[A-Za-z0-9_.-]*\.(?:html?|shtml|jhtml|php|aspx?|jsp)(?:$|[?#])",
+    )
+    .unwrap();
+
+    let mut cols: BTreeSet<String> = BTreeSet::new();
+    let mut n_index = 0usize;
+    let mut static_hits: Vec<String> = Vec::new();
+    let mut id_hits: Vec<String> = Vec::new();
+    for u in &links {
+        if let Some(c) = trs_re.captures(u) {
+            n_index += 1;
+            cols.insert(c[1].to_string());
+            continue;
+        }
+        if id_re.is_match(u) {
+            id_hits.push(u.clone());
+        } else if static_re.is_match(u) {
+            static_hits.push(u.clone());
+        }
+    }
+
+    let shape: String;
+    let mut columns: Vec<String> = Vec::new();
+    let mut article_re = String::new();
+    let mut notes: Vec<String> = Vec::new();
+    if cols.len() >= 2 && n_index >= 4 {
+        shape = "trs_index".into();
+        columns = cols.into_iter().take(12).collect();
+        if static_hits.len() >= 3 {
+            // 首页已见正文形；trs 默认形够用则留空
+            article_re = majority_shape(&static_hits).unwrap_or_default();
+            if article_re == r"/p/\d+\.html" {
+                article_re = String::new();
+            }
+        } else {
+            // 首页只见列表链：再取首个栏目页判正文形
+            std::thread::sleep(FETCH_INTERVAL);
+            let col_url = format!("{base}/{}/index.html", columns[0]);
+            match fetch_text(&col_url, ua) {
+                Ok((200, h2)) => {
+                    let hits: Vec<String> = site_links(&base, &h2)
+                        .into_iter()
+                        .filter(|u| {
+                            !trs_re.is_match(u) && (static_re.is_match(u) || id_re.is_match(u))
+                        })
+                        .collect();
+                    article_re = majority_shape(&hits).unwrap_or_default();
+                    if article_re.is_empty() {
+                        notes.push(format!(
+                            "栏目页 {col_url} 未见稳定正文形，正文过滤依默认 /p/\\d+\\.html"
+                        ));
+                    }
+                }
+                _ => notes.push(format!(
+                    "栏目页 {col_url} 不可达，正文过滤依默认 /p/\\d+\\.html"
+                )),
+            }
+        }
+    } else if id_hits.len() >= 5 {
+        shape = "link_seed".into();
+        article_re =
+            majority_shape(&id_hits).unwrap_or_else(|| r"[?&][a-z_]*(?:id|doi|guid)=\d+".into());
+        notes.push(format!("首页见 query-id 正文形 {} 条", id_hits.len()));
+    } else if static_hits.len() >= 5 {
+        shape = "link_seed".into();
+        article_re = majority_shape(&static_hits).unwrap_or_default();
+        notes.push(format!("首页见静态正文形 {} 条", static_hits.len()));
+    } else {
+        shape = "link_seed".into();
+        notes.push(
+            "未能判出正文形：登记为 link_seed + 首页种子，建议在面板「高级」补正文正则".into(),
+        );
+    }
+    println!(
+        "{}",
+        serde_json::json!({
+            "domain": domain,
+            "scheme": scheme,
+            "shape": shape,
+            "columns": columns,
+            "article_re": article_re,
+            "url_template": "",
+            "id_range": [],
+            "max_pages": 0,
+            "seeds": [format!("{base}/")],
+            "notes": notes,
+        })
+    );
+}
+
 // ---------------------------------------------------------------- main
 
 fn parse_args(argv: &[String]) -> (String, HashMap<String, String>, BTreeSet<String>) {
@@ -837,7 +1045,8 @@ fn main() {
                 Err(e) => println!("抓取失败: {e}"),
             }
         }
-        "" => eprintln!("用法: site-patrol add|run|report|export [--domain D ...]"),
-        other => eprintln!("未知命令: {other}（add|run|report|export）"),
+        "probe" => probe(&args),
+        "" => eprintln!("用法: site-patrol add|run|report|export|probe [--domain D ...]"),
+        other => eprintln!("未知命令: {other}（add|run|report|export|probe）"),
     }
 }

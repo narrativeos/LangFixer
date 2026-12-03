@@ -129,13 +129,14 @@ onBeforeUnmount(() => {
   if (poll) clearInterval(poll)
 })
 
-// ── 添加站点（只登记，不抓取；巡检仍由 CLI 发起）──
+// ── 添加站点（只登记，不抓取；形态缺省由后台 probe 自动适配）──
 const addOpen = ref(false)
 const adding = ref(false)
 const addError = ref('')
+const adv = ref(false)
 const addForm = reactive({
   domain: '',
-  shape: 'trs_index',
+  shape: '',
   scheme: '',
   columns: '',
   article_re: '',
@@ -147,6 +148,7 @@ const addForm = reactive({
   note: '',
 })
 const shapeOptions = [
+  { value: '', label: '自动（探测适配）' },
   { value: 'trs_index', label: 'trs_index · TRS 列表页（按栏目 index 分页）' },
   { value: 'id_sweep', label: 'id_sweep · ID 扫描（url_template 含 {id}）' },
   { value: 'link_seed', label: 'link_seed · 种子列表页抽一跳链接' },
@@ -156,8 +158,9 @@ const idRange = computed(() => splitList(addForm.id_range).map((x) => Number(x))
 
 function openAdd() {
   addError.value = ''
+  adv.value = false
   Object.assign(addForm, {
-    domain: '', shape: 'trs_index', scheme: '', columns: '', article_re: '', url_template: '',
+    domain: '', shape: '', scheme: '', columns: '', article_re: '', url_template: '',
     seeds: '', id_range: '', max_pages: '', authorized: false, note: '',
   })
   addOpen.value = true
@@ -170,23 +173,34 @@ async function submitAdd() {
     addError.value = '请填写站点域名'
     return
   }
-  adding.value = true
-  try {
-    await api.patrolAdd({
-      domain,
-      scheme: addForm.scheme.trim(),
+  const body: Parameters<typeof api.patrolAdd>[0] = {
+    domain,
+    authorized: addForm.authorized,
+    note: addForm.note.trim(),
+  }
+  if (adv.value) {
+    Object.assign(body, {
       shape: addForm.shape,
+      scheme: addForm.scheme.trim(),
       columns: splitList(addForm.columns),
       article_re: addForm.article_re.trim(),
       url_template: addForm.url_template.trim(),
       seeds: splitList(addForm.seeds),
       id_range: idRange.value,
       max_pages: Number(addForm.max_pages) || 0,
-      authorized: addForm.authorized,
-      note: addForm.note.trim(),
     })
+  }
+  adding.value = true
+  try {
+    const r = await api.patrolAdd(body)
     addOpen.value = false
-    toast(`已登记 ${domain}，用 site-patrol run --domain ${domain} 发起巡检`)
+    const s = r.site as { shape?: string; columns?: string[]; seeds?: string[]; article_re?: string }
+    const fitted = s.shape === 'trs_index'
+      ? `trs_index · ${(s.columns ?? []).length} 柱`
+      : s.shape === 'link_seed'
+        ? `link_seed · ${(s.seeds ?? []).length} 种子${s.article_re ? ' · 正文正则已判' : ''}`
+        : String(s.shape ?? '')
+    toast(`已登记 ${domain}（自动适配：${fitted}），点行内「巡检」发起`)
     await load()
   } catch (e) {
     addError.value = errMsg(e)
@@ -365,39 +379,44 @@ async function cancelJob(id: string) {
         <label>站点域名 *
           <LInput v-model="addForm.domain" placeholder="如 www.example.com" />
         </label>
-        <label>抓取形态 *
-          <LSelect :model-value="addForm.shape" :options="shapeOptions" @update:model-value="addForm.shape = String($event)" />
-        </label>
-        <label v-if="addForm.shape === 'trs_index'">栏目（逗号分隔）
-          <LInput v-model="addForm.columns" placeholder="如 news,mtbd" />
-        </label>
-        <label v-if="addForm.shape === 'id_sweep'">URL 模板（含 {id}） *
-          <LInput v-model="addForm.url_template" placeholder="如 www.example.com/show?id={id}" />
-        </label>
-        <label v-if="addForm.shape === 'id_sweep'">ID 区间（a,b） *
-          <LInput v-model="addForm.id_range" placeholder="如 1,500" />
-        </label>
-        <label v-if="addForm.shape === 'link_seed'">种子列表页（每行一个绝对 URL） *
-          <LInput v-model="addForm.seeds" placeholder="https://www.example.com/news/index.html" />
-        </label>
-        <label>正文链接正则（留空用默认）
-          <LInput v-model="addForm.article_re" placeholder="如 /article/\\d+\\.html" />
-        </label>
-        <label>scheme（留空 = https 失败后自动降 http）
-          <LInput v-model="addForm.scheme" placeholder="https | http" />
-        </label>
-        <label>页数上限（0 = 默认）
-          <LInput v-model="addForm.max_pages" placeholder="0" />
-        </label>
         <label>备注
           <LInput v-model="addForm.note" placeholder="如：局属网站，人工核查授权" />
         </label>
         <LCheckbox v-model="addForm.authorized" label="已获授权监测（不勾选则巡检与导出均跳过该站）" />
+        <button type="button" class="pp-adv-toggle" @click="adv = !adv">
+          {{ adv ? '收起高级' : '高级选项（自动判形不满意时，手动指定抓取形态）' }}
+        </button>
+        <template v-if="adv">
+          <label>抓取形态
+            <LSelect :model-value="addForm.shape" :options="shapeOptions" @update:model-value="addForm.shape = String($event)" />
+          </label>
+          <label v-if="addForm.shape === 'trs_index'">栏目（逗号分隔）
+            <LInput v-model="addForm.columns" placeholder="如 news,mtbd" />
+          </label>
+          <label v-if="addForm.shape === 'id_sweep'">URL 模板（含 {id}）
+            <LInput v-model="addForm.url_template" placeholder="如 www.example.com/show?id={id}" />
+          </label>
+          <label v-if="addForm.shape === 'id_sweep'">ID 区间（a,b）
+            <LInput v-model="addForm.id_range" placeholder="如 1,500" />
+          </label>
+          <label v-if="addForm.shape === 'link_seed'">种子列表页（每行一个绝对 URL）
+            <LInput v-model="addForm.seeds" placeholder="https://www.example.com/news/index.html" />
+          </label>
+          <label>正文链接正则（留空用默认/探测）
+            <LInput v-model="addForm.article_re" placeholder="如 /article/\\d+\\.html" />
+          </label>
+          <label>scheme（留空 = https 失败后自动降 http）
+            <LInput v-model="addForm.scheme" placeholder="https | http" />
+          </label>
+          <label>页数上限（0 = 默认）
+            <LInput v-model="addForm.max_pages" placeholder="0" />
+          </label>
+        </template>
         <LEmpty v-if="addError" :text="addError" />
       </div>
       <template #footer>
         <LButton @click="addOpen = false">取消</LButton>
-        <LButton variant="primary" :loading="adding" @click="submitAdd">登记</LButton>
+        <LButton variant="primary" :loading="adding" @click="submitAdd">{{ adv ? '登记' : '探测并登记' }}</LButton>
       </template>
     </LDialog>
   </div>
@@ -450,6 +469,15 @@ async function cancelJob(id: string) {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+.pp-adv-toggle {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  color: var(--accent, inherit);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
 }
 .pp-form label {
   display: flex;

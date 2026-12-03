@@ -2278,17 +2278,18 @@ export const api = {
   },
   patrolAdd(body: {
     domain: string
+    authorized?: boolean
+    note?: string
+    // 不传 shape 等形态字段 = 后台 probe 自动适配；传了则显式字段优先
     scheme?: string
-    shape: string
+    shape?: string
     columns?: string[]
     article_re?: string
     url_template?: string
     seeds?: string[]
     id_range?: number[]
     max_pages?: number
-    authorized?: boolean
-    note?: string
-  }): Promise<{ site: Record<string, unknown> }> {
+  }): Promise<{ site: Record<string, unknown>; probe_notes: string[] }> {
     return http.post('/patrol/sites', body).then((r) => r.data)
   },
   patrolRun(domain: string): Promise<{ job_id: string; status: string }> {

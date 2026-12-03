@@ -119,8 +119,60 @@ pub struct AddSiteReq {
     pub note: String,
 }
 
+/// 后台跑 site-patrol probe 判形（登记适配用：仅首页 + 必要时 1 栏目页）
+async fn probe_site(domain: &str) -> Result<Value, ApiError> {
+    let mut cmd = match patrol_cmd() {
+        Some(PatrolCmd::Bin(p)) => {
+            let mut c = tokio::process::Command::new(p);
+            c.arg("probe").arg("--domain").arg(domain);
+            c
+        }
+        Some(PatrolCmd::DevCargo) => {
+            let mut c = tokio::process::Command::new("cargo");
+            c.args([
+                "run",
+                "-q",
+                "-p",
+                "site-patrol",
+                "--bin",
+                "site-patrol",
+                "--",
+                "probe",
+                "--domain",
+            ]);
+            c.arg(domain);
+            c
+        }
+        None => {
+            return Err(ApiError::Internal(
+                "找不到 site-patrol 执行体（可设 GEC_SITE_PATROL_BIN）".into(),
+            ));
+        }
+    };
+    let out = cmd
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("spawn site-patrol probe 失败: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() {
+        serde_json::from_str(&stdout)
+            .map_err(|e| ApiError::Internal(format!("probe 输出不可解析: {e}")))
+    } else {
+        let msg = serde_json::from_str::<Value>(&stdout)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or(stdout);
+        Err(ApiError::BadRequest(format!(
+            "站点探测失败: {msg}；可在面板「高级」手动指定形态"
+        )))
+    }
+}
+
 /// POST /patrol/sites —— 登记巡检站点（追加写 patrol/sites.json，与 CLI 同形）。
-/// 面板只做登记；抓取/巡检仍由 site-patrol CLI 执行。
+/// 未指定形态（shape/columns/seeds/url_template 均空）时后台 spawn site-patrol
+/// probe 自动判形；用户显式字段始终优先于探测结果。
+/// 面板只做登记；抓取/巡检仍由 site-patrol CLI（或面板发起的任务）执行。
 pub async fn add_site(
     Extension(ctx): Extension<AuthContext>,
     Extension(cfg): Extension<std::sync::Arc<GatewayConfig>>,
@@ -133,8 +185,60 @@ pub async fn add_site(
             "domain 形不合法（仅允许字母/数字/./-/_）".into(),
         ));
     }
+    let sites_path = root().join("sites.json");
+    let mut sites = sites_list();
+    if sites
+        .iter()
+        .any(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
+    {
+        return Err(ApiError::Conflict(format!("站点已登记: {domain}")));
+    }
     const SHAPES: [&str; 3] = ["trs_index", "id_sweep", "link_seed"];
-    let shape = if req.shape.trim().is_empty() {
+    let clean = |v: Vec<String>| -> Vec<String> {
+        v.into_iter()
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect()
+    };
+    // 未给任何形态信息 → 探测适配（查重之后才取页，重复登记不白跑）
+    let auto_probe = req.shape.trim().is_empty()
+        && req.columns.is_empty()
+        && req.seeds.is_empty()
+        && req.url_template.trim().is_empty();
+    let probe: Option<Value> = if auto_probe {
+        Some(probe_site(&domain).await?)
+    } else {
+        None
+    };
+    let pick_str = |mine: &str, key: &str| -> String {
+        if !mine.trim().is_empty() {
+            return mine.trim().to_string();
+        }
+        probe
+            .as_ref()
+            .and_then(|p| p.get(key).and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let pick_vec = |mine: Vec<String>, key: &str| -> Vec<String> {
+        let mine = clean(mine);
+        if !mine.is_empty() {
+            return mine;
+        }
+        probe
+            .as_ref()
+            .and_then(|p| p.get(key).and_then(Value::as_array))
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let shape = if auto_probe {
+        pick_str("", "shape")
+    } else if req.shape.trim().is_empty() {
         "trs_index".to_string()
     } else {
         req.shape.trim().to_string()
@@ -146,40 +250,51 @@ pub async fn add_site(
             SHAPES.join(" | ")
         )));
     }
-    if shape == "id_sweep" && (!req.url_template.contains("{id}") || req.id_range.len() != 2) {
+    let url_template = pick_str(&req.url_template, "url_template");
+    let req_seeds_empty = req.seeds.is_empty();
+    let mut seeds = pick_vec(req.seeds, "seeds");
+    let columns = pick_vec(req.columns, "columns");
+    let id_range = if req.id_range.is_empty() {
+        probe
+            .as_ref()
+            .and_then(|p| p.get("id_range").and_then(Value::as_array))
+            .map(|a| a.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default()
+    } else {
+        req.id_range.clone()
+    };
+    if shape == "id_sweep" && (!url_template.contains("{id}") || id_range.len() != 2) {
         return Err(ApiError::BadRequest(
             "id_sweep 需要 url_template（含 {id}）与 id_range a,b".into(),
         ));
     }
-    if shape == "link_seed" && req.seeds.is_empty() {
+    if shape == "link_seed" && seeds.is_empty() {
         return Err(ApiError::BadRequest(
             "link_seed 需要至少一个 seeds 列表页 URL".into(),
         ));
     }
-    let sites_path = root().join("sites.json");
-    let mut sites = sites_list();
-    if sites
-        .iter()
-        .any(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
-    {
-        return Err(ApiError::Conflict(format!("站点已登记: {domain}")));
+    if shape != "link_seed" && req_seeds_empty {
+        seeds.clear(); // 探测附带的首页种子仅对 link_seed 有意义
     }
-    let clean = |v: Vec<String>| -> Vec<String> {
-        v.into_iter()
-            .map(|x| x.trim().to_string())
-            .filter(|x| !x.is_empty())
-            .collect()
+    let article_re = pick_str(&req.article_re, "article_re");
+    let max_pages = if req.max_pages != 0 {
+        req.max_pages
+    } else {
+        probe
+            .as_ref()
+            .and_then(|p| p.get("max_pages").and_then(Value::as_u64))
+            .unwrap_or(0) as usize
     };
     let site = json!({
         "domain": domain,
-        "scheme": req.scheme.trim(),
+        "scheme": pick_str(&req.scheme, "scheme"),
         "shape": shape,
-        "columns": clean(req.columns),
-        "article_re": req.article_re.trim(),
-        "url_template": req.url_template.trim(),
-        "seeds": clean(req.seeds),
-        "id_range": req.id_range,
-        "max_pages": req.max_pages,
+        "columns": columns,
+        "article_re": article_re,
+        "url_template": url_template,
+        "seeds": seeds,
+        "id_range": id_range,
+        "max_pages": max_pages,
         "authorized": req.authorized,
         "note": req.note.trim(),
         "added": Local::now().format("%Y-%m-%d").to_string(),
@@ -192,7 +307,10 @@ pub async fn add_site(
         serde_json::to_string_pretty(&sites).map_err(|e| ApiError::Internal(e.to_string()))? + "\n",
     )
     .map_err(|e| ApiError::Internal(format!("写入 sites.json 失败: {e}")))?;
-    Ok(Json(json!({ "site": site })))
+    Ok(Json(json!({
+        "site": site,
+        "probe_notes": probe.as_ref().and_then(|p| p.get("notes")).cloned().unwrap_or_else(|| json!([])),
+    })))
 }
 
 /// GET /patrol/state?domain=D —— 单站逐页 sig 明细（须已登记）
