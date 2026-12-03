@@ -200,6 +200,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .route("/job/:id", axum::routing::get(patrol::job))
                 .route("/job/:id/cancel", axum::routing::post(patrol::job_cancel))
                 .route("/state", axum::routing::get(patrol::state))
+                .route("/page-issues", axum::routing::get(patrol::page_issues))
                 .route("/reports", axum::routing::get(patrol::reports))
                 .route("/report", axum::routing::get(patrol::report)),
         )

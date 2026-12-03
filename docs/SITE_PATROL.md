@@ -44,8 +44,12 @@ cargo run -p site-patrol -- report
 cargo run -p site-patrol -- export --domain www.cfemg.cn \
   --out ../cec-corpus/inbox/langfixer/<YYYY-MM-DD>
 
-# 登记判形（只取首页，trs 判形必要时再取 1 个栏目页；输出登记候选 JSON，不落正文）
+# 登记判形（只取首页，trs 判形必要时再取 1 栏目页；输出登记候选 JSON，不落正文）
 cargo run -p site-patrol -- probe --domain www.cmpbook.com
+
+# 逐页现场重抓 + 整改建议 JSON（管理台「处理建议」同源；正文只在内存
+# 中流转不落盘，供人工确认后交站点方修正）
+cargo run -p site-patrol -- page --url https://www.example.com/p/1.html --json
 ```
 
 - `shape`：`trs_index`（TRS 柱目分页）| `id_sweep`（`--url-template` 含
@@ -57,7 +61,8 @@ cargo run -p site-patrol -- probe --domain www.cmpbook.com
   指定，显式字段永远优先于探测）；站点表「巡检」后台发起一轮
   （POST `/patrol/run`，面板实时展日志、可终止；任务表仅内存，
   巡检结果照常落 `patrol/` 文件）；写面与设置写入同一授权口径。
-  导出仍只走下面的 CLI。
+  明细表的逐页「处理建议」也走面板（GET `/patrol/page-issues`，现场重抓
+  不落盘，见下节）；导出仍只走下面的 CLI。
 - `run` 默认实时逐页打日志（`[n/total] url → 复用/新筛/壳页/失败`），
   调试时便于盯过仓过程；不要日志加 `--quiet`。
 - 抓取串行 + 300ms 间隔；https 失败自动降级 http（未显式 `--scheme` 时）。
@@ -66,6 +71,27 @@ cargo run -p site-patrol -- probe --domain www.cmpbook.com
 - 差分口径：`新增`= 上次 state 没有的 sig；`遗留`= 两边都有；
   `修复`= 同页上次有本次无（入 resolved 集）；`回归`= resolved 再次出现；
   上轮有本轮枚举不到的页只报「改版/下线」，不判修复。
+
+## 处理建议与整改闭环
+
+巡检发现的疑似错误不止于报告列表：管理台「明细」表每个带问题页有
+「处理建议」按钮（`GET /patrol/page-issues?domain=&url=`，后台 spawn
+`site-patrol page --url --json` 现场重抓该页）。逐条错误展平为「原文 →
+建议修正 + 上下文高亮 + 错因说明」（规则层 correction，无自动建议的条目
+标注需人工确认）。三道边界闸：站点须已登记、已授权，且 url 主机必须
+就是该登记域名（或其子域），否则 400/404——不是通用代理抓取。
+
+闭环四步（已用本机测试站实跑验证）：
+
+1. 巡检发现：`run` 落盘新 sig，面板明细列出带问题页；
+2. 出建议：「处理建议」逐页展示原文→建议，交人工确认后反馈站点方；
+3. 复检自动核实：站点方修复后再 `run`，该 sig 进入 resolved（报告记
+   「已修复」），面板明细显示「已标记修复 N 处」；
+4. 复发报警：若修复后错误再现（含同签名错误），下轮 `run` 判「回归」
+   并在报告单列，提醒整改被打回。
+
+注：resolved/回归按 sig 粒度判定（跨页同签名错误会一并计入回归），
+页面改版下线的页只报「改版/下线」不判修复（口径见上节）。
 
 ## 与 cec-corpus 的交接
 

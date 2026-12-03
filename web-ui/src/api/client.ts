@@ -2273,6 +2273,16 @@ export const api = {
   patrolReports(): Promise<{ reports: { run: string }[] }> {
     return http.get('/patrol/reports').then((r) => r.data)
   },
+  patrolPageIssues(domain: string, url: string): Promise<{
+    url: string
+    http?: number
+    chars?: number
+    dead?: boolean
+    issues?: { type: string; rule_id: string | null; message: string; original: string; suggestion: string; context: string }[]
+    error?: string
+  }> {
+    return http.get('/patrol/page-issues', { params: { domain, url } }).then((r) => r.data)
+  },
   patrolReport(run: string): Promise<{ run: string; md: string }> {
     return http.get('/patrol/report', { params: { run } }).then((r) => r.data)
   },

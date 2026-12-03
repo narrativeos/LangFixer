@@ -354,6 +354,102 @@ pub async fn state(Query(q): Query<HashMap<String, String>>) -> Result<Json<Valu
     })))
 }
 
+/// GET /patrol/page-issues?domain=D&url=U —— 单页现场重抓并出整改建议。
+/// 与巡检同边界：正文不落盘，仅内存展示；要求站点已登记 + 已授权 +
+/// url 主机与域名匹配，避免变成通用代理抓取入口。
+pub async fn page_issues(
+    Extension(ctx): Extension<AuthContext>,
+    Extension(cfg): Extension<Arc<GatewayConfig>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    guard_settings_write(&ctx, &cfg)?;
+    let Some(domain) = q.get("domain") else {
+        return Err(ApiError::BadRequest("缺少 domain".into()));
+    };
+    let domain = domain.trim().to_lowercase();
+    let url = q.get("url").cloned().unwrap_or_default();
+    if !safe_domain(&domain) {
+        return Err(ApiError::BadRequest("域名格式不正确".into()));
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(ApiError::BadRequest(
+            "url 需以 http:// 或 https:// 开头".into(),
+        ));
+    }
+    let Some(site) = sites_list()
+        .into_iter()
+        .find(|s| s.get("domain").and_then(Value::as_str) == Some(domain.as_str()))
+    else {
+        return Err(ApiError::NotFound(format!("该站点尚未登记：{domain}")));
+    };
+    if site.get("authorized").and_then(Value::as_bool) != Some(true) {
+        return Err(ApiError::Conflict(format!(
+            "{domain} 尚未授权监测，无法查看页面内容"
+        )));
+    }
+    let Some(host) = url_host(&url) else {
+        return Err(ApiError::BadRequest("url 缺少域名".into()));
+    };
+    if host != domain && !host.ends_with(&format!(".{domain}")) {
+        return Err(ApiError::BadRequest("只能查看该登记站点内的页面".into()));
+    }
+    let mut cmd = match patrol_cmd() {
+        Some(PatrolCmd::Bin(p)) => {
+            let mut c = tokio::process::Command::new(p);
+            c.arg("page");
+            c
+        }
+        Some(PatrolCmd::DevCargo) => {
+            let mut c = tokio::process::Command::new("cargo");
+            c.args([
+                "run",
+                "-q",
+                "-p",
+                "site-patrol",
+                "--bin",
+                "site-patrol",
+                "--",
+                "page",
+            ]);
+            c
+        }
+        None => {
+            return Err(ApiError::Internal(
+                "巡检程序未就绪，暂时无法查看页面".into(),
+            ));
+        }
+    };
+    cmd.args(["--url", &url, "--json"])
+        .stdin(std::process::Stdio::null());
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("页面查看启动失败: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let parsed: Value = serde_json::from_str(&stdout)
+        .map_err(|_| ApiError::Internal("页面查看结果无法解析".into()))?;
+    if let Some(err) = parsed.get("error").and_then(Value::as_str) {
+        return Err(ApiError::BadRequest(format!("页面抓取失败: {err}")));
+    }
+    Ok(Json(parsed))
+}
+
+/// 取 URL 的 host 段（去 scheme / userinfo / 端口 / 路径）
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|x| x.1)?;
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .filter(|s| !s.is_empty())?;
+    let authority = authority.rsplit_once('@').map_or(authority, |x| x.1);
+    let host = if let Some(h) = authority.strip_prefix('[') {
+        h.get(..h.find(']')?)?
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then(|| host.to_lowercase())
+}
+
 /// GET /patrol/reports —— 历轮报告 id（新→旧）
 pub async fn reports() -> Json<Value> {
     let mut runs: Vec<String> = fs::read_dir(root().join("reports")).map_or_else(

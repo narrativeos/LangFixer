@@ -69,7 +69,53 @@ const pageColumns: LColumn<PageRow>[] = [
   { key: 'url', label: '网页链接' },
   { key: 'n_sig', label: '问题数', width: '72px', align: 'right' },
   { key: 'sigs', label: '疑似错误（类型｜规则｜原文片段）' },
+  { key: 'ops', label: '操作', width: '110px', align: 'right' },
 ]
+
+// —— 处理建议（逐页现场重抓正文，仅内存展示不落盘，与巡检零正文边界一致）——
+interface IssueRow {
+  type: string
+  rule_id: string | null
+  message: string
+  original: string
+  suggestion: string
+  context: string
+}
+const issuesUrl = ref('')
+const issues = ref<IssueRow[]>([])
+const issuesLoading = ref(false)
+const issuesError = ref('')
+const typeLabel: Record<string, string> = {
+  spelling: '用字错误',
+  punctuation: '标点问题',
+  grammar: '语法问题',
+  style: '表述问题',
+}
+async function openIssues(url: string) {
+  if (issuesUrl.value === url) {
+    issuesUrl.value = ''
+    return
+  }
+  issuesUrl.value = url
+  issues.value = []
+  issuesError.value = ''
+  issuesLoading.value = true
+  try {
+    const r = await api.patrolPageIssues(selected.value, url)
+    issues.value = r.issues ?? []
+  } catch (e) {
+    issuesError.value = errMsg(e)
+  } finally {
+    issuesLoading.value = false
+  }
+}
+// 上下文拆成 [前文, 错误原文, 后文]（CLI 用 ⟦⟧ 标记错误处）
+function ctxParts(ctx: string): [string, string, string] {
+  const a = ctx.indexOf('⟦')
+  const b = ctx.indexOf('⟧')
+  if (a < 0 || b <= a) return [ctx, '', '']
+  return [ctx.slice(0, a), ctx.slice(a + 1, b), ctx.slice(b + 1)]
+}
 
 async function load() {
   loading.value = true
@@ -101,6 +147,8 @@ async function openSite(domain: string) {
   detail.value = null
   reportMd.value = ''
   reportRun.value = ''
+  issuesUrl.value = ''
+  issues.value = []
   pagesLoading.value = true
   try {
     const s = await api.patrolState(domain)
@@ -353,7 +401,36 @@ async function cancelJob(id: string) {
       <LTable v-else :columns="pageColumns" :rows="pages.filter((p) => p.n_sig > 0)" row-key="url" compact>
         <template #col-url="{ row }"><code class="pp-url">{{ row.url }}</code></template>
         <template #col-sigs="{ row }"><code class="pp-sigs">{{ row.sigs.join(' · ') }}</code></template>
+        <template #col-ops="{ row }">
+          <LButton size="sm" :title="'现场读取该页正文并生成修改建议（不保存正文）'" @click="openIssues(row.url)">
+            {{ issuesUrl === row.url ? '收起建议' : '处理建议' }}
+          </LButton>
+        </template>
       </LTable>
+      <div v-if="issuesUrl" class="pp-issues">
+        <div class="pp-joblog-head">
+          处理建议 · <code class="pp-url">{{ issuesUrl }}</code> · 正文现场读取，不保存在本机
+          <LButton size="sm" variant="ghost" @click="issuesUrl = ''">收起</LButton>
+        </div>
+        <LEmpty v-if="issuesLoading" text="正在读取页面…" />
+        <LEmpty v-else-if="issuesError" :text="issuesError" />
+        <LEmpty v-else-if="!issues.length" text="该页当前未发现问题（可能已被修复，可重新巡检验证）" />
+        <template v-else>
+          <div v-for="(it, i) in issues" :key="i" class="pp-issue">
+          <div class="pp-issue-head">
+            <LTag tone="warn">{{ typeLabel[it.type] ?? it.type }}</LTag>
+            <span class="pp-issue-msg">{{ it.message }}</span>
+          </div>
+          <div class="pp-issue-fix">
+            <template v-if="it.suggestion"><s class="pp-orig">{{ it.original }}</s> <span class="pp-arrow">→</span> <b class="pp-sugg">{{ it.suggestion }}</b></template>
+            <template v-else><code>{{ it.original }}</code> <span class="pp-issue-manual">暂无自动建议，请人工确认</span></template>
+          </div>
+          <div v-if="it.context" class="pp-issue-ctx">
+            {{ ctxParts(it.context)[0] }}<mark v-if="ctxParts(it.context)[1]" class="pp-mark">{{ ctxParts(it.context)[1] }}</mark>{{ ctxParts(it.context)[2] }}
+          </div>
+          </div>
+        </template>
+      </div>
     </LSection>
 
     <LSection v-if="selected" class="pp-card" :title="`最近报告${reportRun ? ' · ' + reportRun : ''}`">
@@ -496,5 +573,59 @@ async function cancelJob(id: string) {
   gap: 4px;
   font-size: 12px;
   color: var(--text-dim, inherit);
+}
+.pp-issues {
+  margin-top: var(--space-3);
+  border: 1px solid var(--border, currentColor);
+  border-radius: 8px;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.pp-issues .pp-joblog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pp-issue {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border, currentColor);
+}
+.pp-issue-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pp-issue-msg {
+  font-size: 12px;
+  color: var(--text-dim, inherit);
+}
+.pp-issue-fix {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.pp-orig {
+  color: var(--text-dim, inherit);
+}
+.pp-arrow {
+  margin: 0 4px;
+  color: var(--text-dim, inherit);
+}
+.pp-sugg {
+  color: var(--accent, inherit);
+}
+.pp-issue-manual {
+  font-size: 12px;
+  color: var(--text-dim, inherit);
+}
+.pp-issue-ctx {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-dim, inherit);
+  word-break: break-all;
+}
+.pp-mark {
+  background: var(--accent-soft, inherit);
+  color: var(--text, inherit);
+  border-radius: 3px;
+  padding: 0 2px;
 }
 </style>

@@ -90,7 +90,6 @@ struct SiteState {
     last_run: String,
 }
 
-
 // ---------------------------------------------------------------- 工具
 
 fn fnv64a(bytes: &[u8]) -> String {
@@ -225,7 +224,45 @@ fn make_sig(e: &GecError) -> String {
     let re_ws = Regex::new(r"\s+").unwrap();
     let norm = re_ws.replace_all(&e.original, " ").trim().to_string();
     let norm: String = norm.chars().take(60).collect();
-    format!("{}|{}|{}", e.error_type, e.rule_id.as_deref().unwrap_or("-"), norm)
+    format!(
+        "{}|{}|{}",
+        e.error_type,
+        e.rule_id.as_deref().unwrap_or("-"),
+        norm
+    )
+}
+
+/// page --json：单条错误的整改建议条目（供管理台「处理建议」视图）。
+/// 页面正文只在进程内存中流转，不落盘（与巡检零正文边界一致）。
+fn issue_json(text: &str, e: &GecError) -> serde_json::Value {
+    let original: String = e.original.chars().take(120).collect();
+    serde_json::json!({
+        "type": e.error_type,
+        "rule_id": e.rule_id,
+        "message": e.message,
+        "original": original,
+        "suggestion": e.correction.clone().unwrap_or_default(),
+        "context": context_of(text, e.span),
+    })
+}
+
+/// 错误处上下文：前文 40 字 + ⟦错误原文⟧ + 后文 40 字（面板据此高亮展示）
+fn context_of(text: &str, span: [usize; 2]) -> String {
+    let mut s = span[0].min(text.len());
+    let mut e = span[1].min(text.len());
+    while s > 0 && !text.is_char_boundary(s) {
+        s -= 1;
+    }
+    while e < text.len() && !text.is_char_boundary(e) {
+        e += 1;
+    }
+    if s > e {
+        return String::new();
+    }
+    let mut left: String = text[..s].chars().rev().take(40).collect();
+    left = left.chars().rev().collect();
+    let right: String = text[e..].chars().take(40).collect();
+    format!("…{left}⟦{}⟧{right}…", &text[s..e])
 }
 
 fn absolutize(base_url: &str, href: &str) -> Option<String> {
@@ -290,7 +327,11 @@ fn load_sites() -> Vec<Site> {
 }
 fn save_sites(sites: &[Site]) {
     fs::create_dir_all(root()).unwrap();
-    fs::write(sites_path(), serde_json::to_string_pretty(sites).unwrap() + "\n").unwrap();
+    fs::write(
+        sites_path(),
+        serde_json::to_string_pretty(sites).unwrap() + "\n",
+    )
+    .unwrap();
 }
 fn load_state(domain: &str) -> SiteState {
     fs::read_to_string(state_path(domain))
@@ -300,7 +341,11 @@ fn load_state(domain: &str) -> SiteState {
 }
 fn save_state(domain: &str, st: &SiteState) {
     fs::create_dir_all(state_path(domain).parent().unwrap()).unwrap();
-    fs::write(state_path(domain), serde_json::to_string(st).unwrap() + "\n").unwrap();
+    fs::write(
+        state_path(domain),
+        serde_json::to_string(st).unwrap() + "\n",
+    )
+    .unwrap();
 }
 
 fn load_lexicon() -> Lexicon {
@@ -334,8 +379,20 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
 
     match site.shape.as_str() {
         "trs_index" => {
-            let base = format!("{}://{}", if site.scheme.is_empty() { "https" } else { &site.scheme }, site.domain);
-            let max_pages = if site.max_pages == 0 { MAX_LIST_PAGES_DEFAULT } else { site.max_pages };
+            let base = format!(
+                "{}://{}",
+                if site.scheme.is_empty() {
+                    "https"
+                } else {
+                    &site.scheme
+                },
+                site.domain
+            );
+            let max_pages = if site.max_pages == 0 {
+                MAX_LIST_PAGES_DEFAULT
+            } else {
+                site.max_pages
+            };
             for col in &site.columns {
                 let mut found_in_col = 0usize;
                 let mut empties = 0usize;
@@ -360,9 +417,22 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
                     let _ = code;
                     std::thread::sleep(FETCH_INTERVAL);
                     let mut new_here = 0usize;
-                    for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap().captures_iter(&html) {
-                        let Some(abs) = absolutize(&list_url, &cap[1]) else { continue };
-                        if !abs.starts_with(&format!("{}://{}", if site.scheme.is_empty() { "https" } else { &site.scheme }, site.domain)) {
+                    for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##)
+                        .unwrap()
+                        .captures_iter(&html)
+                    {
+                        let Some(abs) = absolutize(&list_url, &cap[1]) else {
+                            continue;
+                        };
+                        if !abs.starts_with(&format!(
+                            "{}://{}",
+                            if site.scheme.is_empty() {
+                                "https"
+                            } else {
+                                &site.scheme
+                            },
+                            site.domain
+                        )) {
                             continue; // 跳出本站
                         }
                         if abs.contains("/index") || !article_re.is_match(&abs) {
@@ -421,11 +491,21 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
                     urls.push(seed.clone());
                     new_here += 1;
                 }
-                for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap().captures_iter(&html) {
-                    let Some(abs) = absolutize(seed, &cap[1]) else { continue };
+                for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##)
+                    .unwrap()
+                    .captures_iter(&html)
+                {
+                    let Some(abs) = absolutize(seed, &cap[1]) else {
+                        continue;
+                    };
                     // 同站（query 可不同）且形如正文
-                    let Some(hostpart) = seed_re.find(seed).map(|m| m.as_str().to_string()) else { continue };
-                    if !abs.starts_with(&hostpart) || abs.contains("/index") || !article_re.is_match(&abs) {
+                    let Some(hostpart) = seed_re.find(seed).map(|m| m.as_str().to_string()) else {
+                        continue;
+                    };
+                    if !abs.starts_with(&hostpart)
+                        || abs.contains("/index")
+                        || !article_re.is_match(&abs)
+                    {
                         continue;
                     }
                     if seen.insert(abs.clone()) {
@@ -471,15 +551,25 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             continue;
         }
         let mut st = load_state(&site.domain);
-        say(format!("[站点] {} shape={} 开始巡检", site.domain, site.shape));
+        say(format!(
+            "[站点] {} shape={} 开始巡检",
+            site.domain, site.shape
+        ));
         let (urls, enum_notes) = enumerate_pages(site, ua, quiet);
         let mut body = String::new();
-        body.push_str(&format!("## {}\n\n- shape: {}  note: {}\n", site.domain, site.shape, site.note));
+        body.push_str(&format!(
+            "## {}\n\n- shape: {}  note: {}\n",
+            site.domain, site.shape, site.note
+        ));
         for n in &enum_notes {
             body.push_str(&format!("  - {n}\n"));
         }
 
-        let prev_all: BTreeSet<String> = st.pages.values().flat_map(|p| p.sigs.iter().cloned()).collect();
+        let prev_all: BTreeSet<String> = st
+            .pages
+            .values()
+            .flat_map(|p| p.sigs.iter().cloned())
+            .collect();
         let prev_urls: BTreeSet<String> = st.pages.keys().cloned().collect();
 
         let mut cur_pages: BTreeMap<String, PageState> = BTreeMap::new();
@@ -504,7 +594,12 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
                     match fetch_text(&alt, ua) {
                         Ok(v) => v,
                         Err(e) => {
-                            say(format!("[{}/{}] {} → 抓取失败({e}，http降级亦败)", idx + 1, n, url));
+                            say(format!(
+                                "[{}/{}] {} → 抓取失败({e}，http降级亦败)",
+                                idx + 1,
+                                n,
+                                url
+                            ));
                             n_err += 1;
                             continue;
                         }
@@ -522,26 +617,51 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             let (sigs, hits) = if let Some(p) = cached
                 && p.sha == sha
             {
-                say(format!("[{}/{}] {} → sha未变 复用 {}sig", idx + 1, n, url, p.sigs.len()));
+                say(format!(
+                    "[{}/{}] {} → sha未变 复用 {}sig",
+                    idx + 1,
+                    n,
+                    url,
+                    p.sigs.len()
+                ));
                 n_reuse += 1;
                 (p.sigs.clone(), Vec::new())
             } else {
                 let text = html_to_text(&html);
                 if is_dead(&text) {
-                    say(format!("[{}/{}] {} → 死页签名({}字)", idx + 1, n, url, text.chars().count()));
+                    say(format!(
+                        "[{}/{}] {} → 死页签名({}字)",
+                        idx + 1,
+                        n,
+                        url,
+                        text.chars().count()
+                    ));
                     n_dead += 1;
                     dead_urls.push(format!("{url} [死页签名] 文本{}字", text.chars().count()));
                     continue;
                 }
                 if text.chars().count() < MIN_BODY_CHARS {
-                    say(format!("[{}/{}] {} → 壳页({}字)跳过", idx + 1, n, url, text.chars().count()));
+                    say(format!(
+                        "[{}/{}] {} → 壳页({}字)跳过",
+                        idx + 1,
+                        n,
+                        url,
+                        text.chars().count()
+                    ));
                     n_dead += 1; // 壳页/纯导航，等同跳过
                     dead_urls.push(format!("{url} [壳页] 文本{}字", text.chars().count()));
                     continue;
                 }
                 let hits = detect_local(&text, &lexicon);
                 let sigs: Vec<String> = hits.iter().map(make_sig).collect();
-                say(format!("[{}/{}] {} → 新筛 {}字 {}sig", idx + 1, n, url, text.chars().count(), sigs.len()));
+                say(format!(
+                    "[{}/{}] {} → 新筛 {}字 {}sig",
+                    idx + 1,
+                    n,
+                    url,
+                    text.chars().count(),
+                    sigs.len()
+                ));
                 n_fetch_ok += 1;
                 (sigs, hits)
             };
@@ -593,8 +713,15 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         body.push_str(&format!(
             "- 枚举 {} 页：新筛 {} / sha 复用 {} / 死页壳页 {} / 抓取失败 {}\n\
              - sig：新增 {} · 遗留 {} · 已修复 {} · 回归 {}\n\n",
-            urls.len(), n_fetch_ok, n_reuse, n_dead, n_err,
-            new_sigs.len(), leftover, resolved_sigs.len(), regressions.len(),
+            urls.len(),
+            n_fetch_ok,
+            n_reuse,
+            n_dead,
+            n_err,
+            new_sigs.len(),
+            leftover,
+            resolved_sigs.len(),
+            regressions.len(),
         ));
         if !new_sigs.is_empty() {
             body.push_str("### 新增样例（前 20）\n\n");
@@ -618,7 +745,10 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
             body.push('\n');
         }
         if !dropped_pages.is_empty() {
-            body.push_str(&format!("- 上轮有本轮无的页面：{}（改版/下线，未判修复）\n\n", dropped_pages.len()));
+            body.push_str(&format!(
+                "- 上轮有本轮无的页面：{}（改版/下线，未判修复）\n\n",
+                dropped_pages.len()
+            ));
         }
 
         st.pages = cur_pages;
@@ -627,11 +757,24 @@ fn run(only_domain: Option<&str>, ua: Option<&str>, allow_unauthorized: bool, qu
         report.push_str(&body);
     }
 
-    fs::write(&results_path, results.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + if results.is_empty() { "" } else { "\n" }).unwrap();
+    fs::write(
+        &results_path,
+        results
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + if results.is_empty() { "" } else { "\n" },
+    )
+    .unwrap();
     let report_path = reports_dir().join(format!("{run_id}.md"));
     fs::write(&report_path, &report).unwrap();
     print!("{report}");
-    println!("报告: {}\n结果: {}", report_path.display(), results_path.display());
+    println!(
+        "报告: {}\n结果: {}",
+        report_path.display(),
+        results_path.display()
+    );
 }
 
 // ---------------------------------------------------------------- report
@@ -649,16 +792,27 @@ fn report(only_domain: Option<&str>) {
         let with_sig: usize = st.pages.values().filter(|p| !p.sigs.is_empty()).count();
         println!(
             "{}: 页面 {}（带 sig {}）· sig 合计 {} · 已修复待回归观察 {} · 上次巡检 {}",
-            site.domain, st.pages.len(), with_sig, sigs, st.resolved.len(),
-            if st.last_run.is_empty() { "-" } else { &st.last_run }
+            site.domain,
+            st.pages.len(),
+            with_sig,
+            sigs,
+            st.resolved.len(),
+            if st.last_run.is_empty() {
+                "-"
+            } else {
+                &st.last_run
+            }
         );
     }
-    let mut reports: Vec<_> = fs::read_dir(reports_dir()).map_or_else(|_| vec![], |rd| {
-        rd.filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
-            .map(|e| e.path())
-            .collect()
-    });
+    let mut reports: Vec<_> = fs::read_dir(reports_dir()).map_or_else(
+        |_| vec![],
+        |rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
+                .map(|e| e.path())
+                .collect()
+        },
+    );
     reports.sort();
     if let Some(p) = reports.last() {
         println!("最近报告: {}", p.display());
@@ -721,7 +875,11 @@ fn export(domain: &str, out: &Path, ua: Option<&str>) {
             .to_string(),
         );
     }
-    fs::write(out.join("pages.jsonl"), lines.join("\n") + if lines.is_empty() { "" } else { "\n" }).unwrap();
+    fs::write(
+        out.join("pages.jsonl"),
+        lines.join("\n") + if lines.is_empty() { "" } else { "\n" },
+    )
+    .unwrap();
     fs::write(
         out.join("meta.json"),
         serde_json::to_string_pretty(&serde_json::json!({
@@ -734,10 +892,15 @@ fn export(domain: &str, out: &Path, ua: Option<&str>) {
             "skipped": skipped,
             "purpose": "盲测评测集原料（经 cec-corpus 门+脱敏后方可入库；非训练语料）",
         }))
-        .unwrap() + "\n",
+        .unwrap()
+            + "\n",
     )
     .unwrap();
-    println!("导出 {} 页 -> {}（跳过 {skipped}）", lines.len(), out.display());
+    println!(
+        "导出 {} 页 -> {}（跳过 {skipped}）",
+        lines.len(),
+        out.display()
+    );
 }
 
 // ---------------------------------------------------------------- add
@@ -755,31 +918,54 @@ fn add(args: &HashMap<String, String>, flags: &BTreeSet<String>) {
     }
     let id_range = args
         .get("id-range")
-        .map(|s| s.split(',').filter_map(|x| x.trim().parse::<u64>().ok()).collect())
+        .map(|s| {
+            s.split(',')
+                .filter_map(|x| x.trim().parse::<u64>().ok())
+                .collect()
+        })
         .unwrap_or_default();
     let site = Site {
         domain: domain.clone(),
         scheme: args.get("scheme").cloned().unwrap_or_default(),
-        shape: args.get("shape").cloned().unwrap_or_else(|| "trs_index".into()),
+        shape: args
+            .get("shape")
+            .cloned()
+            .unwrap_or_else(|| "trs_index".into()),
         columns: args
             .get("columns")
-            .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .map(|s| {
+                s.split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
             .unwrap_or_default(),
         article_re: args.get("article-re").cloned().unwrap_or_default(),
         url_template: args.get("url-template").cloned().unwrap_or_default(),
         seeds: args
             .get("seeds")
-            .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .map(|s| {
+                s.split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
             .unwrap_or_default(),
         id_range,
-        max_pages: args.get("max-pages").and_then(|s| s.parse().ok()).unwrap_or(0),
+        max_pages: args
+            .get("max-pages")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
         authorized: flags.contains("authorized"),
         note: args.get("note").cloned().unwrap_or_default(),
         added: now_date(),
     };
     sites.push(site);
     save_sites(&sites);
-    println!("已登记 {domain}（authorized={}）", flags.contains("authorized"));
+    println!(
+        "已登记 {domain}（authorized={}）",
+        flags.contains("authorized")
+    );
 }
 
 // ---------------------------------------------------------------- probe
@@ -1018,7 +1204,12 @@ fn main() {
     let (cmd, args, flags) = parse_args(&argv);
     match cmd.as_str() {
         "add" => add(&args, &flags),
-        "run" => run(args.get("domain").map(|s| s.as_str()), args.get("ua").map(|s| s.as_str()), flags.contains("allow-unauthorized"), flags.contains("quiet")),
+        "run" => run(
+            args.get("domain").map(|s| s.as_str()),
+            args.get("ua").map(|s| s.as_str()),
+            flags.contains("allow-unauthorized"),
+            flags.contains("quiet"),
+        ),
         "report" => report(args.get("domain").map(|s| s.as_str())),
         "export" => {
             let Some(domain) = args.get("domain") else {
@@ -1032,17 +1223,47 @@ fn main() {
             export(domain, Path::new(out), args.get("ua").map(|s| s.as_str()));
         }
         "page" => {
-            let Some(url) = args.get("url") else { eprintln!("page 需要 --url"); std::process::exit(1) };
+            let Some(url) = args.get("url") else {
+                eprintln!("page 需要 --url");
+                std::process::exit(1)
+            };
+            let json_out = flags.contains("json");
             match fetch_text(url, args.get("ua").map(|s| s.as_str())) {
                 Ok((code, html)) => {
                     let text = html_to_text(&html);
                     let dead = is_dead(&text);
-                    println!("http {code} 字节 {} 文本 {} 字 dead={dead}", html.len(), text.chars().count());
-                    println!("预览: {}", text.chars().take(160).collect::<String>());
                     let hits = detect_local(&text, &load_lexicon());
-                    println!("sig 数: {}", hits.len());
+                    if json_out {
+                        // 管理台「处理建议」用：逐条原文→建议（正文不落盘）
+                        let issues: Vec<serde_json::Value> =
+                            hits.iter().map(|h| issue_json(&text, h)).collect();
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "url": url,
+                                "http": code,
+                                "chars": text.chars().count(),
+                                "dead": dead,
+                                "issues": issues,
+                            })
+                        );
+                    } else {
+                        println!(
+                            "http {code} 字节 {} 文本 {} 字 dead={dead}",
+                            html.len(),
+                            text.chars().count()
+                        );
+                        println!("预览: {}", text.chars().take(160).collect::<String>());
+                        println!("sig 数: {}", hits.len());
+                    }
                 }
-                Err(e) => println!("抓取失败: {e}"),
+                Err(e) => {
+                    if json_out {
+                        println!("{}", serde_json::json!({ "url": url, "error": e }));
+                    } else {
+                        println!("抓取失败: {e}");
+                    }
+                }
             }
         }
         "probe" => probe(&args),
