@@ -217,13 +217,22 @@ fn detect_endpoint() -> Result<(String, String), String> {
     Ok((url, token))
 }
 
-/// 深度检查：把页面正文 POST 给服务端 /gec/detect 完整审校管线。失败返回 Err
+/// 深度检测请求体：level 固定 2（产品页「标准检查」档）。缺省 level=1 下
+/// L3 与 ③-T 灰区定向复查的门控（level≥2）都不参与，「深度」会退化成
+/// 规则+决策模型、一次 LLM 都不调；level 3 全文 LLM 对巡检过重。
+/// 纯函数便于单测钉死这个字段。
+fn deep_request(text: &str) -> serde_json::Value {
+    serde_json::json!({ "lang": "zh", "text": text, "level": 2 })
+}
+
+/// 深度检查：把页面正文 POST 给服务端 /gec/detect 完整审校管线（level 2：
+/// L3 特征门控 + ③-T 灰区句 LLM 定向复查）。失败返回 Err
 /// 由调用侧计入失败页——**不静默回退本地快筛**：快筛 sig 混进深度账本比缺一页
 /// 入账更有误导性。HTTP 走 curl（与本文件 fetch 同一形态，不引异步依赖）。
 fn detect_deep(text: &str, url: &str, token: &str) -> Result<Vec<GecError>, String> {
     use std::io::Write;
     use std::process::Stdio;
-    let body = serde_json::json!({ "lang": "zh", "text": text }).to_string();
+    let body = deep_request(text).to_string();
     let mut child = Command::new("curl")
         .arg("-s")
         .arg("--max-time")
@@ -1797,6 +1806,16 @@ mod tests {
             detect_url_from(env(&[("PORT", "5000")])),
             "http://127.0.0.1:5000/gec/detect"
         );
+    }
+
+    #[test]
+    fn deep_request_pins_level_two() {
+        // 缺省 level=1 时 L3/③-T 门控（level≥2）都不参与，一次 LLM 都不调，
+        // 「深度检查」名不副实——请求体必须显式钉 level=2
+        let v = deep_request("测试正文");
+        assert_eq!(v["level"], serde_json::json!(2));
+        assert_eq!(v["lang"], "zh");
+        assert_eq!(v["text"], "测试正文");
     }
 
     #[test]
