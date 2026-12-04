@@ -291,10 +291,17 @@ fn detect_deep(text: &str, url: &str, token: &str) -> Result<Vec<GecError>, Stri
     .map_err(|e| format!("detect errors 解析失败: {e}"))
 }
 
-/// 是否「模式切换轮」：上一轮记过模式且与本轮不同。首轮（mode 为空）不算切换，
-/// 此时账本本为空，无需特殊处理。
+/// 是否「模式切换轮」：上一轮的模式与本轮不同。mode 字段上线前的老 state
+/// 缺该字段（空串），当时只有快检一种跑法，故空串按 quick 参与判定：
+/// 真·首轮账本本为空无所调；老 state 账本里挂的是快检 sig，切深度必须
+/// 重检，否则深度轮静默复用快检账本、一次 LLM 都不调（生产实踩）。
 fn mode_switch_round(prev_mode: &str, mode_now: &str) -> bool {
-    !prev_mode.is_empty() && prev_mode != mode_now
+    let prev = if prev_mode.is_empty() {
+        "quick"
+    } else {
+        prev_mode
+    };
+    prev != mode_now
 }
 
 fn url_host(u: &str) -> Option<&str> {
@@ -1820,9 +1827,10 @@ mod tests {
 
     #[test]
     fn mode_switch_round_semantics() {
-        // 首轮（state 无 mode，含老 state 的 ""）不算切换
+        // 首轮（state 无 mode，含老 state 的 ""）：空串按 quick 参与判定——
+        // 切快检不算切换，切深度算（老 state 账本里挂的是快检 sig，必须重检）
         assert!(!mode_switch_round("", "quick"));
-        assert!(!mode_switch_round("", "deep"));
+        assert!(mode_switch_round("", "deep"));
         // 同模式连续轮不算切换（照常判修复）
         assert!(!mode_switch_round("quick", "quick"));
         assert!(!mode_switch_round("deep", "deep"));
@@ -1839,6 +1847,7 @@ mod tests {
                 .unwrap();
         assert_eq!(st.mode, "");
         assert!(!mode_switch_round(&st.mode, "quick"));
+        assert!(mode_switch_round(&st.mode, "deep"));
         // 深度账本后的快检轮 → 必须判为切换轮
         let deep: SiteState =
             serde_json::from_str(r#"{"pages":{},"resolved":[],"last_run":"x","mode":"deep"}"#)
