@@ -6,6 +6,65 @@
 
 ### 新增
 
+- **测评中心升为顶层视图**（与进化中心平级）：原进化中心内「测评」tab 拆出为独立
+  组件 `web-ui/src/components/EvaluationCenter.vue`，运营台侧栏新增「测评中心」条目
+  （紧随进化中心，同受 ops 能力位门控），支持深链 `?view=eval` 与桌面 View 菜单
+  ⌘7（设置顺延 ⌘8）；闭环导览「测评」步经 `store.requestNav('eval')` 跳转本视图；
+  进化中心保留 反思 / 训练 / 贡献与轮次 / 端点管理 / 可观测五个 tab，「贡献与轮次」
+  仍从测评报告列表派生（`loadReports` 保留），一键贡献测量的默认参数与测评中心一致。
+- **测评中心人性化改造**（面向普通用户的可读性，纯前端，报告数据零改动）：① 报告区
+  新增「这份报告在说什么」白话解读卡——总体判词（按 r_strict ≥0.8 / ≥0.5 分档给
+  口头参考）+ 最多三行由报告数据生成的白话摘要（总体成绩 / 成本视角 LLM 触达与
+  调用次数 / 层级归因 top-3 主力层），阈值口径悬停注明「非硬标准」；② 人话标签统一
+  三处报告名（历史列表 / 对比下拉 / 报告标题）为「基准名 · N 句 · 臂 · 模式」，原始
+  报告 ID 降级为悬停可见；③ 指标区 9 个数字、层级归因 / 漏斗 / 消融标题、A/B 对比
+  Δ 全部补悬停解释；④ 发起评测表单：首次使用指引（「点一键默认评测」路径）、模式 /
+  消融 / 术语悬停解释；⑤ 任务进度区配置原文（`decision=true l3=true`）翻译为「应考
+  配置 / 决策层 / L3 层」开关白话；⑥ 时间列改用 `formatWhen` 相对时间；⑦ 历史报告
+  列表列结构简化（臂 / 模式 / 句数折进报告名，新增时间列），描述改为操作引导。新增
+  样式仅用既有 token（`--surface-2` / `--border` / `--radius-ctl` 等），无裸色值。
+- **测评中心三 tab 工作台重设计**（design-flow `eval-center-redesign`，2026-12 已批准，
+  纯展示层重构，打分管道与报告数据零改动）：① 整个视图改为持久三 tab 工作台——
+  发起评测 / 历史报告 / 离线厂商，顶部常驻 tab 栏（tab 用 `v-show` 切换保 DOM/ref
+  存活），深链入口（一键贡献测量、闭环导览）导航时重置回评测 tab；② 渐进披露——
+  默认屏只留「一键默认评测」主按钮 + 最近报告速览卡，基准 / 臂 / 模式 / 消融 / 句数
+  等高级项收进「自定义评测」表单；③ 报告屏带白话解读卡 + 操作出口栏（返回发起 /
+  再考一次 / 历史报告 / A/B 对比）；④ 历史报告 tab 三子视图：列表（含 A/B 对比
+  入口）/ A/B 对比 / 多报告矩阵 + 无报告空态；⑤ 离线厂商 tab 三子视图：台账
+  （行内直接跑厂商臂）/ 产物回收（文件导入）/ 跑臂后引导回评测；⑥ 错误与空状态
+  屏内化：服务未运行横幅（带重试）、评测失败横幅、无报告空态、导出命中「已跑过」
+  的重复提醒、回收被拒提示——toast 改为屏内横幅 / 空态 / 引导；⑦ 新增样式仅用既有
+  token，无裸色值。设计原型 15 屏 / 4 lane 见 `.design-flow/eval-center-redesign/`。
+- **厂商评测 tab 重设计 · 两场景对接**（design-flow `vendor-eval-scenarios`，2026-12
+  已批准并冻结，纯展示层改造——接口 / 打分管道 / 报告数据零改动）：「离线厂商」tab
+  升级「厂商评测」，把「这家厂商怎么交卷」做成显式选择——① V00 场景选择 hub：引言
+  横幅 + 双卡对照，**场景 A（厂商有 API · 实调臂）**讲清「登记端点 → E6 探测 →
+  上线可评」三步与已接入端点状态（每端点标签悬停解释下线 / 探测未过 / 熔断），**场景
+  B（厂商没有 API · 文件臂）**讲清「导出任务包 → 交付厂商 → 回收 .docx → 解析打分」
+  四步与台账进度（批次数 / 已回收家数 / 提案数），拿不准的问一句「能不能逐句调用」；
+  ② V01 场景 A 工作台：已接入端点列表（臂名 / 状态 / 配置指纹 / 最新报告 / 行内
+  「评测」直达发起评测表单且臂已预勾选），不可评测行屏内展开原因横幅（X07：去修复 ·
+  重新探测 / 取消，并提示可转场景 B 先评起来），空态给「看接入指引 / 返回场景选择」
+  出口；③ V02 接入指引：四步走（选身份模板 → 登记端点 → E6 探测 → 上线可评）+
+  成本纪律（digest × 指纹记已跑批次、smoke_then_full 先 24 句试跑）；④ 文件臂工作台
+  （O01 台账）补场景 B 身份横幅与返回链；⑤ 报告屏（E03）按臂来源追加场景注记——A
+  附「外部端点实调摘要」（identity / 臂名 / p50 / p95，只用 `EvalReport.provider`
+  现有字段），B 附「文件臂 · 回收质量」（台账 vendors 的提案 / 段落级降级 / 无署名）；
+  ⑥ 跨视图导航：V01 / V02「看端点管理」经 `store.requestNav('evolution')` +
+  `requestNavTab('providers')` 跳进化中心端点管理 tab（EvolutionCenter 改
+  `immediate` watch + 消费后清空，防卸载误跳）；⑦ 新增样式仅用既有 token
+  （`--primary-soft` / `--violet-soft` / `--blue-soft` 等，亮 / 暗双主题已核），
+  无裸色值。设计原型见 `.design-flow/vendor-eval-scenarios/`。
+- **离线任务包下载**（用户反馈：台账只有「回收 .docx」入口，导出的 task.docx 没地方拿）：
+  ① eval_server 新增 `GET /eval/offline/package/:orun_id`——FileResponse 回该批次
+  `task.docx`，文件名 `task-<基准>-<批次号>.docx` 与台账行对应，目录优先用台账封存的
+  `dir`、缺失按 `OFFLINE_DIR/<orun_id>` 重建；② api-server 代理路由走新的
+  `forward_file` 字节透传（content-type / disposition 原样带过——既有 `forward` 用
+  `text()` 读 JSON，二进制会被 UTF-8 解码损坏）；③ 桌面端 `offline_package` 命令按
+  media 侧口径回 `{ content_type, data_b64 }`；④ 前端
+  `api.offlinePackageDownload(orunId)` 抹平两端字节传输（web blob 附件取
+  content-disposition 文件名 / 桌面 base64 → Blob），台账行新增「下载任务包」按钮，
+  导出成功 toast 与空态文案同步指向它。
 - **CTCDataset 三个未利用集接入**（审计先行 `ctc_audit.py`，结论同步脚本快照与
   `datasets/README.md`）：① `midu2022/final` 零污染（pool 0.0%/gold 0.0%）升为新评测基准
   `miduf`（2,906 句、82.6% 有错、编辑 2,589，β=0.5，registry `miduf@v1` decon 2906/2906
@@ -41,6 +100,16 @@
 
 ### 变更
 
+- **测评共享层去重（架构优化）**：测评中心 / 进化中心「贡献与轮次」/ 层级贡献三处
+  同款代码收拢为共享实现——`web-ui/src/lib/format.ts` 新增 `pct` / `fmtNum` 指标
+  格式化（空值 → 破折号，带单测；`pct` 签名兼容 null/undefined）；
+  `web-ui/src/lib/eval.ts` 新增 `EVAL_DEFAULTS` 默认评测参数单一来源（测评中心
+  「发起评测」表单初值 /「一键默认评测」与进化中心一键贡献测量兑底共用，口径与
+  eval_server.py 默认一致）；`web-ui/src/composables/useEvalReports.ts` 共享历史
+  报告列表拉取（加载态 + 服务未运行降级提示；两视图互斥挂载、各自独立 refs）；
+  EvolutionCenter 本地 `EVAL_DEFAULTS` / `pct` / `fmtNum` / `loadReports` 与
+  LayerContributions 本地 `pct` 随之删除，EvolutionCenter onMounted 去掉无 await 的
+  async 标记。
 - **门禁页提示更新**：密码表单的「首次使用见部署文档的默认密码；登录后请尽快修改」与
   访问密钥表单的「无需注册：密钥由管理员签发，直接粘贴即可」删除——前者随默认口令
   播种退役已不成立，后者早于邀请码、未覆盖新的注册路径；网关形态两表单均改为引导走

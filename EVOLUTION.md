@@ -2,11 +2,13 @@
 
 LangFixer 的**用户可见进化闭环**：检测 → 反思 → 训练 → 测试。
 
-四个环节各对应进化中心的一个面（web-ui「进化中心」导航）：
+四个环节对应闭环的四个面：**测试**环节自 2026-12 起为顶层导航「测评中心」
+（`EvaluationCenter.vue`，与进化中心平级）；反思 / 训练 / 贡献与轮次仍在
+进化中心（web-ui「进化中心」导航）：
 
 | 环节 | 面 | 做什么 | 阶段 |
 |---|---|---|---|
-| **测试** | 测评 | 基准评测 + 层级归因 + 消融 + A/B + 漏斗 | **P0（本文档 §3 已实现）** |
+| **测试** | 测评中心（顶层导航） | 基准评测 + 层级归因 + 消融 + A/B + 漏斗 | **P0（本文档 §3 已实现）** |
 | **反思** | 反思 | 反馈聚合 → 反思报告 → 建议队列 | P1 |
 | **训练** | 训练 | 领域池构建 → L3 重训练 → 词表条件化 → LLM 训练数据 | P2 |
 | **测试** | 贡献与轮次 | 层级贡献测量（消融 Δ）→ 优化轮次 | P3 |
@@ -51,10 +53,18 @@ LangFixer 的**用户可见进化闭环**：检测 → 反思 → 训练 → 测
 
 | 组件 | 位置 | 说明 |
 |---|---|---|
-| 评测服务 | `datasets/eval_server.py`（:4807，`EVAL_PORT` 可改） | FastAPI；`POST /eval/run`（benchmark/split/arm/mode/ablation/subset/seed/workers/fresh）→ 后台任务；`GET /eval/job/:id` 进度；`GET /eval/reports`、`/eval/report/:id` 报告 |
+| 评测服务 | `datasets/eval_server.py`（:4807，`EVAL_PORT` 可改） | FastAPI；`POST /eval/run`（benchmark/split/arm/mode/ablation/subset/seed/workers/fresh）→ 后台任务；`GET /eval/job/:id` 进度；`GET /eval/reports`、`/eval/report/:id` 报告；`GET /eval/offline/package/:id` 任务包下载 |
 | api-server 代理 | `api-server/src/routes/eval.rs`（`/gec/eval/*`） | 透传 + 503 降级（服务未运行不阻断主链路） |
 | 桌面端镜像 | `desktop-app/src/commands.rs`（`run_eval` / `eval_job` / `list_eval_reports` / `get_eval_report`） | 同 api-server 代理语义 |
-| web-ui | `web-ui/src/components/EvolutionCenter.vue`（「进化中心」导航） | 发起评测（基准/臂/模式/消融/句数）→ 进度 → 总体 + 层级归因表 + 漏斗表 → 历史报告 + A/B diff |
+| web-ui | `web-ui/src/components/EvaluationCenter.vue`（「测评中心」顶层导航，2026-12 从进化中心拆出） | 发起评测（基准/臂/模式/消融/句数）→ 进度 → 总体 + 层级归因表 + 漏斗表 → 历史报告 + A/B diff；报告顶部「白话解读卡」（判词 + 数据生成的三行摘要）、报告名人话标签、指标/术语悬停解释（2026-12 人性化改造）；三 tab 工作台（发起评测/历史报告/厂商评测）+ 子视图导航 + 错误/空状态屏内化（2026-12 design-flow 重设计）；「厂商评测」双场景分叉（场景选择 hub + 端点列表 + 接入指引 + 报告场景注记，2026-12 `vendor-eval-scenarios`） |
+| 测评共享层 | `web-ui/src/lib/eval.ts` + `web-ui/src/composables/useEvalReports.ts` + `web-ui/src/lib/format.ts` | 默认评测参数单一来源（`EVAL_DEFAULTS`，测评中心 ↔ 进化中心一键贡献测量）+ 历史报告列表共享拉取（`useEvalReports`）+ `pct`/`fmtNum` 指标格式化（测评中心 / 进化中心「贡献与轮次」/ 层级贡献共用） |
+
+**厂商对接双场景**（2026-12 `vendor-eval-scenarios`，测评中心「厂商评测」tab）：
+厂商按交付方式分两类——**场景 A：厂商给 API**（实调臂：端点登记 → E6 探测 →
+`provider:<身份>[@实例]` 逐句实调，报告附端点延迟摘要）；**场景 B：厂商只收文件**
+（文件臂：导出任务包 → 交付 → 回收 .docx → 解析，`file:<厂商>` 零实调，报告附回收
+质量指标——提案 / 段落级降级 / 无署名）。判定口诀「能不能逐句调用」；两场景同打分
+管道、同报告可比（对接细节见 `docs/EVAL_PROVIDERS.md` §1–§2 与 §9）。
 
 **计分口径**（与 `score_f05.py` / `mucgec_eval.rs` 一致）：
 

@@ -118,7 +118,8 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
 
 `~/github/CTCDataset`（开源中文纠错数据集合集，统一 `{source,target,label}` jsonl）经
 `ctc_audit.py` 逐子集重叠审计后接入 **8 个零污染评测集**（与 `l3_pool_raw` 及既有 gold
-重叠 0%），全部已注册进测评中心（`eval_server.BENCHMARKS` + web-ui「进化中心」）：
+重叠 0%），全部已注册进测评中心（`eval_server.BENCHMARKS` + web-ui「测评中心」
+`EvaluationCenter.vue`）：
 
 | 基准 id | split | 句数 | 含错 | 编辑 | β | 定位 |
 |---|---|---|---|---|---|---|
@@ -163,7 +164,7 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
   通用推论（同样适用于任何外部干净语料）：**扩 n-gram 表只移动「成本↔漏检」工作点，
   不改善判别比**——验收口径必须是「等漏检下的放行率」，不是灰区率。
 
-### 测评中心（进化中心 P0，`eval_server.py`）
+### 测评中心（顶层导航 P0，`eval_server.py`）
 
 按需基准评测服务（闭环「检测 → 反思 → 训练 → 测试」的测试环节，总纲见
 仓库根 `EVOLUTION.md`）：
@@ -181,8 +182,8 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
   （cec3/cec4/generic/custom）跑同一基准
 - **漏斗**（`mode: funnel`）：自然级联 → LLM 触达率 + 级联前缀累计解决率
 - **互斥**：全局设置是共享状态 → 同一时间仅一个 run 任务（409）
-- **消费端**：api-server `/gec/eval/*` 代理（`routes/eval.rs`）+ web-ui「进化中心」
-  面板（`EvolutionCenter.vue`）+ 桌面端 4 个 Tauri 命令镜像
+- **消费端**：api-server `/gec/eval/*` 代理（`routes/eval.rs`）+ web-ui「测评中心」
+  面板（`EvaluationCenter.vue`，2026-12 从进化中心拆出为顶层导航）+ 桌面端 4 个 Tauri 命令镜像
 - **自检**：`python3 eval_server.py --selftest`（合成数据验证计分/归因/漏斗）
 
 ### 规则层基线（2026-10，220 条 confusables 词表）

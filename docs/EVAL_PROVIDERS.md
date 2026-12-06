@@ -234,6 +234,13 @@ OpenCompass 仓库、promptfoo `docs/providers/`、LangSmith `evaluation/concept
 Word 修订与批注的批注版 .docx）。一条臂不走 HTTP，改走「导出—交付—回收—解析」
 四步；回收物即该臂的原始输出，之后与在线臂同管道、同报告。
 
+**A/B 场景口径**（2026-12 前端 `vendor-eval-scenarios` 定版）：§1–§2 的 provider
+连接器与实调臂即**场景 A（厂商给 API）**——登记端点、E6 探测、
+`provider:<身份>[@实例]` 逐句实调（报告附端点延迟摘要）；本节四步即**场景 B（厂商
+只收文件）**——零实调，回收物即原始输出（报告附回收质量指标）。判定口诀「能不能
+逐句调用」；测评中心「厂商评测」tab 的 V00 场景选择屏即按此分叉，两场景报告同管道、
+同表可比。
+
 ### 9.1 四步流程
 
 1. **任务包导出**：语料经 `load_gold`（manifest + digest 断言照跑）打包为
@@ -291,7 +298,9 @@ Word 修订与批注的批注版 .docx）。一条臂不走 HTTP，改走「导�
   `/eval/offline/export`｜`/eval/offline/ingest`｜`/eval/offline/runs` 与臂
   `file:<vendor>`（回收后走与在线臂同一打分/报告管道；缺样本 = 缺口 run 继续）；
   api-server 代理 `/gec/eval/offline/*`。台账 `datasets/.eval_offline_runs.json`；
-  交付物原样封存在 `eval_reports/offline/<orun_id>/`。
+  交付物原样封存在 `eval_reports/offline/<orun_id>/`。任务包下载走
+  `GET /eval/offline/package/:orun_id`（FileResponse + api-server `forward_file`
+  字节透传 + 桌面端 base64，2026-12 补；台账行「下载任务包」按钮）。
 - 坐标系：解析器产**字符**坐标；ingest 落缓存时统一换算 **UTF-8 字节**坐标
   （与生产 gold/生产侧 span 同口径，蜜度 adapter 同源）。
 - E1/E2 同类门在 ingest 落地：gold 已发新版（digest 不符）拒回收（force 除外）；
@@ -300,7 +309,7 @@ Word 修订与批注的批注版 .docx）。一条臂不走 HTTP，改走「导�
   ingest（窗口 1000/1000，降级 0，未归属 0）→ `arm=file:qkclaw` 打分：
   严格 P/R/F0.5 = 1.0/1.0/1.0，缺口 0。真实样张（免登录 zh/en 两份）解析
   结果见 §9.3；样张里「署名即 w:author、批注理由重叠即挂」在代码路径中同样成立。
-- 回收侧上传 UI（测评中心 → 测评 → 「离线臂（文件臂）」区）：导出任务包直接取
+- 回收侧上传 UI（测评中心 → 「离线臂（文件臂）」区）：导出任务包直接取
   当前基准/子集，已回收再导出弹「已跑过」提醒，需勾「重发=新批」才发 confirm；
   回收支持选厂商回传 .docx（base64 走 JSON body 过各层转发代理，ingest 入口
   `artifact_base64`；api-server 该路由体上限提到 32MB），台账列出每任务包的

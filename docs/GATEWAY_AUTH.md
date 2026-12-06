@@ -175,7 +175,7 @@ MCP 继续用密钥。一张 `gw_users` 把两者接起来：
   `POST /gec/agent/run`（自主档写工具跑批）、`POST /gec/eval/run`（长跑打满 LLM 网关）、
   `POST /gec/llm-feedback`（`adopt` → `adopt_as_rule` 改写共享规则库）、
   `POST /gec/ops/unlock`（未设 `GEC_TABLES_UPDATE_TOKEN` 时直接回 `unlocked:true`，
-  等于把规则管理 / 知识维护 / 进化中心整面交给评委）。参赛密钥是**全体评委共享**的
+  等于把规则管理 / 知识维护 / 进化中心 / 测评中心整面交给评委）。参赛密钥是**全体评委共享**的
   一枚，共享身份不得改写共享状态——与 MCP 把写档工具改成提案信封同一个立场。
   界面侧随之收起评审身份下必然 403 的「测试全部」按钮（`PipelineStatus`）；
   验收 `api-server/tests/gateway_review_surface.rs`；
