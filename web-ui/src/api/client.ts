@@ -1710,6 +1710,37 @@ export const api = {
     return http.get<Record<string, OfflineRun>>('/gec/eval/offline/runs').then((r) => r.data)
   },
 
+  /** GET /gec/eval/offline/package/:id — 任务包下载：web 端 blob 附件（文件名取
+   *  content-disposition）；桌面端 invoke offline_package → base64 还原 Blob
+   *  （传输差异与 media 侧同口径抹平） */
+  async offlinePackageDownload(orunId: string): Promise<void> {
+    let blob: Blob
+    let filename = `task-${orunId}.docx`
+    try {
+      if (inTauri) {
+        const p = (await tauri!.invoke('offline_package', { orunId })) as BinaryPayload
+        blob = b64ToBlob(p)
+      } else {
+        const resp = await http.get(
+          `/gec/eval/offline/package/${encodeURIComponent(orunId)}`,
+          { responseType: 'blob' },
+        )
+        blob = resp.data as Blob
+        const disposition = String(resp.headers?.['content-disposition'] ?? '')
+        const match = disposition.match(/filename="?([^";]+)"?/)
+        if (match?.[1]) filename = match[1]
+      }
+    } catch (e) {
+      throw await normalizeBlobError(e)
+    }
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  },
+
   // ─────────────────────────── 反思中心（P1） ───────────────────────────
 
   /** POST /gec/reflect/run — 生成反思报告（反馈聚合 + 测评证据 → 报告 + 建议队列） */

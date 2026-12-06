@@ -101,6 +101,7 @@ fn main() {
             commands::offline_export,
             commands::offline_ingest,
             commands::offline_runs,
+            commands::offline_package,
             commands::run_reflect,
             commands::list_reflect_reports,
             commands::get_reflect_report,

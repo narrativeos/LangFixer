@@ -1131,6 +1131,7 @@ def _report_path(report_id: str) -> Path:
 
 def build_app(server: str | None = None):
     from fastapi import FastAPI, HTTPException
+    from fastapi.responses import FileResponse
     from pydantic import BaseModel
 
     server = (server or os.environ.get("GEC_API") or "http://127.0.0.1:4801").rstrip("/")
@@ -1363,6 +1364,27 @@ def build_app(server: str | None = None):
     @app.get("/eval/offline/runs")
     def offline_runs():
         return _load_json_map(OFFLINE_FILE)
+
+    @app.get("/eval/offline/package/{orun_id}")
+    def offline_package(orun_id: str):
+        """任务包下载：该批次 task.docx（交厂商修订/批注用）。
+
+        文件名带基准与批次号，与台账行一一对应；目录优先用台账封存的
+        绝对路径（run["dir"]），缺失时按 OFFLINE_DIR/<orun_id> 重建。
+        """
+        reg = _load_json_map(OFFLINE_FILE)
+        run = reg.get(orun_id)
+        if run is None:
+            raise HTTPException(404, f"任务包不存在: {orun_id}")
+        base = Path(run.get("dir") or (OFFLINE_DIR / orun_id))
+        path = base / "task.docx"
+        if not path.exists():
+            raise HTTPException(404, f"task.docx 缺失: {path}")
+        return FileResponse(
+            path,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            filename=f"task-{run.get('benchmark', 'task')}-{orun_id}.docx",
+        )
 
     @app.get("/eval/job/{job_id}")
     def job_status(job_id: str):

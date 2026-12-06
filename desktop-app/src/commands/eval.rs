@@ -111,6 +111,45 @@ pub async fn offline_runs() -> Result<serde_json::Value, String> {
     .await
 }
 
+/// 测评中心：离线任务包下载（转发 GET /eval/offline/package/:id）。
+/// `eval_forward` 只解析 JSON 体；task.docx 是文件流，单独取字节，按 media 侧
+/// 口径回 `{ content_type, data_b64 }`（web 端 `b64ToBlob` 抹平传输差异）。
+#[tauri::command]
+pub async fn offline_package(orun_id: String) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("HTTP 客户端构建失败: {e}"))?;
+    let url = format!("{}/eval/offline/package/{}", eval_endpoint(), orun_id);
+    let resp = client.get(&url).send().await.map_err(|e| {
+        format!("测评服务未运行（{url} 不可达：{e}；启动：cd datasets && python eval_server.py）")
+    })?;
+    let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        .to_string();
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取任务包失败: {e}"))?;
+    if !status.is_success() {
+        let msg = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(String::from))
+            .unwrap_or("任务包下载失败".to_string());
+        return Err(format!("{msg}（HTTP {status}）"));
+    }
+    Ok(serde_json::json!({
+        "content_type": content_type,
+        "data_b64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        "size_bytes": bytes.len(),
+    }))
+}
+
 /// 测评中心：报告详情（转发 GET /eval/report/:id）
 #[tauri::command]
 pub async fn get_eval_report(id: String) -> Result<serde_json::Value, String> {

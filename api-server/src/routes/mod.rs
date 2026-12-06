@@ -181,6 +181,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/gec/eval/offline/runs",
             axum::routing::get(eval::offline_runs),
         )
+        .route(
+            "/gec/eval/offline/package/:orun_id",
+            axum::routing::get(eval::offline_package),
+        )
         .route("/gec/eval/job/:id", axum::routing::get(eval::job))
         .route("/gec/eval/reports", axum::routing::get(eval::reports))
         .route("/gec/eval/compare", axum::routing::get(eval::compare))

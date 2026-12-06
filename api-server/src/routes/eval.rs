@@ -6,6 +6,8 @@
 //! - `POST /gec/eval/offline/export` / `POST /gec/eval/offline/ingest` /
 //!   `GET /gec/eval/offline/runs` — 离线臂（文件臂）：任务包导出 / 交付物回收 /
 //!   台账（docs/EVAL_PROVIDERS.md §9）
+//! - `GET /gec/eval/offline/package/:orun_id` — 任务包下载（task.docx 字节透传，
+//!   走 `forward_file` 而非 `forward`：后者 text() 读 JSON 会损坏二进制）
 //! - `GET /gec/eval/job/:id` — 任务进度（轮询；`status` = pending/running/done/error）
 //! - `GET /gec/eval/reports` — 历史报告列表（含各臂 Fβ / 召回 / LLM 触达率摘要）
 //! - `GET /gec/eval/report/:id` — 报告详情（overall + 层级归因 + 漏斗）
@@ -79,6 +81,59 @@ fn err_response(status: StatusCode, msg: String) -> Response {
     (status, Json(serde_json::json!({ "error": msg }))).into_response()
 }
 
+/// 转发文件下载（任务包 task.docx）：字节 + Content-Type / Content-Disposition
+/// 透传——`forward` 走 text() 读 JSON，二进制会被 UTF-8 解码损坏
+async fn forward_file(path: &str) -> Response {
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let resp = match client
+        .get(format!("{}{}", eval_endpoint(), path))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return err_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "测评服务未运行（{path} 不可达：{e}；启动：cd datasets && python eval_server.py）"
+                ),
+            );
+        }
+    };
+    let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let disposition = resp
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(e) => return err_response(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    let mut builder = Response::builder()
+        .status(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY));
+    if let Some(ct) = content_type {
+        builder = builder.header(axum::http::header::CONTENT_TYPE, ct);
+    }
+    if let Some(cd) = disposition {
+        builder = builder.header(axum::http::header::CONTENT_DISPOSITION, cd);
+    }
+    builder
+        .body(axum::body::Body::from(bytes))
+        .unwrap_or_else(|_| err_response(StatusCode::BAD_GATEWAY, "响应组装失败".to_string()))
+}
+
 /// POST /gec/eval/run — 发起评测（请求体透传：benchmark / split / version / arm /
 /// mode / ablation / subset / seed / workers / fresh；version 缺省 = registry 当前版）
 pub async fn run(State(_state): State<Arc<AppState>>, body: String) -> Response {
@@ -98,6 +153,14 @@ pub async fn offline_ingest(State(_state): State<Arc<AppState>>, body: String) -
 /// GET /gec/eval/offline/runs — 离线任务包台账
 pub async fn offline_runs(State(_state): State<Arc<AppState>>) -> Response {
     forward("GET", "/eval/offline/runs", None).await
+}
+
+/// GET /gec/eval/offline/package/:orun_id — 离线任务包下载（task.docx 字节透传）
+pub async fn offline_package(
+    State(_state): State<Arc<AppState>>,
+    Path(orun_id): Path<String>,
+) -> Response {
+    forward_file(&format!("/eval/offline/package/{orun_id}")).await
 }
 
 /// GET /gec/eval/compare?ids=a,b — 并排对比（版本门 E5：gold 指纹不一致/缺失即 400
