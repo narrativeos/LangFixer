@@ -25,10 +25,10 @@
 ## 身份模型：一张令牌表 = 唯一身份原语
 
 - **评审令牌** `lf_<40hex>`：超管经 `POST /admin/tokens` 签发，**明文只在签发响应出现一次**，库中只存 SHA-256 摘要；Bearer 直连与「换会话 cookie」两条路共用同一校验；未来 MCP 面（D2）挂同一 middleware，即「web 与 MCP 共同一套 token」。
-- **会话**：`POST /auth/session {"token": "…"}` 换 12h httpOnly cookie（免注册、无找回密码、无用户资料）；`/auth/logout` 注销。口令登录 `{"username","password"}` 换的是同一枚会话。
+- **会话**：`POST /auth/session {"token": "…"}` 换 12h httpOnly cookie（无找回密码、无用户资料）；`/auth/logout` 注销。口令登录 `{"username","password"}` 换的是同一枚会话。
 - **用户名账号**（`gw_users`）：**同一枚评审密钥的口令别名**，不是新身份——配额、历史、MCP
-  仍按密钥归属；由管理面代建或试用者自助创建（无注册流程）。密钥吊销 / 删除后口令登录
-  一并失效（孤立账号行不是登录后门）。详见「用户名账号」。
+  仍按密钥归属；由管理面代建、试用者自助或一次性邀请码激活创建（后者是唯一的注册
+  路径）。密钥吊销 / 删除后口令登录一并失效（孤立账号行不是登录后门）。详见「用户名账号」。
 - **超级管理员密钥**（`LANGFIXER_ADMIN_TOKEN`，`.env`，≥32 字符，`openssl rand -hex 32`；
   **不设则首次启动自动生成 `lf_<40hex>`**，见下节）：
   - **env 设了则全程不进数据库**，内存只留摘要；**自动生成那把必须明文落 `gw_meta.admin_token`**
@@ -45,7 +45,7 @@
 ## 管理面速查
 
 ```bash
-# 签发（明文 token 只出现这一次，抄进参赛材料的测试账号栏）
+# 签发（明文 token 只出现这一次，抄进分发记录的测试账号栏）
 curl -X POST -H "Authorization: Bearer $LANGFIXER_ADMIN_TOKEN" \
      -H 'content-type: application/json' -d '{"label":"评审A","quota_chars":200000}' \
      http://127.0.0.1:4801/admin/tokens
@@ -97,7 +97,7 @@ curl -X POST -H "Authorization: Bearer $LANGFIXER_ADMIN_TOKEN" \
 - 顺序是**先落库再换内存摘要**：库写失败时内存不动（回 500，密钥未变更），不会出现
   「内存是新的、重启后回退成旧的」。
 - 连带清掉超管会话（`gw_sessions.token_id = '~admin'`）：那些 cookie 是旧钥匙换来的，
-  留着等于旧钥匙仍有一条有效通路。评审密钥与其会话**不受影响**，参赛报名材料里那枚不用动。
+  留着等于旧钥匙仍有一条有效通路。评审密钥与其会话**不受影响**，已随材料分发出去的不用重发。
 - 日志只记指纹（`tracing::warn!`），不记明文。
 
 ### 用户名账号（密钥的口令别名，供 web 口令登录）
@@ -108,9 +108,11 @@ MCP 继续用密钥。一张 `gw_users` 把两者接起来：
 - **一个密钥至多一个用户名**（`token_id UNIQUE`）；用户名全局唯一，规则为
   2–32 位小写字母/数字/`._-` 且含字母数字，或邮箱（local@domain，最长 64 位，小写化入库），保留名 `admin`（入库前 `normalize_username`）；
 - **口令存储**与超管同口径（带盐 SHA-256，`s1$`），拒默认密码，≥ 8 字符；
-- **两条创建路径**：管理面代设（签发带 `username` 或 `POST /admin/users`，临时口令只回一次，
-  `must_change=1`）与试用者自助（`POST /auth/credentials`，需登录态；首次创建带
-  `username`，已有账号带 `old_password`；自设 `must_change=0`）；超管走自助端点回 400；
+- **三条创建路径**：管理面代设（签发带 `username` 或 `POST /admin/users`，临时口令只回一次，
+  `must_change=1`）、试用者自助（`POST /auth/credentials`，需登录态；首次创建带
+  `username`，已有账号带 `old_password`；自设 `must_change=0`；超管走自助端点回 400）
+  与一次性邀请码激活（`POST /auth/invite/activate`，匿名可达；码 + 自设用户名口令当场
+  建号并登录，用过即废，配额随码进新账号密钥）；
 - **核验顺序**：口令登录先比内建 admin（超管），再查 `gw_users`；密钥已吊销 / 已删则
   口令登录 401（LEFT JOIN 后 token 行不存在也算死）；
 - **作废链**：重置口令 / 自助改密连带清该身份全部在途会话（旧口令外泄的那批 cookie
@@ -119,8 +121,9 @@ MCP 继续用密钥。一张 `gw_users` 把两者接起来：
 - `whoami` 对评审身份带 `username` / `must_change`（临时口令未改时前端黄条催改）；
   口令登录响应在临时口令时带 `must_change: true`。
 
-界面入口：管理面「密钥分发」每行的「账号」列（建 / 重置）；评审侧「接入」页「我的账号」
-（创建 / 改口令）；门禁页网关形态可切「用户名 + 口令」登录。
+界面入口：管理面「密钥分发」每行的「账号」列（建 / 重置）与「邀请码」区（生成
+`?invite=…` 直链）；评审侧「接入」页「我的账号」（创建 / 改口令）；门禁页网关形态可切
+「用户名 + 口令」登录，`?invite=…` 直达邀请激活页。
 
 ### 用量统计（密钥分发表上那一列）
 

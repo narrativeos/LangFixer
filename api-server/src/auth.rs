@@ -2,7 +2,8 @@
 //!
 //! 原则：
 //! - **单机形态默认登录门**：`LANGFIXER_GATEWAY` 未开启时，业务端点默认要求登录态
-//!   （内建 admin 账号密码，默认密码 `LangFixer@2026`）；`LANGFIXER_LOGIN=0` 回到
+//!   （内建 admin 账号密码；新装机首屏初始化自设，旧默认密码 `LangFixer@2026`
+//!   只剩「拒沿用」用途，见 `DEFAULT_ADMIN_PASSWORD`）；`LANGFIXER_LOGIN=0` 回到
 //!   原有免鉴权「零变化」直通，库嵌入装配（`standalone()`）恒直通；
 //! - **一张令牌表 = 唯一身份原语**：web 会话与未来 MCP 面共用同一 Bearer 校验与配额；
 //! - **超级管理员密钥**：env 给了 `LANGFIXER_ADMIN_TOKEN` 就以 env 为准（内存里只留
@@ -44,8 +45,9 @@ pub const META_ADMIN_INITIALIZED: &str = "admin_initialized";
 /// 保留本常量只为在改密 / 设口令时**拒绝**沿用这个公开值。
 pub const DEFAULT_ADMIN_PASSWORD: &str = "LangFixer@2026";
 
-/// 内建登录用户名：无注册流程；除它之外只有管理面为用户密钥创建的**账号别名**
-/// （`gw_users`，见 `normalize_username`），用户名登录最终仍落到同一枚密钥身份。
+/// 内建登录用户名：无找回密码；除它之外还有用户密钥的**账号别名**（`gw_users`，
+/// 见 `normalize_username`），来自管理面建号、试用者自助（`/auth/credentials`）与
+/// 邀请码激活三条路，用户名登录最终仍落到同一枚密钥身份。
 pub const ADMIN_USERNAME: &str = "admin";
 
 /// 用户名规则提示：四个入口与前端展示共用这一句。

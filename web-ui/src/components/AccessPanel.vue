@@ -210,7 +210,7 @@ async function saveMyAccount() {
           <div class="banner">
             这台机器还没有人认领：检测功能照常可用，设置也照常可改。想让「设置」只由本机管理员修改，
             粘贴<strong>首次启动日志</strong>里那行 <code>lf_…</code> 超管密钥验证一次即可认领；
-            认领之后改设置就要带着这把密钥登录，忘记只能改环境变量重置。
+            认领之后改设置就要登录——admin + 密码或这把密钥都行；密钥丢了重置即可（管理面或环境变量）。
           </div>
           <div class="access-row">
             <LInput
@@ -291,7 +291,7 @@ async function saveMyAccount() {
             v-if="!identity.username"
             v-model="myUname"
             :disabled="myBusy"
-            placeholder="用户名（2–32 位小写）"
+            placeholder="用户名或邮箱（普通用户名 2–32 位）"
             autocomplete="username"
           />
           <LInput

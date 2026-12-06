@@ -199,7 +199,8 @@ export async function loginWithKey(key: string): Promise<void> {
 }
 
 /**
- * 启动探测顺序：地址栏 ?token= 直链自动登录 →（剥掉 token 参数）→ 已有会话 cookie →
+ * 启动探测顺序：地址栏 ?invite= 邀请码存入 inviteCode 并剥掉参数（App 优先展示
+ * 邀请激活页）→ ?token= 直链自动登录（剥掉 token 参数）→ 已有会话 cookie →
  * sessionStorage 里的密钥补登录 → 都不行则停在门禁页。
  */
 export async function initGate(): Promise<void> {

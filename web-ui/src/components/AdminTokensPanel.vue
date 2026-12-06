@@ -482,7 +482,7 @@ const keyOrigin = computed(() => {
         <div v-else-if="accountDraft?.id === row.id" class="keys-user-form">
           <LInput
             v-model="accountDraft.username"
-            placeholder="用户名"
+            placeholder="用户名或邮箱"
             class="keys-user-input"
             @keydown.enter="createUser(row)"
           />
