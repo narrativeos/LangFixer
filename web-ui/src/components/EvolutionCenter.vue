@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { errMsg } from '../lib/err'
+import { fmtNum, pct } from '../lib/format'
+import { EVAL_DEFAULTS } from '../lib/eval'
+import { useEvalReports } from '../composables/useEvalReports'
 import { useGecStore } from '../stores/gec'
 
 import {
   LButton,
-  LCheckbox,
   LDot,
   LEmpty,
-  LProgress,
   LSection,
   LSegmented,
   LSelect,
@@ -23,15 +24,6 @@ import { api } from '../api/client'
 import ObservabilityPanel from './ObservabilityPanel.vue'
 import ProvidersPanel from './ProvidersPanel.vue'
 import type {
-  EvalRunRequest,
-  EvalJob,
-  EvalCompareEntry,
-  EvalLayerStats,
-  EvalReport,
-  EvalReportSummary,
-  OfflineIngestResult,
-  OfflineRun,
-  ProviderEndpointView,
   ReflectionCenterReport,
   ReflectionCenterSuggestion,
   ReflectionEvalLayer,
@@ -50,10 +42,9 @@ import type {
   RoundReportAction,
 } from '../types'
 
-type ActiveTab = 'eval' | 'reflect' | 'train' | 'contribution' | 'providers' | 'observability'
-const activeTab = ref<ActiveTab>('eval')
+type ActiveTab = 'reflect' | 'train' | 'contribution' | 'providers' | 'observability'
+const activeTab = ref<ActiveTab>('reflect')
 const TAB_OPTIONS: { value: ActiveTab; label: string }[] = [
-  { value: 'eval', label: '测评' },
   { value: 'reflect', label: '反思' },
   { value: 'train', label: '训练' },
   { value: 'contribution', label: '贡献与轮次' },
@@ -62,460 +53,25 @@ const TAB_OPTIONS: { value: ActiveTab; label: string }[] = [
 ]
 const store = useGecStore()
 
-// tab 级导航（T1-4）：反思「执行建议」成功后 → 自动切到「训练」tab 查看作业结果
+// tab 级导航（T1-4）：反思「执行建议」成功后 → 自动切到「训练」tab 查看作业结果；
+// 测评中心「厂商评测」跨视图跳「端点管理」也走同一通道。视图是 v-else-if 互斥挂载，
+// 本组件挂载时导航请求可能已写入 store，故 watch 须 immediate；消费后清空 navTab，
+// 防止陈旧值在下次全新挂载（用户从别的视图切回来）时误跳 tab。
 watch(
   () => store.navTabNonce,
   (n) => {
-    if (n > 0 && store.navTab) activeTab.value = store.navTab
+    if (n > 0 && store.navTab) {
+      activeTab.value = store.navTab
+      store.navTab = null
+    }
   },
+  { immediate: true },
 )
 
-// ─────────────────────────── 运行表单 ───────────────────────────
+// ─────────────────────── 测评报告（贡献与轮次的数据来源） ───────────────────────
 
-const BENCHMARKS = [
-  { id: 'mucgec', name: 'MuCGEC（zh · F0.5）', splits: ['dev'] },
-  { id: 'cscd', name: 'CSCD（zh · F1）', splits: ['cscd', 'sig15', 'med', 'law'] },
-  { id: 'nacgec', name: 'NaCGEC（zh · F0.5）', splits: ['nacgec'] },
-  // CTCDataset 原生（母语者）集：真实流量代理与泛化性；datasets/prepare_ctc.py
-  { id: 'cscdns', name: 'CSCD-NS 原生微博（zh · F1）', splits: ['cscdns'] },
-  { id: 'nlpcc23', name: 'NLPCC2023 task8（zh · F1）', splits: ['nlpcc23'] },
-  { id: 'sig13', name: 'SIGHAN-2013 修订（zh · F1）', splits: ['sig13'] },
-  { id: 'sig14', name: 'SIGHAN-2014 修订（zh · F1）', splits: ['sig14'] },
-  { id: 'cctc', name: 'CCTC 跨句（zh · F0.5）', splits: ['cctc'] },
-  { id: 'midu', name: '蜜度 2022 真实场景（zh · F0.5）', splits: ['midu'] },
-  { id: 'miduf', name: '蜜度 2022 决赛（zh · F0.5）', splits: ['miduf'] },
-  { id: 'ctc21', name: 'CTC2021 校对集（zh · F0.5）', splits: ['ctc21'] },
-  { id: 'jfleg', name: 'JFLEG（en · F0.5）', splits: ['dev', 'test'] },
-]
-const form = ref<EvalRunRequest>({
-  benchmark: 'mucgec',
-  split: null,
-  arm: 'current',
-  /** 默认漏斗模式（自然级联）：贴近真实使用路径；能力模式（强制 LLM）用于测层级能力上限 */
-  mode: 'funnel',
-  ablation: null,
-  subset: 200,
-  seed: 42,
-  workers: 8,
-  fresh: false,
-})
-const ablDecision = ref(false)
-const ablL3 = ref(false)
-const ablKnowledge = ref(false)
-const models = ref<{ id: string; name: string }[]>([])
-
-/** 默认评测参数（「一键默认评测」用：MuCGEC dev / 当前臂 / 漏斗模式 / 200 句） */
-const DEFAULT_FORM: EvalRunRequest = {
-  benchmark: 'mucgec',
-  split: null,
-  arm: 'current',
-  mode: 'funnel',
-  ablation: null,
-  subset: 200,
-  seed: 42,
-  workers: 8,
-  fresh: false,
-}
-/** 高级选项折叠（T2-2）：默认只显示 基准 / 子集 / 句数，降低首次使用门槛 */
-const evalAdvanced = ref(false)
-
-function startDefaultRun() {
-  form.value = { ...DEFAULT_FORM }
-  ablDecision.value = false
-  ablL3.value = false
-  ablKnowledge.value = false
-  void startRun()
-}
-
-const currentBm = computed(() => BENCHMARKS.find((b) => b.id === form.value.benchmark) ?? BENCHMARKS[0])
-const armOptions = computed(() => [
-  { id: 'current', name: '当前设置（不切换）' },
-  ...models.value,
-])
-
-// ─────────────────────── 任务轮询 ───────────────────────
-
-const job = ref<EvalJob | null>(null)
-const running = ref(false)
-let pollTimer: number | null = null
-let pollAborted = false
-
-async function startRun() {
-  const ablation: { decision?: boolean; l3?: boolean; knowledge?: boolean } = {}
-  if (ablDecision.value) ablation.decision = false
-  if (ablL3.value) ablation.l3 = false
-  if (ablKnowledge.value) ablation.knowledge = false
-  const base: EvalRunRequest = {
-    ...form.value,
-    split: form.value.split || null,
-    ablation: Object.keys(ablation).length ? ablation : null,
-  }
-  // 第三批：勾选 provider 臂 = 同批多臂（当前臂在前，串行执行）；batch_id 串联，
-  // 冒烟策略服务端批次锁同批拒改（409）；一次发起 = 新批次
-  const withProvider = providerSel.value.length > 0
-  const arms = withProvider
-    ? [...new Set([base.arm ?? 'current', ...providerSel.value])]
-    : [base.arm ?? 'current']
-  const batchId = withProvider
-    ? `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-    : null
-  running.value = true
-  pollAborted = false
-  report.value = null
-  try {
-    for (const arm of arms) {
-      const body: EvalRunRequest = { ...base, arm, smoke_policy: smokePolicy.value }
-      if (batchId) body.batch_id = batchId
-      const r = await api.runEval(body)
-      job.value = {
-        id: r.job_id,
-        status: 'pending',
-        progress: { done: 0, total: base.subset ?? 0 },
-        created_at: new Date().toISOString(),
-      }
-      const j = await pollJob(r.job_id)
-      if (j.report_id) await loadReport(j.report_id)
-      await loadReports()
-      // 本批已发生实调 → 批内后续臂显示「已批准」不再拦
-      if (withProvider) providerApproved.value = true
-      if (pollAborted) break
-    }
-  } catch (e) {
-    toast(`评测发起失败：${errMsg(e)}`, 'danger')
-  } finally {
-    running.value = false
-  }
-}
-
-/** 单臂轮询 Promise 化（复用 pollTimer，卸载清理语义不变） */
-function pollJob(id: string): Promise<EvalJob> {
-  return new Promise((resolve, reject) => {
-    const step = () => {
-      api
-        .evalJob(id)
-        .then((j) => {
-          job.value = j
-          if (j.status === 'done') resolve(j)
-          else if (j.status === 'error') reject(new Error(j.error || '评测失败'))
-          else if (pollAborted) reject(new Error('页面已离开，停止进度轮询'))
-          else pollTimer = window.setTimeout(step, 3000)
-        })
-        .catch((e) => reject(new Error(`进度查询失败：${errMsg(e)}`)))
-    }
-    step()
-  })
-}
-
-// ─────────────────────────── 报告 ───────────────────────────
-
-const report = ref<EvalReport | null>(null)
-const reports = ref<EvalReportSummary[]>([])
-const reportsLoading = ref(false)
-
-async function loadReports() {
-  reportsLoading.value = true
-  try {
-    const r = await api.listEvalReports()
-    reports.value = r.reports
-  } catch (e) {
-    toast(`报告列表加载失败（测评服务未运行？）：${errMsg(e)}`, 'warn')
-  } finally {
-    reportsLoading.value = false
-  }
-}
-
-async function loadReport(id: string) {
-  try {
-    report.value = await api.getEvalReport(id)
-  } catch (e) {
-    toast(`报告加载失败：${errMsg(e)}`, 'danger')
-  }
-}
-
-/** gold 指纹短形（sha256:hex… → 前 8 位，与服务端 G.digest8 一致） */
-function digest8(d: string): string {
-  const hex = d.includes(':') ? d.split(':')[1] : d
-  return hex.slice(0, 8)
-}
-
-/** 报告头副标题：时间/句数/gold 编辑 + 数据集封存物 name@version·digest */
-const reportDesc = computed(() => {
-  const r = report.value
-  if (!r) return ''
-  const ds = r.dataset ? ` · ${r.dataset.name}@${r.dataset.version} digest=${digest8(r.dataset.digest)}` : ''
-  return `${r.ts} · ${r.n_sentences} 句 · gold 编辑 ${r.n_gold_edits}` + ds
-})
-
-// A/B 对比：选两份报告并排 diff
-const compareA = ref('')
-const compareB = ref('')
-const reportA = ref<EvalReport | null>(null)
-const reportB = ref<EvalReport | null>(null)
-
-async function loadCompare() {
-  if (!compareA.value || !compareB.value) return
-  try {
-    reportA.value = await api.getEvalReport(compareA.value)
-    reportB.value = await api.getEvalReport(compareB.value)
-  } catch (e) {
-    toast(`对比加载失败：${errMsg(e)}`, 'danger')
-  }
-}
-
-// ───── 第三批：外部端点（provider）臂 · 同批多臂 · 冒烟批次锁 ─────
-
-type SmokePolicy = 'smoke_then_full' | 'smoke_only' | 'full'
-const SMOKE_POLICY_OPTIONS: { value: SmokePolicy; label: string }[] = [
-  { value: 'smoke_then_full', label: '冒烟先行→全量' },
-  { value: 'smoke_only', label: '仅冒烟' },
-  { value: 'full', label: '直接全量' },
-]
-const smokePolicy = ref<SmokePolicy>('smoke_then_full')
-const providers = ref<ProviderEndpointView[]>([])
-/** 勾选的 provider 臂名集合（端点 arm_name = provider:<identity>[@实例]） */
-const providerSel = ref<string[]>([])
-/** 实调授权：每数据集一次显式批准（换数据集重置；批内不重复拦） */
-const providerApproved = ref(false)
-
-async function loadProviders() {
-  try {
-    providers.value = (await api.providersList()).endpoints
-  } catch {
-    /* 端点管理不可用（含桌面形态）：仅普通臂可用 */
-  }
-}
-
-function toggleProviderArm(arm: string, on: boolean) {
-  const s = new Set(providerSel.value)
-  if (on) s.add(arm)
-  else s.delete(arm)
-  providerSel.value = [...s]
-}
-
-// 换数据集（基准/子集）→ 实调授权需重新显式确认
-watch(
-  () => [form.value.benchmark, form.value.split],
-  () => {
-    providerApproved.value = false
-  },
-)
-
-/** 历史命中：同 bench+split+臂已有报告 → 默认复用缓存不重复实调；fresh = 强制重调 */
-const providerReuseHint = computed(() => {
-  if (!providerSel.value.length) return ''
-  const hits = reports.value.filter(
-    (r) =>
-      r.benchmark === form.value.benchmark &&
-      (r.split ?? null) === (form.value.split ?? null) &&
-      providerSel.value.includes(r.arm),
-  )
-  return hits.length
-    ? `${hits.map((h) => h.arm).join('、')} 已有历史结果：默认复用（不重复实调）；需强制重调请勾 fresh`
-    : ''
-})
-
-// ───── 离线臂（文件臂）：无 API 厂商的任务包导出 / 交付物回收 / 台账（docs/EVAL_PROVIDERS.md §9）─────
-
-type OfflineRunRow = OfflineRun & { orun_id: string }
-const offlineRunsMap = ref<Record<string, OfflineRun>>({})
-const offlineBusy = ref(false)
-const offlineIngestBusy = ref(false)
-const offlineVendor = ref('')
-const offlineConfirm = ref(false)
-const offlineForce = ref(false)
-const offlineLast = ref<OfflineIngestResult | null>(null)
-const offlineFileEl = ref<HTMLInputElement | null>(null)
-/** 当前要点回收的任务包（文件选择器回调时定位目标行） */
-let offlineIngestTarget = ''
-
-const offlineRunList = computed<OfflineRunRow[]>(() =>
-  Object.entries(offlineRunsMap.value)
-    .map(([orun_id, r]) => ({ orun_id, ...r }))
-    .sort((a, b) => (a.exported_at < b.exported_at ? 1 : -1)),
-)
-
-async function loadOfflineRuns() {
-  try {
-    offlineRunsMap.value = await api.offlineRuns()
-  } catch {
-    /* 测评服务未运行：离线台账置空不弹错（历史报告区已有统一提示） */
-    offlineRunsMap.value = {}
-  }
-}
-
-async function exportOfflinePackage() {
-  offlineBusy.value = true
-  try {
-    const r = await api.offlineExport({
-      benchmark: form.value.benchmark,
-      split: form.value.split || null,
-      confirm: offlineConfirm.value,
-    })
-    toast(`任务包已导出：${r.n_samples} 句 → ${r.task_docx}`, 'ok')
-    await loadOfflineRuns()
-  } catch (e) {
-    const m = errMsg(e)
-    if (m.includes('已跑过提醒')) {
-      toast(`${m}；确认要另开一批再勾「重发=新批」重导`, 'warn')
-    } else toast(`任务包导出失败：${m}`, 'danger')
-  } finally {
-    offlineBusy.value = false
-  }
-}
-
-/** File → base64（DataURL 截头部；docx 几 MB 量级，不走 octet-stream 是为了复用 JSON 转发代理） */
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader()
-    fr.onload = () => {
-      const s = String(fr.result)
-      resolve(s.slice(s.indexOf(',') + 1))
-    }
-    fr.onerror = () => reject(fr.error ?? new Error('文件读取失败'))
-    fr.readAsDataURL(file)
-  })
-}
-
-function pickOfflineArtifact(orunId: string) {
-  offlineIngestTarget = orunId
-  offlineFileEl.value?.click()
-}
-
-async function onOfflineArtifactPicked(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file || !offlineIngestTarget) return
-  offlineIngestBusy.value = true
-  try {
-    const r = await api.offlineIngest({
-      orun_id: offlineIngestTarget,
-      vendor: offlineVendor.value.trim() || 'vendor',
-      artifact_base64: await fileToBase64(file),
-      force: offlineForce.value,
-    })
-    offlineLast.value = r
-    toast(
-      `回收完成：${r.vendor} 提案 ${r.n_proposals} 条 · 降级 ${r.downgraded} · 无署名 ${r.unattributed} · 锚点窗口 ${r.windows}（臂 ${r.arm}）`,
-      'ok',
-    )
-    await loadOfflineRuns()
-  } catch (e) {
-    const m = errMsg(e)
-    toast(m.includes('已发新版') ? `${m}；确认无误可勾 force 强行回收` : `交付物回收失败：${m}`, 'danger')
-  } finally {
-    offlineIngestBusy.value = false
-  }
-}
-
-/** file:<vendor> 臂打分：与在线臂同管道；离线臂零实调，冒烟策略直接 full */
-async function runOfflineArm(run: OfflineRunRow, vendor: string) {
-  running.value = true
-  pollAborted = false
-  report.value = null
-  try {
-    const body: EvalRunRequest = {
-      benchmark: run.benchmark,
-      split: run.split ?? null,
-      arm: `file:${vendor}`,
-      mode: 'capability',
-      subset: null,
-      seed: 42,
-      workers: 8,
-      smoke_policy: 'full',
-    }
-    const r = await api.runEval(body)
-    job.value = {
-      id: r.job_id,
-      status: 'pending',
-      progress: { done: 0, total: run.n_samples },
-      created_at: new Date().toISOString(),
-    }
-    const j = await pollJob(r.job_id)
-    if (j.report_id) await loadReport(j.report_id)
-    await loadReports()
-  } catch (e) {
-    toast(`离线臂评测发起失败：${errMsg(e)}`, 'danger')
-  } finally {
-    running.value = false
-  }
-}
-
-// C03 provider 矩阵：当前基准同 gold digest 下每臂最新报告并排（增量列基于 current 基线）
-const matrixEntries = ref<EvalCompareEntry[]>([])
-const matrixLoading = ref(false)
-
-async function runProviderMatrix() {
-  const inBm = reports.value.filter((r) => r.benchmark === form.value.benchmark && r.digest)
-  if (!inBm.length) {
-    toast('该基准还没有带 gold 指纹的报告；先发起一次评测', 'warn')
-    return
-  }
-  // 报告列表新→旧：锁最新 digest（E5 跨版本拒比），每臂取最新一份
-  const digest = inBm[0].digest
-  const seen = new Set<string>()
-  const ids: string[] = []
-  for (const r of inBm) {
-    if (r.digest !== digest || seen.has(r.arm)) continue
-    seen.add(r.arm)
-    ids.push(r.id)
-  }
-  matrixLoading.value = true
-  try {
-    const c = await api.evalCompare(ids)
-    matrixEntries.value = c.reports
-  } catch (e) {
-    matrixEntries.value = []
-    toast(`provider 矩阵生成失败：${errMsg(e)}`, 'danger')
-  } finally {
-    matrixLoading.value = false
-  }
-}
-
-const matrixCols: LColumn<EvalCompareEntry>[] = [
-  { key: 'arm', label: '臂' },
-  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
-  { key: 'incremental_recall', label: '增量召回', width: '90px', align: 'right' },
-  { key: 'incremental_fp', label: '增量 FP', width: '80px', align: 'right' },
-  { key: 'latency_ms_p95', label: 'p95', width: '80px', align: 'right' },
-  { key: 'consistency', label: '一致率', width: '80px', align: 'right' },
-  { key: 'note', label: '备注', width: '170px' },
-]
-
-// ─────────────────────── 层级展示 ───────────────────────
-
-const LAYER_ORDER = ['rule', 'decision', 'knowledge', 'feature', 'statistical', 'llm']
-const LAYER_NAMES: Record<string, string> = {
-  rule: '① 规则',
-  decision: '② 决策',
-  knowledge: '②.5 知识',
-  feature: '③-F L3',
-  statistical: '③-S 统计',
-  llm: '③ LLM',
-}
-
-const layerRows = computed<LayerView[]>(() => {
-  if (!report.value) return []
-  return LAYER_ORDER.filter((k) => report.value!.layers[k]).map((k) => ({
-    name: LAYER_NAMES[k] ?? k,
-    ...report.value!.layers[k],
-  }))
-})
-
-const diffRows = computed(() => {
-  if (!reportA.value || !reportB.value) return []
-  const a = reportA.value.overall
-  const b = reportB.value.overall
-  const num = (v: unknown) => (typeof v === 'number' ? v : 0)
-  return [
-    { label: 'Fβ（严格）', a: num(a.f_beta), b: num(b.f_beta), delta: num(b.f_beta) - num(a.f_beta) },
-    { label: 'P（严格）', a: num(a.p_strict), b: num(b.p_strict), delta: num(b.p_strict) - num(a.p_strict) },
-    { label: 'R（严格）', a: num(a.r_strict), b: num(b.r_strict), delta: num(b.r_strict) - num(a.r_strict) },
-    { label: 'R（重叠）', a: num(a.r_overlap), b: num(b.r_overlap), delta: num(b.r_overlap) - num(a.r_overlap) },
-    { label: 'FP（重叠）', a: num(a.fp_overlap), b: num(b.fp_overlap), delta: num(b.fp_overlap) - num(a.fp_overlap) },
-    { label: '句级门控 F1', a: num(a.gate?.f1), b: num(b.gate?.f1), delta: num(b.gate?.f1) - num(a.gate?.f1) },
-  ]
-})
+// 与「测评中心」历史报告共用同一拉取实现（含降级提示；本视图只取列表数据）
+const { reports, loadReports } = useEvalReports()
 
 // ─────────────────────────── 反思中心（P1） ───────────────────────────
 
@@ -781,30 +337,11 @@ async function runSuggestion(id: number) {
   }
 }
 
-function pct(v?: number): string {
-  return v == null ? '—' : `${(v * 100).toFixed(1)}%`
-}
-
-onMounted(async () => {
-  void loadReflectReports()
-  void loadReflectSuggestions()
+onMounted(() => {
   void loadReflectReports()
   void loadReflectSuggestions()
   void loadTrainJobs()
   void loadReports()
-  void loadOfflineRuns()
-  void loadProviders()
-  try {
-    const s = await api.getSettings()
-    models.value = (s.models ?? []).map((m) => ({ id: m.id, name: m.name }))
-  } catch {
-    /* 模型列表不可用时仅「当前设置」臂可用 */
-  }
-})
-
-onBeforeUnmount(() => {
-  pollAborted = true
-  if (pollTimer) window.clearTimeout(pollTimer)
 })
 
 // ─────────────────────────── 贡献与轮次（P3） ───────────────────────────
@@ -867,14 +404,14 @@ function ablationMatches(
 async function autoMeasure() {
   if (ablRunning.value) return
   if (reports.value.length === 0) await loadReports()
-  // 选定组；无任何报告时退回当前「测评」表单参数（一键 = 连基线评测也代跑）
+  // 选定组；无任何报告时退回「测评中心」默认参数（一键 = 连基线评测也代跑）
   const g =
     contribGroups.value.find((x) => x.key === contribGroup.value) ?? {
       key: '',
-      benchmark: form.value.benchmark,
-      split: form.value.split,
-      arm: form.value.arm,
-      mode: form.value.mode,
+      benchmark: EVAL_DEFAULTS.benchmark,
+      split: EVAL_DEFAULTS.split,
+      arm: EVAL_DEFAULTS.arm,
+      mode: EVAL_DEFAULTS.mode,
       count: 0,
       ts: '',
     }
@@ -908,9 +445,9 @@ async function autoMeasure() {
         arm: g.arm,
         mode: g.mode as 'capability' | 'funnel',
         ablation: step.spec,
-        subset: form.value.subset,
-        seed: form.value.seed,
-        workers: form.value.workers,
+        subset: EVAL_DEFAULTS.subset,
+        seed: EVAL_DEFAULTS.seed,
+        workers: EVAL_DEFAULTS.workers,
         fresh: false,
       })
       for (;;) {
@@ -1082,12 +619,17 @@ function roundResultSummary(row: OptimizationRound): string {
 // ─────────────────────────── 闭环导览（T2-1） ───────────────────────────
 // 新用户面对 4 个 tab 不知道从哪开始。导览条按真实状态动态高亮「建议的下一步」：
 // 无测评报告 → 先跑基线；有 pending 建议 → 去反思消费；有未处理作业 → 去训练查看；
-// 否则高亮当前 tab。点步骤可跳转（「检测积累」跳回检测工作区）。
-const evoSteps: { key: string; label: string; tab: 'eval' | 'reflect' | 'train' | 'contribution' | null }[] = [
+// 否则高亮当前 tab。点步骤可跳转（「检测积累」跳回检测工作区、「测评」跳测评中心）。
+const evoSteps: {
+  key: string
+  label: string
+  tab?: 'reflect' | 'train' | 'contribution' | null
+  view?: 'eval'
+}[] = [
   { key: 'detect', label: '检测积累', tab: null },
   { key: 'reflect', label: '反思', tab: 'reflect' },
   { key: 'train', label: '训练', tab: 'train' },
-  { key: 'eval', label: '测评', tab: 'eval' },
+  { key: 'eval', label: '测评', view: 'eval' },
 ]
 const evoPendingSuggestions = computed(() =>
   reflectSuggestions.value.filter((s) => s.status === 'pending').length,
@@ -1099,7 +641,7 @@ const evoRecommended = computed<{ idx: number; hint: string }>(() => {
   if (reports.value.length === 0)
     return {
       idx: 3,
-      hint: '尚无测评报告：先在「测评」跑一次当前状态基线（默认参数即可），后续改进才有量化依据',
+      hint: '尚无测评报告：先在「测评中心」跑一次当前状态基线（默认参数即可），后续改进才有量化依据',
     }
   if (evoPendingSuggestions.value > 0)
     return {
@@ -1117,7 +659,8 @@ const evoRecommended = computed<{ idx: number; hint: string }>(() => {
 function goEvoStep(idx: number) {
   const s = evoSteps[idx]
   if (!s) return
-  if (s.tab) activeTab.value = s.tab
+  if (s.view) store.requestNav(s.view)
+  else if (s.tab) activeTab.value = s.tab
   else store.requestNav('workspace')
 }
 
@@ -1125,23 +668,10 @@ function goEvoStep(idx: number) {
 
 const asStr = (v: string | number): string => String(v)
 
-const BENCHMARK_OPTIONS = BENCHMARKS.map((b) => ({ value: b.id, label: b.name }))
 const LANG_OPTIONS = [
   { value: 'zh', label: 'zh' },
   { value: 'en', label: 'en' },
 ]
-const MODE_OPTIONS: { value: 'capability' | 'funnel'; label: string }[] = [
-  { value: 'capability', label: '能力（强制 LLM）' },
-  { value: 'funnel', label: '漏斗（自然级联）' },
-]
-const armSelectOptions = computed(() => armOptions.value.map((a) => ({ value: a.id, label: a.name })))
-const splitOptions = computed(() => [
-  { value: '', label: '全部' },
-  ...currentBm.value.splits.map((s) => ({ value: s, label: s })),
-])
-const compareOptions = computed(() =>
-  reports.value.map((r) => ({ value: r.id, label: `${r.arm} · F${r.f_beta?.toFixed(3) ?? '—'}` })),
-)
 const sugStatusOptions = computed(() => [
   { value: '', label: '全部' },
   ...Object.entries(SUG_STATUS_NAMES).map(([value, label]) => ({ value, label })),
@@ -1155,13 +685,6 @@ const contribGroupOptions = computed(() => [
   ...contribGroups.value.map((g) => ({ value: g.key, label: groupLabel(g) })),
 ])
 
-function setSplit(v: string | number) {
-  form.value.split = v === '' ? null : String(v)
-}
-function setSubset(e: Event) {
-  const v = (e.target as HTMLInputElement).value
-  form.value.subset = v === '' ? null : Number(v)
-}
 function setPoolText(e: Event) {
   poolCleanSentences.value = (e.target as HTMLTextAreaElement).value
 }
@@ -1177,12 +700,6 @@ function onJobFilter(v: string | number) {
   void loadTrainJobs()
 }
 
-function jobStatusTone(status: string): LTone {
-  return status === 'done' ? 'ok' : status === 'error' ? 'danger' : 'warn'
-}
-function jobStatusLabel(status: string): string {
-  return status === 'done' ? '完成' : status === 'error' ? '失败' : status === 'running' ? '运行中' : '排队中'
-}
 function trainStatusTone(status: string): LTone {
   return status === 'failed' ? 'danger' : status === 'completed' ? 'ok' : 'warn'
 }
@@ -1205,46 +722,6 @@ function resHint(row: TrainingJobRow): string {
 }
 
 // ─────────────────────── LTable 列定义 ───────────────────────
-
-type LayerView = { name: string } & EvalLayerStats
-
-type EvalFunnelStep = EvalReport['funnel']['cumulative'][number]
-
-const layerCols: LColumn<LayerView>[] = [
-  { key: 'name', label: '层', width: '110px' },
-  { key: 'n_pred', label: '预测', width: '70px', align: 'right' },
-  { key: 'tp_strict', label: 'TP 严格', width: '80px', align: 'right' },
-  { key: 'p_strict', label: 'P', width: '70px', align: 'right' },
-  { key: 'r_strict', label: 'R', width: '70px', align: 'right' },
-  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
-  { key: 'recall_share', label: '召回份额', width: '90px', align: 'right' },
-  { key: 'fp_overlap', label: 'FP 重叠', width: '80px', align: 'right' },
-  { key: 'gate', label: '门控 F1', width: '80px', align: 'right' },
-]
-
-const funnelCumCols: LColumn<EvalFunnelStep>[] = [
-  { key: 'prefix', label: '级联前缀' },
-  { key: 'resolved', label: '解决 gold 编辑', width: '140px', align: 'right' },
-  { key: 'rate', label: '累计解决率', width: '120px', align: 'right' },
-]
-
-const reportCols: LColumn<EvalReportSummary>[] = [
-  { key: 'id', label: '报告', width: '30%' },
-  { key: 'arm', label: '臂', width: '90px' },
-  { key: 'mode', label: '模式', width: '100px' },
-  { key: 'n_sentences', label: '句数', width: '70px', align: 'right' },
-  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
-  { key: 'p_strict', label: 'P', width: '70px', align: 'right' },
-  { key: 'r_strict', label: 'R', width: '70px', align: 'right' },
-  { key: 'llm_reach', label: 'LLM 触达', width: '90px', align: 'right' },
-]
-
-const diffCols: LColumn<{ label: string; a: number; b: number; delta: number }>[] = [
-  { key: 'label', label: '指标' },
-  { key: 'a', label: 'A', align: 'right' },
-  { key: 'b', label: 'B', align: 'right' },
-  { key: 'delta', label: 'Δ（B−A）', width: '120px', align: 'right' },
-]
 
 const statCols: LColumn<ReflectionStat>[] = [
   { key: 'source', label: '层', width: '110px' },
@@ -1283,13 +760,6 @@ const reflectReportCols: LColumn<ReflectionReportSummary>[] = [
   { key: 'n_suggestions', label: '建议数', width: '80px', align: 'right' },
 ]
 
-const offlineCols: LColumn<OfflineRunRow>[] = [
-  { key: 'orun_id', label: '任务包' },
-  { key: 'n_samples', label: '句数', width: '70px', align: 'right' },
-  { key: 'exported_at', label: '导出时间', width: '160px' },
-  { key: 'vendors', label: '已回收厂商（提案/降级/无署名）' },
-  { key: 'ops', label: '操作', width: '120px' },
-]
 const trainJobCols: LColumn<TrainingJobRow>[] = [
   { key: 'kind', label: '作业', width: '130px' },
   { key: 'lang', label: '语言', width: '70px' },
@@ -1320,10 +790,6 @@ const roundActionCols: LColumn<RoundReportAction>[] = [
   { key: 'target', label: '目标', width: '140px' },
   { key: 'summary', label: '结果摘要', width: '50%' },
 ]
-
-function fmtNum(v: number | null | undefined, digits = 3): string {
-  return v == null ? '—' : v.toFixed(digits)
-}
 </script>
 
 <template>
@@ -1349,358 +815,6 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
     </div>
     <LSegmented v-model="activeTab" :options="TAB_OPTIONS" class="evo-tabs" />
     <div class="evo-body">
-      <!-- ═══════════════ 测评（P0） ═══════════════ -->
-      <div v-if="activeTab === 'eval'">
-        <div class="eval-grid">
-          <LSection title="发起评测" desc="检测 → 反思 → 训练 → 测试 闭环的「测试」环节">
-            <div class="field">
-              <label class="field-label">基准</label>
-              <LSelect
-                class="field-select"
-                :model-value="form.benchmark"
-                :options="BENCHMARK_OPTIONS"
-                @update:model-value="form.benchmark = asStr($event)"
-              />
-            </div>
-            <div v-if="currentBm.splits.length > 1" class="field">
-              <label class="field-label">子集</label>
-              <LSelect
-                class="field-select"
-                :model-value="form.split ?? ''"
-                :options="splitOptions"
-                @update:model-value="setSplit"
-              />
-            </div>
-            <div class="field">
-              <label class="field-label">句数（空 = 全量）</label>
-              <input
-                class="l-input field-select"
-                type="number"
-                min="0"
-                max="100000"
-                step="100"
-                placeholder="全量"
-                :value="form.subset ?? ''"
-                @input="setSubset"
-              />
-            </div>
-            <div class="eval-actions">
-              <LButton
-                variant="primary"
-                :loading="running"
-                :disabled="providerSel.length > 0 && !providerApproved"
-                :title="
-                  providerSel.length > 0 && !providerApproved
-                    ? '含外部端点臂：需先勾选实调授权'
-                    : undefined
-                "
-                @click="startRun"
-              >
-                {{ running ? '评测中…' : '开始评测' }}
-              </LButton>
-              <LButton
-                :disabled="running"
-                title="以默认参数跑一次并覆盖当前表单：MuCGEC dev · 当前设置 · 漏斗模式（自然级联）· 200 句（首次使用推荐）"
-                @click="startDefaultRun"
-              >
-                一键默认评测
-              </LButton>
-            </div>
-            <LButton variant="ghost" size="sm" @click="evalAdvanced = !evalAdvanced">
-              {{ evalAdvanced ? '收起高级选项' : '展开高级选项（臂 / 冒烟策略 / 端点臂 / 模式 / 消融 / 缓存）' }}
-            </LButton>
-            <div v-if="evalAdvanced" class="eval-advanced">
-              <div class="field">
-                <label class="field-label">纠错模型臂</label>
-                <LSelect
-                  class="field-select"
-                  :model-value="form.arm ?? ''"
-                  :options="armSelectOptions"
-                  @update:model-value="form.arm = asStr($event)"
-                />
-              </div>
-              <div class="field">
-                <span class="field-label">冒烟策略（同批次锁定；改策略 = 新批次）</span>
-                <LSegmented
-                  v-model="smokePolicy"
-                  :options="SMOKE_POLICY_OPTIONS"
-                  :disabled="running"
-                />
-              </div>
-              <div class="field">
-                <span class="field-label">外部端点臂（provider；多选 = 同批多臂串行）</span>
-                <p v-if="!providers.length" class="hint">暂无外部端点（可在「端点管理」添加）</p>
-                <div v-else class="field-row" style="flex-wrap: wrap; gap: 6px">
-                  <LCheckbox
-                    v-for="ep in providers"
-                    :key="ep.id"
-                    :model-value="providerSel.includes(ep.arm_name)"
-                    :disabled="!ep.enabled || running"
-                    :label="ep.enabled ? ep.arm_name : `${ep.arm_name}（已下线）`"
-                    @update:model-value="toggleProviderArm(ep.arm_name, Boolean($event))"
-                  />
-                </div>
-                <p v-if="providerReuseHint" class="hint">{{ providerReuseHint }}</p>
-              </div>
-              <div class="field">
-                <span class="field-label">模式</span>
-                <LSegmented
-                  :model-value="form.mode ?? 'funnel'"
-                  :options="MODE_OPTIONS"
-                  @update:model-value="form.mode = $event"
-                />
-              </div>
-              <div class="field">
-                <span class="field-label">消融（临时关闭某层，测边际贡献）</span>
-                <div class="field-row">
-                  <LCheckbox v-model="ablDecision" label="关闭决策层" />
-                  <LCheckbox v-model="ablL3" label="关闭 L3 层" />
-                  <LCheckbox v-model="ablKnowledge" label="关闭知识层" />
-                </div>
-              </div>
-              <div class="field-row">
-                <LCheckbox
-                  :model-value="form.fresh === true"
-                  label="忽略缓存重跑（fresh）"
-                  @update:model-value="form.fresh = Boolean($event)"
-                />
-              </div>
-              <div v-if="providerSel.length" class="field-row">
-                <LCheckbox
-                  :model-value="providerApproved"
-                  label="授权：本批实调外部端点（外部服务，按量计费）"
-                  :disabled="providerApproved || running"
-                  @update:model-value="providerApproved = Boolean($event)"
-                />
-                <LTag v-if="providerApproved" tone="ok">已批准</LTag>
-              </div>
-            </div>
-          </LSection>
-          <LSection v-if="job" title="任务进度">
-            <template #actions>
-              <LTag :tone="jobStatusTone(job.status)">{{ jobStatusLabel(job.status) }}</LTag>
-            </template>
-            <LProgress
-              :value="job.progress.total ? job.progress.done / job.progress.total : 0"
-            />
-            <p class="job-meta">
-              {{ job.progress.done }} / {{ job.progress.total }} 句
-              <template v-if="job.progress.phase">
-                · {{ job.progress.phase === 'smoke' ? '冒烟阶段' : '全量阶段' }}
-              </template>
-              <template v-if="job.config">
-                · 臂 {{ job.config.provider?.arm_name ?? job.config.llm_model_id }}
-                <template v-if="job.config.provider">
-                  · 指纹 {{ job.config.provider.fingerprint }}
-                </template>
-                · decision={{ job.config.decision_enabled }} l3={{ job.config.l3_enabled }}
-              </template>
-            </p>
-            <p v-if="job.error" class="job-err">{{ job.error }}</p>
-            <p v-if="job.warnings?.length" class="job-err">{{ job.warnings.join('；') }}</p>
-          </LSection>
-        </div>
-
-        <LSection
-          v-if="report"
-          :title="`报告：${report.benchmark}${report.split ? ` / ${report.split}` : ''} · 臂 ${report.arm} · ${report.mode}`"
-          :desc="reportDesc"
-        >
-          <template #actions>
-            <LTag v-if="report.ablation">
-              消融 {{ Object.entries(report.ablation).filter(([, v]) => v === false).map(([k]) => k).join('+') }}
-            </LTag>
-            <LTag v-if="report.dataset?.provider_contamination === 'possible'" tone="warn">
-              污染不可排除
-            </LTag>
-            <LTag v-if="report.provider_gaps?.count" tone="warn">缺口 {{ report.provider_gaps.count }} 句</LTag>
-            <LTag v-if="report.smoke_only">仅冒烟</LTag>
-          </template>
-
-          <div class="overall-row">
-            <div class="metric"><span class="k">F{{ report.beta }}（严格）</span><span class="v">{{ report.overall.f_beta?.toFixed(3) }}</span></div>
-            <div class="metric"><span class="k">P（严格）</span><span class="v">{{ report.overall.p_strict?.toFixed(3) }}</span></div>
-            <div class="metric"><span class="k">R（严格）</span><span class="v">{{ report.overall.r_strict?.toFixed(3) }}</span></div>
-            <div class="metric"><span class="k">R（重叠）</span><span class="v">{{ report.overall.r_overlap?.toFixed(3) }}</span></div>
-            <div class="metric"><span class="k">FP（重叠）</span><span class="v">{{ report.overall.fp_overlap }}</span></div>
-            <div class="metric"><span class="k">句级门控 F1</span><span class="v">{{ report.overall.gate.f1?.toFixed(3) }}</span></div>
-            <div v-if="report.funnel" class="metric"><span class="k">LLM 触达</span><span class="v">{{ pct(report.funnel.llm_reach) }}</span></div>
-            <div v-if="report.funnel?.llm_calls != null" class="metric"><span class="k">LLM 调用</span><span class="v">{{ report.funnel.llm_calls }} 次（{{ report.funnel.llm_calls_per_100 }} / 百句）</span></div>
-            <div v-if="report.provider?.latency_ms_p95 != null" class="metric"><span class="k">端点 p95</span><span class="v">{{ report.provider.latency_ms_p95 }}ms</span></div>
-          </div>
-
-          <h4 class="sec-t">层级归因（级联序；召回份额 = 该层「最先解决」的 gold 编辑占比）</h4>
-          <LTable :columns="layerCols" :rows="layerRows" row-key="name" compact>
-            <template #col-p_strict="{ row }">{{ fmtNum(row.p_strict) }}</template>
-            <template #col-r_strict="{ row }">{{ fmtNum(row.r_strict) }}</template>
-            <template #col-f_beta="{ row }"><b>{{ fmtNum(row.f_beta) }}</b></template>
-            <template #col-recall_share="{ row }">{{ pct(row.recall_share) }}</template>
-            <template #col-gate="{ row }">{{ fmtNum(row.gate.f1) }}</template>
-          </LTable>
-
-          <template v-if="report.funnel && report.funnel.cumulative.length">
-            <h4 class="sec-t">漏斗（级联前缀累计解决率；LLM 触达率 {{ pct(report.funnel.llm_reach) }}，平均 {{ report.funnel.avg_llm_ms }}ms）</h4>
-            <LTable :columns="funnelCumCols" :rows="report.funnel.cumulative" compact>
-              <template #col-rate="{ row }">{{ pct(row.rate) }}</template>
-            </LTable>
-          </template>
-        </LSection>
-        <LSection title="历史报告" desc="选两份做 A/B diff">
-          <p v-if="reportsLoading" class="hint">加载中…</p>
-          <LTable v-else :columns="reportCols" :rows="reports" row-key="id" compact>
-            <template #col-id="{ row }">
-              <LButton variant="ghost" size="sm" @click="loadReport(row.id)">{{ row.id }}</LButton>
-            </template>
-            <template #col-f_beta="{ row }">{{ row.f_beta?.toFixed(3) ?? '—' }}</template>
-            <template #col-p_strict="{ row }">{{ row.p_strict?.toFixed(3) ?? '—' }}</template>
-            <template #col-r_strict="{ row }">{{ row.r_strict?.toFixed(3) ?? '—' }}</template>
-            <template #col-llm_reach="{ row }">{{ pct(row.llm_reach) }}</template>
-          </LTable>
-          <div class="compare-row">
-            <LSelect
-              class="compare-select"
-              :model-value="compareA"
-              :options="compareOptions"
-              @update:model-value="compareA = asStr($event)"
-            />
-            <LSelect
-              class="compare-select"
-              :model-value="compareB"
-              :options="compareOptions"
-              @update:model-value="compareB = asStr($event)"
-            />
-            <LButton size="sm" :disabled="!compareA || !compareB" @click="loadCompare">对比</LButton>
-            <LButton
-              size="sm"
-              :loading="matrixLoading"
-              title="当前基准、同 gold 指纹（E5 门）下每臂最新报告并排；provider 臂附增量召回/增量 FP/一致率/p95"
-              @click="runProviderMatrix"
-            >
-              provider 矩阵（C03）
-            </LButton>
-          </div>
-          <template v-if="matrixEntries.length">
-            <h4 class="sec-t">provider 矩阵（增量列基于 current 基线的严格键侧文件；无侧文件时列为—）</h4>
-            <LTable :columns="matrixCols" :rows="matrixEntries" row-key="id" compact>
-              <template #col-f_beta="{ row }">{{ fmtNum(row.f_beta) }}</template>
-              <template #col-incremental_recall="{ row }">{{
-                row.baseline ? '—' : row.incremental_recall == null ? '—' : pct(row.incremental_recall)
-              }}</template>
-              <template #col-incremental_fp="{ row }">{{
-                row.baseline || row.incremental_fp == null ? '—' : row.incremental_fp
-              }}</template>
-              <template #col-latency_ms_p95="{ row }">{{
-                row.latency_ms_p95 == null ? '—' : `${row.latency_ms_p95}ms`
-              }}</template>
-              <template #col-consistency="{ row }">{{
-                row.baseline || row.consistency == null ? '—' : pct(row.consistency)
-              }}</template>
-              <template #col-note="{ row }">
-                <LTag v-if="row.baseline" tone="accent">基线</LTag>
-                <LTag v-if="row.contamination === 'possible'" tone="warn">污染不可排除</LTag>
-                <LTag v-if="row.smoke_only">仅冒烟</LTag>
-              </template>
-            </LTable>
-          </template>
-          <template v-if="reportA && reportB">
-            <h4 class="sec-t">A/B diff（{{ reportA.arm }} vs {{ reportB.arm }}）</h4>
-            <LTable :columns="diffCols" :rows="diffRows" compact>
-              <template #col-a="{ row }">{{ row.a.toFixed(3) }}</template>
-              <template #col-b="{ row }">{{ row.b.toFixed(3) }}</template>
-              <template #col-delta="{ row }">
-                <b :class="row.delta >= 0 ? 'delta-up' : 'delta-down'">{{ row.delta >= 0 ? '+' : '' }}{{ row.delta.toFixed(3) }}</b>
-              </template>
-            </LTable>
-          </template>
-        </LSection>
-
-        <LSection
-          title="离线臂（文件臂）：无 API 厂商回收"
-          desc="导出任务包（task.docx）分发厂商 → Word 修订/批注回传 → 此处上传解析 → file:<vendor> 臂打分（零实调，docs/EVAL_PROVIDERS.md §9）"
-        >
-          <template #actions>
-            <LButton size="sm" :loading="offlineBusy" title="用上方表单的基准/子集导出 gold 任务包；同批不改，已回收过重导需勾选下方「重发=新批」">
-              导出任务包（当前基准）
-            </LButton>
-          </template>
-          <div class="field-row" style="flex-wrap: wrap; gap: 10px; align-items: center">
-            <LInput
-              v-model="offlineVendor"
-              placeholder="回收厂商名（批注署名归因用，缺省 vendor）"
-              style="max-width: 260px"
-            />
-            <LCheckbox
-              :model-value="offlineConfirm"
-              label="重发=新批（绕过已跑过提醒）"
-              @update:model-value="offlineConfirm = Boolean($event)"
-            />
-            <LCheckbox
-              :model-value="offlineForce"
-              label="force（gold 已发新版仍强行回收）"
-              @update:model-value="offlineForce = Boolean($event)"
-            />
-          </div>
-          <p v-if="offlineLast" class="hint">
-            上次回收：{{ offlineLast.vendor }} · 提案 {{ offlineLast.n_proposals }} ·
-            降级 {{ offlineLast.downgraded }} · 无署名 {{ offlineLast.unattributed }} ·
-            锚点窗口 {{ offlineLast.windows }} · 臂 {{ offlineLast.arm }}
-          </p>
-          <LTable
-            v-if="offlineRunList.length"
-            :columns="offlineCols"
-            :rows="offlineRunList"
-            row-key="orun_id"
-            compact
-          >
-            <template #col-orun_id="{ row }">
-              <code>{{ row.orun_id }}</code>
-              <p class="hint">
-                {{ row.benchmark }}{{ row.split ? ` / ${row.split}` : '' }} ·
-                digest {{ digest8(row.digest) }}
-              </p>
-            </template>
-            <template #col-vendors="{ row }">
-              <div
-                v-for="(v, name) in row.vendors"
-                :key="name"
-                class="field-row"
-                style="gap: 8px; flex-wrap: wrap"
-              >
-                <LTag>file:{{ name }}</LTag>
-                <span class="hint">
-                  提案 {{ v.n_proposals }} · 降级 {{ v.downgraded }} · 无署名 {{ v.unattributed }}
-                </span>
-                <LButton size="sm" :disabled="running" @click="runOfflineArm(row, String(name))">
-                  跑 file:{{ name }}
-                </LButton>
-              </div>
-              <p v-if="!Object.keys(row.vendors).length" class="hint">待回收（右侧选 .docx）</p>
-            </template>
-            <template #col-ops="{ row }">
-              <LButton
-                size="sm"
-                :loading="offlineIngestBusy"
-                title="选厂商回传的批注版/修订版 .docx（base64 JSON 上传，原样封存 + 解析落臂缓存）"
-                @click="pickOfflineArtifact(row.orun_id)"
-              >
-                回收 .docx
-              </LButton>
-            </template>
-          </LTable>
-          <LEmpty
-            v-else
-            text="尚无离线任务包"
-            hint="选基准后点右上「导出任务包」，把 task.docx 交给厂商（Word 修订/批注交付），再在此回收"
-          />
-          <input
-            ref="offlineFileEl"
-            type="file"
-            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            style="display: none"
-            @change="onOfflineArtifactPicked"
-          />
-        </LSection>
-      </div>
 
       <div v-if="activeTab === 'reflect'">
         <LSection title="反思报告" desc="反馈聚合（采纳 / 放弃）+ 测评证据 → 发现 + 建议队列">
@@ -2216,9 +1330,6 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
   white-space: nowrap;
 }
 .evo-tabs { margin-bottom: var(--space-3); }
-/* 测评表单：主操作行 + 高级选项折叠区（T2-2） */
-.eval-actions { display: flex; gap: var(--space-2); margin: var(--space-1) 0; }
-.eval-advanced { margin-top: var(--space-2); }
 /* 表单字段布局 */
 .field { margin-bottom: var(--space-3); }
 .field-label {
@@ -2230,11 +1341,6 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
 .field-select { width: 100%; }
 .field-select-narrow { width: 120px; }
 .field-select-wide { max-width: 420px; }
-.field-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
 .field-inline {
   display: inline-flex;
   align-items: center;
@@ -2267,38 +1373,11 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
   font-size: var(--fs-sm);
   color: var(--muted);
 }
-.job-meta {
-  margin: var(--space-2) 0 0;
-  font-size: var(--fs-ui);
-}
 .job-err {
   color: var(--danger);
   font-size: var(--fs-ui);
   margin: var(--space-1) 0 0;
   word-break: break-all;
-}
-.overall-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-ctl);
-  min-width: 90px;
-}
-.metric .k {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.metric .v {
-  font-size: var(--fs-xl);
-  font-weight: 700;
 }
 .sec-t {
   margin: var(--space-4) 0 var(--space-2);
@@ -2310,7 +1389,6 @@ function fmtNum(v: number | null | undefined, digits = 3): string {
   gap: var(--space-3);
   margin-top: var(--space-3);
 }
-.compare-select { width: 240px; }
 .delta-up { color: var(--ok); }
 .delta-down { color: var(--danger); }
 .findings {

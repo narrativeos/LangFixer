@@ -3,7 +3,7 @@
  *
  * - learning     学习扩展：练习与复习、学习者画像入口
  * - proofreading 编校扩展：载体审校工作区、正误表导出
- * - ops          平台运营扩展：规则管理 / 知识维护 / 进化中心 / 高级设置
+ * - ops          平台运营扩展：规则管理 / 知识维护 / 进化中心 / 测评中心 / 高级设置
  *
  * 能力位是**本地偏好**（localStorage），不是身份认证：
  * ops 位在 web 形态的解锁需 `POST /gec/ops/unlock` token 验证，
@@ -81,6 +81,7 @@ export type AppView =
   | 'knowledge'
   | 'access'
   | 'evolution'
+  | 'eval'
   | 'layers'
   | 'patrol'
   | 'settings'
@@ -89,7 +90,8 @@ export type AppView =
 export function viewCapKey(v: AppView): keyof Caps | null {
   if (v === 'learning') return 'learning'
   if (v === 'media') return 'proofreading'
-  if (v === 'rules' || v === 'knowledge' || v === 'evolution' || v === 'patrol') return 'ops'
+  if (v === 'rules' || v === 'knowledge' || v === 'evolution' || v === 'eval' || v === 'patrol')
+    return 'ops'
   // layers（各层贡献度报告）是只读质量透明面：评审密钥可达，故属核心视图
   return null
 }

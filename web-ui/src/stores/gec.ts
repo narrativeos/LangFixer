@@ -177,11 +177,12 @@ export const useGecStore = defineStore('gec', {
     /** 检测历史自动刷新：detect / detectLlm / analyze 成功后递增（HistoryPanel 监听此值） */
     historyNonce: 0,
     /** 反思流程导航请求：「到规则面板查看 / 重训练」建议触发（App.vue 监听并切换视图） */
-    navView: null as 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'access' | null,
+    navView: null as 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'eval' | 'access' | null,
     navNonce: 0,
-    /** 进化中心 tab 级导航：反思「执行建议」成功后跳到「训练」tab 查看作业结果
-     *  （App.vue 不感知；EvolutionCenter 监听 navTabNonce 切换 activeTab） */
-    navTab: null as 'eval' | 'reflect' | 'train' | 'contribution' | null,
+    /** 进化中心 tab 级导航：反思「执行建议」成功后跳到「训练」tab 查看作业结果；
+     *  测评中心「厂商评测」→ 进化中心「端点管理」也走这里
+     *  （App.vue 不感知；EvolutionCenter 监听 navTabNonce 切换 activeTab，消费后清空） */
+    navTab: null as 'reflect' | 'train' | 'contribution' | 'providers' | null,
     navTabNonce: 0,
     /** 本次检测各阶段计时（detect / detectLlm / analyze 成功后保存；
      *  ResultsPanel 据此渲染「本次管线」摘要：哪些层实际跑了 / 各层耗时） */
@@ -786,7 +787,7 @@ export const useGecStore = defineStore('gec', {
         /* 徽章取数失败不影响主流程 */
       }
     },
-    requestNav(view: 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'access', anchor?: string) {
+    requestNav(view: 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'eval' | 'access', anchor?: string) {
       this.navView = view
       this.settingsAnchor = anchor ?? ''
       this.navNonce += 1
@@ -796,8 +797,8 @@ export const useGecStore = defineStore('gec', {
       this.caps = { ...this.caps, [key]: value }
       saveCaps(this.caps)
     },
-    /** 进化中心 tab 级导航：请求切换到指定 tab（测评 / 反思 / 训练 / 贡献与轮次） */
-    requestNavTab(tab: 'eval' | 'reflect' | 'train' | 'contribution') {
+    /** 进化中心 tab 级导航：请求切换到指定 tab（反思 / 训练 / 贡献与轮次 / 端点管理） */
+    requestNavTab(tab: 'reflect' | 'train' | 'contribution' | 'providers') {
       this.navTab = tab
       this.navTabNonce += 1
     },

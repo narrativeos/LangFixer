@@ -46,8 +46,8 @@ describe('view gating', () => {
     expect(viewAllowed('media', { ...caps, proofreading: true })).toBe(true)
   })
 
-  it('规则 / 知识 / 进化依赖 ops', () => {
-    for (const v of ['rules', 'knowledge', 'evolution'] as const) {
+  it('规则 / 知识 / 进化 / 测评依赖 ops', () => {
+    for (const v of ['rules', 'knowledge', 'evolution', 'eval'] as const) {
       expect(viewCapKey(v)).toBe('ops')
       expect(viewAllowed(v, caps)).toBe(false)
       expect(viewAllowed(v, { ...caps, ops: true })).toBe(true)
