@@ -27,6 +27,19 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { errMsg } from '../lib/err'
 import { fmtNum, formatWhen, pct } from '../lib/format'
 import { EVAL_DEFAULTS } from '../lib/eval'
+import {
+  BENCHMARKS,
+  LAYER_ORDER,
+  LAYER_NAMES,
+  armLabel,
+  modeLabel,
+  layerOnFlag,
+  reportLabel,
+  summaryVerdict,
+  digestVerdictOf,
+  reportDigestLines,
+  diffRowsOf,
+} from '../lib/evalDisplay'
 import { useEvalReports } from '../composables/useEvalReports'
 import { useGecStore } from '../stores/gec'
 
@@ -62,21 +75,6 @@ const store = useGecStore()
 
 // ─────────────────────────── 运行表单 ───────────────────────────
 
-const BENCHMARKS = [
-  { id: 'mucgec', name: 'MuCGEC（zh · F0.5）', splits: ['dev'] },
-  { id: 'cscd', name: 'CSCD（zh · F1）', splits: ['cscd', 'sig15', 'med', 'law'] },
-  { id: 'nacgec', name: 'NaCGEC（zh · F0.5）', splits: ['nacgec'] },
-  // CTCDataset 原生（母语者）集：真实流量代理与泛化性；datasets/prepare_ctc.py
-  { id: 'cscdns', name: 'CSCD-NS 原生微博（zh · F1）', splits: ['cscdns'] },
-  { id: 'nlpcc23', name: 'NLPCC2023 task8（zh · F1）', splits: ['nlpcc23'] },
-  { id: 'sig13', name: 'SIGHAN-2013 修订（zh · F1）', splits: ['sig13'] },
-  { id: 'sig14', name: 'SIGHAN-2014 修订（zh · F1）', splits: ['sig14'] },
-  { id: 'cctc', name: 'CCTC 跨句（zh · F0.5）', splits: ['cctc'] },
-  { id: 'midu', name: '蜜度 2022 真实场景（zh · F0.5）', splits: ['midu'] },
-  { id: 'miduf', name: '蜜度 2022 决赛（zh · F0.5）', splits: ['miduf'] },
-  { id: 'ctc21', name: 'CTC2021 校对集（zh · F0.5）', splits: ['ctc21'] },
-  { id: 'jfleg', name: 'JFLEG（en · F0.5）', splits: ['dev', 'test'] },
-]
 /** 公共默认参数见 lib/eval.ts（EVAL_DEFAULTS 单一来源，与进化中心一键贡献测量共用） */
 const form = ref<EvalRunRequest>({ ...EVAL_DEFAULTS, ablation: null, fresh: false })
 const ablDecision = ref(false)
@@ -712,29 +710,11 @@ async function retryService() {
   }
 }
 /** 最近报告速览的结论标签（按 r_strict 粗分，口头参考） */
-function summaryVerdict(
-  r: EvalReportSummary,
-): { tone: 'ok' | 'warn' | 'danger'; text: string } | null {
-  const v = r.r_strict
-  if (v == null) return null
-  if (v >= 0.8) return { tone: 'ok', text: '整体不错' }
-  if (v >= 0.5) return { tone: 'warn', text: '还有提升空间' }
-  return { tone: 'danger', text: '需要重点调优' }
-}
 const latestReport = computed(() => reports.value[0] ?? null)
 const latestVerdict = computed(() => (latestReport.value ? summaryVerdict(latestReport.value) : null))
 
 // ─────────────────────── 层级展示 ───────────────────────
 
-const LAYER_ORDER = ['rule', 'decision', 'knowledge', 'feature', 'statistical', 'llm']
-const LAYER_NAMES: Record<string, string> = {
-  rule: '① 规则',
-  decision: '② 决策',
-  knowledge: '②.5 知识',
-  feature: '③-F L3',
-  statistical: '③-S 统计',
-  llm: '③ LLM',
-}
 
 const layerRows = computed<LayerView[]>(() => {
   if (!report.value) return []
@@ -744,88 +724,15 @@ const layerRows = computed<LayerView[]>(() => {
   }))
 })
 
-// ─────────────────────── 报告白话化（普通用户可读） ───────────────────────
 
-/** 臂人话名：'current' → 当前设置；其余（模型 id / file:<vendor>）原样 */
-function armLabel(arm: string): string {
-  return arm === 'current' ? '当前设置' : arm
-}
-function modeLabel(mode: string): string {
-  return mode === 'funnel' ? '漏斗模式' : mode === 'capability' ? '能力模式' : mode
-}
-/** 层开关人话：缺失/未记录 → 「未记录」，不谎报为关 */
-function layerOnFlag(v?: boolean): string {
-  return v == null ? '未记录' : v ? '开' : '关'
-}
-/** 人话报告标签：基准名/子集 · 句数 · 臂 · 模式——历史列表 / 对比下拉 / 报告标题统一使用 */
-function reportLabel(
-  r: { benchmark: string; split?: string | null; arm: string; mode: string; n_sentences?: number },
-): string {
-  const bm = BENCHMARKS.find((b) => b.id === r.benchmark)
-  const bench = bm ? bm.name.split('（')[0] : r.benchmark
-  const sp = r.split ? ` / ${r.split}` : ''
-  const n = r.n_sentences != null ? ` · ${r.n_sentences} 句` : ''
-  return `${bench}${sp}${n} · ${armLabel(r.arm)} · ${modeLabel(r.mode)}`
-}
+/** 结论标签：阈值逻辑在 lib/evalDisplay（历史列表 summaryVerdict 同一分档） */
+const digestVerdict = computed(() => digestVerdictOf(report.value?.overall.r_strict))
 
-/** 结论标签：按「一字不差改对率」粗分（仅口头参考；正式结论看 Fβ 趋势与 A/B 对比） */
-const digestVerdict = computed(() => {
-  const r = report.value?.overall.r_strict
-  if (r == null) return null
-  if (r >= 0.8) return { tone: 'ok' as const, text: '整体不错' }
-  if (r >= 0.5) return { tone: 'warn' as const, text: '还有提升空间' }
-  return { tone: 'danger' as const, text: '需要重点调优' }
-})
+/** 白话报告解读：三行生成逻辑在 lib/evalDisplay（有行级单测） */
+const reportDigest = computed(() => reportDigestLines(report.value))
 
-/** 白话报告解读：由报告数据生成三行——总体成绩 / LLM 成本 / 层级功劳；只陈事实不发明阈值 */
-const reportDigest = computed<string[]>(() => {
-  const r = report.value
-  if (!r) return []
-  const lines: string[] = []
-  const o = r.overall
-  const bm = BENCHMARKS.find((b) => b.id === r.benchmark)
-  const bench = bm ? bm.name.split('（')[0] : r.benchmark
-  if (o.r_strict != null && o.p_strict != null) {
-    let s = `用「${bench}」考了 ${r.n_sentences} 句，标准答案里共有 ${r.n_gold_edits} 处修改。`
-    s += `系统把其中 ${pct(o.r_strict)} 改到与标准答案一字不差；`
-    s += `系统改出的内容里 ${pct(o.p_strict)} 是真修改`
-    if (o.fp_overlap) s += `，另有 ${o.fp_overlap} 处「标准答案没错却多改了」的误报`
-    lines.push(s + '。')
-  }
-  if (r.funnel) {
-    let s = `成本视角：只有 ${pct(r.funnel.llm_reach)} 的句子最终惊动了大模型`
-    if (r.funnel.llm_calls != null) s += `（共 ${r.funnel.llm_calls} 次调用）`
-    s += '；其余句子靠规则 / 知识层就地解决，几乎零成本。'
-    lines.push(s)
-  }
-  const contribs = LAYER_ORDER.flatMap((k) => {
-    const st = r.layers[k]
-    return st && st.recall_share > 0 ? [{ name: LAYER_NAMES[k] ?? k, share: st.recall_share }] : []
-  })
-    .sort((a, b) => b.share - a.share)
-    .slice(0, 3)
-  if (contribs.length) {
-    lines.push(
-      `功劳分配：${contribs.map((c) => `${c.name} ${pct(c.share)}`).join('、')}——份额 = 该层「最先改对」的修改占比，排前的是主力。`,
-    )
-  }
-  return lines
-})
-
-const diffRows = computed(() => {
-  if (!reportA.value || !reportB.value) return []
-  const a = reportA.value.overall
-  const b = reportB.value.overall
-  const num = (v: unknown) => (typeof v === 'number' ? v : 0)
-  return [
-    { label: 'Fβ（严格）', a: num(a.f_beta), b: num(b.f_beta), delta: num(b.f_beta) - num(a.f_beta) },
-    { label: 'P（严格）', a: num(a.p_strict), b: num(b.p_strict), delta: num(b.p_strict) - num(a.p_strict) },
-    { label: 'R（严格）', a: num(a.r_strict), b: num(b.r_strict), delta: num(b.r_strict) - num(a.r_strict) },
-    { label: 'R（重叠）', a: num(a.r_overlap), b: num(b.r_overlap), delta: num(b.r_overlap) - num(a.r_overlap) },
-    { label: 'FP（重叠）', a: num(a.fp_overlap), b: num(b.fp_overlap), delta: num(b.fp_overlap) - num(a.fp_overlap) },
-    { label: '句级门控 F1', a: num(a.gate?.f1), b: num(b.gate?.f1), delta: num(b.gate?.f1) - num(a.gate?.f1) },
-  ]
-})
+/** A/B 对比差异行：行构造在 lib/evalDisplay */
+const diffRows = computed(() => diffRowsOf(reportA.value, reportB.value))
 
 onMounted(async () => {
   await probeService()
