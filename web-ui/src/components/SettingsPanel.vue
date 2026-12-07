@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, nextTick } from 'vue'
-import type { Ref } from 'vue'
+import { computed, ref, watch, onMounted, nextTick, type Ref } from 'vue'
 import { errMsg } from '../lib/err'
 import { identity } from '../lib/auth'
-import { markOpsUserChoice } from '../lib/caps'
 import { modeLabel } from '../lib/labels'
 import {
   LButton,
@@ -18,22 +16,19 @@ import {
   LTable,
   LTag,
 } from '../ui'
-import { toast } from '../ui/toast'
 import { api, isTauri } from '../api/client'
 import { useGecStore } from '../stores/gec'
-import type { LColumn } from '../ui'
-import type {
-  AppSettings,
-  DepStatus,
-  L3FlywheelStatus,
-  ModelView,
-  ProviderChannelSettings,
-  ProviderEndpointView,
-  SettingsTestResult,
-  SettingsTestTarget,
-} from '../types'
+import type { AppSettings, ModelView } from '../types'
+import { useOpsCaps } from '../composables/useOpsCaps'
+import { useProfile } from '../composables/useProfile'
+import { useProviderChannels } from '../composables/useProviderChannels'
+import { useDepsPanel } from '../composables/useDepsPanel'
+import { useFlywheel } from '../composables/useFlywheel'
+import { useSettingsProbe } from '../composables/useSettingsProbe'
+import { useServiceOverview } from '../composables/useServiceOverview'
 
 const store = useGecStore()
+
 
 // ── 锚点直达（PipelineStatus 点击 → 本卡片滚动定位 + 短暂高亮） ──
 watch(
@@ -56,140 +51,6 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const savedMsg = ref('')
-
-// ── 工作场景与角色（能力位门控，见 lib/caps.ts） ──
-// 核心工作区共享；学习 / 编校 / 运营三个扩展按需开关。
-// ops 在 web 形态解锁需 token 验证（POST /gec/ops/unlock，服务端防线是 token 鉴权端点）；
-// 桌面端本地单用户直接解锁。
-const showOpsToken = ref(false)
-const opsToken = ref('')
-const opsUnlocking = ref(false)
-const opsUnlockError = ref('')
-const showOpsKey = ref(false)
-
-function onCapToggle(key: 'learning' | 'proofreading' | 'ops', value: boolean) {
-  if (key !== 'ops') {
-    store.setCap(key, value)
-    return
-  }
-  // 用户拨过开关即记录意图，后续不再自动置位
-  markOpsUserChoice()
-  if (!value) {
-    store.setCap('ops', false)
-    showOpsToken.value = false
-    return
-  }
-  // 桌面端本地单用户直接置位；web 形态超管写端点已受服务端鉴权，同样免 token 过场
-  if (isTauri || identity.value.admin) {
-    store.setCap('ops', true)
-    return
-  }
-  // web 形态非超管：先展示内联 token 验证表单，验证通过才真正开启
-  showOpsToken.value = true
-}
-
-async function unlockOps() {
-  opsUnlocking.value = true
-  opsUnlockError.value = ''
-  try {
-    await api.opsUnlock(opsToken.value || undefined)
-    store.setCap('ops', true)
-    showOpsToken.value = false
-    opsToken.value = ''
-    toast('已解锁平台运营功能', 'ok')
-  } catch (e) {
-    opsUnlockError.value = errMsg(e)
-  } finally {
-    opsUnlocking.value = false
-  }
-}
-
-// ── 我的档案（学习者画像：母语 + 自评 CEFR → 注入 LLM 讲解 prompt / 缺省档位） ──
-const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
-const NATIVE_OPTIONS = ['中文', 'English', '日本語', '한국어', 'français', 'español', 'Deutsch']
-const profileNative = ref('')
-const profileCefr = ref('')
-const profileSaving = ref(false)
-const profileError = ref('')
-
-const cefrOptions = [
-  { value: '', label: '未评估（讲解默认从最基础的档位开始）' },
-  ...CEFR_LEVELS.map((c) => ({ value: c, label: c })),
-]
-
-/** 画像挂在会话上：无会话 ID 时本地生成（PUT profile / get_session 两端都会自动建档） */
-function ensureSessionId(): string {
-  return store.ensureSessionId()
-}
-
-async function loadProfile() {
-  if (!store.sessionId) return
-  try {
-    const rec = await api.getSession(store.sessionId, store.lang)
-    profileNative.value = rec.meta.native_language ?? ''
-    profileCefr.value = rec.meta.cefr ?? ''
-  } catch {
-    // REST 形态会话不存在（404）：按空档案处理，保存时自动建档
-  }
-}
-void loadProfile()
-
-// ── 删除当前会话（C4）：级联移除会话与错题；复习进度（全局记忆）保留 ──
-// 弹窗配额只留给 发布 / 删资源包 / 回滚：这里用行内两步确认。
-const sessionDeleting = ref(false)
-const pendingDeleteCount = ref<number | null>(null)
-
-async function askDeleteCurrentSession() {
-  const id = store.sessionId
-  if (!id) return
-  sessionDeleting.value = true
-  try {
-    const mistakes = await api.listSessionMistakes(id)
-    pendingDeleteCount.value = mistakes.length
-  } catch (e) {
-    profileError.value = errMsg(e)
-  } finally {
-    sessionDeleting.value = false
-  }
-}
-
-async function confirmDeleteCurrentSession() {
-  const id = store.sessionId
-  if (!id) return
-  pendingDeleteCount.value = null
-  sessionDeleting.value = true
-  try {
-    await api.deleteSession(id)
-    store.sessionId = ''
-    profileNative.value = ''
-    profileCefr.value = ''
-    toast('当前会话已删除；复习进度已保留', 'ok')
-  } catch (e) {
-    profileError.value = errMsg(e)
-  } finally {
-    sessionDeleting.value = false
-  }
-}
-
-async function saveProfile() {
-  profileSaving.value = true
-  profileError.value = ''
-  try {
-    const id = ensureSessionId()
-    const rec = await api.updateSessionProfile(id, {
-      lang: store.lang,
-      native_language: profileNative.value || undefined,
-      cefr: profileCefr.value || undefined,
-    })
-    profileNative.value = rec.meta.native_language ?? profileNative.value
-    profileCefr.value = rec.meta.cefr ?? profileCefr.value
-    toast('档案已保存：AI 讲解会自动贴合你的水平', 'ok')
-  } catch (e) {
-    profileError.value = errMsg(e)
-  } finally {
-    profileSaving.value = false
-  }
-}
 
 const hanlpEndpoint = ref('')
 /** 离线模式（GEC_OFFLINE）：检测器仅用本地规则，跳过远端 NLP 服务 */
@@ -303,86 +164,60 @@ const l3ThresholdNum = numRef(l3Threshold)
 const decisionTimeoutNum = numRef(decisionTimeout)
 const decisionThresholdNum = numRef(decisionThreshold)
 
-// ── 外部审校渠道（第五批 provider-workflow）：独立设置段，保存走
-// PUT /gec/providers/channel，不搭底部「保存设置」（那是 PUT /gec/settings）；
-// 工作台普通用户可用，以 caps.proofreading 门控，不要求 ops 解锁 ──
-const channelDraft = ref<ProviderChannelSettings | null>(null)
-const channelEndpoints = ref<ProviderEndpointView[]>([])
-const channelSaving = ref(false)
-const channelSavedMsg = ref('')
-const channelError = ref('')
 
-const channelFormOptions: { value: ProviderChannelSettings['form']; label: string }[] = [
-  { value: 'parallel', label: '全文平级（每句都送）' },
-  { value: 'fallback', label: '灰区分流（只送灰区句）' },
-  { value: 'both', label: '两者并存' },
-]
-const channelStrategyOptions: { value: ProviderChannelSettings['strategy']; label: string }[] = [
-  { value: 'suggest', label: '仅建议（独报只入列，不自动替换）' },
-  { value: 'consensus', label: '共识加强（命中已有行只提升共识）' },
-  { value: 'gray_fill', label: '灰区补位（只补灰区句的缺失）' },
-]
-const channelFallbackOptions: { value: ProviderChannelSettings['fallback_mode']; label: string }[] = [
-  { value: 'llm_backfill', label: 'LLM 兜底最后（端点优先进兜底位）' },
-  { value: 'dual', label: '双通道（按采样% LLM ∥ 端点）' },
-  { value: 'provider_first', label: '端点优先（LLM 只补端点不可用）' },
-]
+// ── 独立段（各自一个 composable；加载时机在其内部 onMounted / 建即拉）：
+// 能力位门控 / 学习档案 / 依赖服务 / 外部审校渠道 ──
+const {
+  showOpsToken,
+  opsToken,
+  opsUnlocking,
+  opsUnlockError,
+  showOpsKey,
+  onCapToggle,
+  unlockOps,
+} = useOpsCaps()
+const {
+  profileNative,
+  profileCefr,
+  profileSaving,
+  profileError,
+  cefrOptions,
+  NATIVE_OPTIONS,
+  sessionDeleting,
+  pendingDeleteCount,
+  askDeleteCurrentSession,
+  confirmDeleteCurrentSession,
+  saveProfile,
+  setProfileCefr,
+} = useProfile()
+const {
+  channelDraft,
+  channelEndpoints,
+  channelSaving,
+  channelSavedMsg,
+  channelError,
+  channelFormOptions,
+  channelStrategyOptions,
+  channelFallbackOptions,
+  channelSamplePct,
+  channelPerDoc,
+  channelDailyBudget,
+  toggleChannelEndpoint,
+  saveChannel,
+} = useProviderChannels()
+const {
+  depsBusy,
+  depsMsg,
+  depsAlt,
+  depsRecheck,
+  DEP_STATE_TEXT,
+  DEP_STATE_TONE,
+  DEP_DOT_TONE,
+  recheckDeps,
+  startDep,
+  saveDepEndpoint,
+} = useDepsPanel()
 
-/** 渠道草稿里的数字字段：原生 number 输入永远回 string，同 numRef 包一层 */
-function channelNum(key: 'llm_sample_pct' | 'per_doc_limit' | 'daily_budget') {
-  return computed({
-    get: () => String(channelDraft.value?.[key] ?? 0),
-    set: (v: string) => {
-      const n = Number(v)
-      if (channelDraft.value && v !== '' && Number.isFinite(n)) channelDraft.value[key] = n
-    },
-  })
-}
-const channelSamplePct = channelNum('llm_sample_pct')
-const channelPerDoc = channelNum('per_doc_limit')
-const channelDailyBudget = channelNum('daily_budget')
-
-function toggleChannelEndpoint(id: string, on: boolean) {
-  const d = channelDraft.value
-  if (!d) return
-  d.endpoints = on ? [...new Set([...d.endpoints, id])] : d.endpoints.filter((x) => x !== id)
-}
-
-async function loadChannel() {
-  if (isTauri) return // 渠道执行面只在 Web 形态提供（桌面端不外呼）
-  channelError.value = ''
-  try {
-    channelDraft.value = await api.providersChannelGet()
-  } catch (e) {
-    channelDraft.value = null
-    channelError.value = errMsg(e)
-    return
-  }
-  // 端点清单只用于勾选展示；拉不到不阻断设置（退化为裸 id 列表）
-  try {
-    channelEndpoints.value = (await api.providersList()).endpoints
-  } catch {
-    channelEndpoints.value = []
-  }
-}
-
-async function saveChannel() {
-  const d = channelDraft.value
-  if (!d || channelSaving.value) return
-  channelSaving.value = true
-  channelSavedMsg.value = ''
-  channelError.value = ''
-  try {
-    channelDraft.value = await api.providersChannelSet(d)
-    // 同步工作台懒加载缓存：下一批检测的渠道钩子立即用新设置
-    store.channel.settings = channelDraft.value
-    channelSavedMsg.value = '已保存，下一批检测即生效'
-  } catch (e) {
-    channelError.value = errMsg(e)
-  } finally {
-    channelSaving.value = false
-  }
-}
 
 async function load() {
   loading.value = true
@@ -587,12 +422,26 @@ async function save(): Promise<boolean> {
   }
 }
 
-onMounted(() => {
-  // Web 端 / 桌面端均加载设置：桌面端走 Tauri 命令（设置文件 > 环境变量 > 内置默认）
-  load()
-  void refreshDeps()
-  void loadChannel()
+
+// ── 设置测试 + 服务总览（只读投影 / 探测依赖核心表单：测试前先自动保存，所见即所测）──
+const { TEST_LABELS, testing, testResults, runTest } = useSettingsProbe({
+  isDirty: formIsDirty,
+  save,
 })
+const { serviceColumns, stateTone, serviceOverview } = useServiceOverview({
+  testResults,
+  offlineMode,
+  hanlpEndpoint,
+  decisionEnabled,
+  decisionEndpoint,
+  l3Enabled,
+  l3Endpoint,
+  llmEnabled,
+  embeddingEndpoint,
+  tablesDir,
+  lexiconsDir,
+})
+
 
 // ── 「启用决策层」开关：切换即自动保存（即时生效 + 持久化），状态条 ② 随之同步 ──
 // （zh v2 trackb 门控达标后重新接入产品路径、默认开启，EVOLUTION.md #11.19 补五）
@@ -683,275 +532,19 @@ watch(l3Enabled, async (v, old) => {
   }
 })
 
-// ── 依赖服务（服务端启动自检 + 监督器主动拉起；GET/POST /gec/deps）──
-// 拉不起来的不能静默：逐项展示原因，并提供「拉起服务」/「其他机器地址」两条补救路径
-const depsBusy = ref<Record<string, boolean>>({})
-const depsMsg = ref<Record<string, string>>({})
-const depsAlt = ref<Record<string, string>>({})
-const depsRecheck = ref(false)
 
-const DEP_STATE_TEXT: Record<DepStatus['state'], string> = {
-  ok: '就绪',
-  starting: '拉起中…',
-  failed: '不可用',
-  skipped: '已跳过（资源不足）',
-  off: '未启用 / 未配置',
-  pending: '未探测',
-}
-const DEP_STATE_TONE: Record<DepStatus['state'], 'ok' | 'warn' | 'danger' | 'neutral'> = {
-  ok: 'ok',
-  starting: 'warn',
-  failed: 'danger',
-  skipped: 'warn',
-  off: 'neutral',
-  pending: 'neutral',
-}
-const DEP_DOT_TONE: Record<DepStatus['state'], 'ok' | 'warn' | 'danger' | 'muted'> = {
-  ok: 'ok',
-  starting: 'warn',
-  failed: 'danger',
-  skipped: 'warn',
-  off: 'muted',
-  pending: 'muted',
-}
+// ── L3 训练飞轮（依赖核心表单的「启用特征模型」开关；启停联动在其内部）──
+const { flywheelLang, flywheelStatus, flywheelLoading, retraining, retrainMsg, loadFlywheelStatus, doRetrain } =
+  useFlywheel(l3Enabled)
 
-async function refreshDeps() {
-  await store.loadDeps()
-}
 
-async function recheckDeps() {
-  depsRecheck.value = true
-  try {
-    await api.recheckDeps()
-  } catch (e) {
-    toast(`重新探测失败：${errMsg(e)}`, 'warn')
-  } finally {
-    await refreshDeps()
-    depsRecheck.value = false
-  }
-}
 
-async function startDep(d: DepStatus) {
-  depsBusy.value[d.id] = true
-  depsMsg.value[d.id] = '正在拉起（侧车模型加载可能需要 1–2 分钟）…'
-  try {
-    const item = await api.startDep(d.id)
-    depsMsg.value[d.id] = item.state === 'ok' ? '已就绪' : item.reason || '拉起未完成'
-  } catch (e) {
-    depsMsg.value[d.id] = `拉起失败：${errMsg(e)}`
-  } finally {
-    await refreshDeps()
-    depsBusy.value[d.id] = false
-  }
-}
-
-/** 拉不起来时的另一条路：该服务部署在其他机器 → 保存新地址（设置侧会自动重探） */
-async function saveDepEndpoint(d: DepStatus) {
-  const v = (depsAlt.value[d.id] || '').trim()
-  if (!v) return
-  depsBusy.value[d.id] = true
-  depsMsg.value[d.id] = '地址已保存，正在探测…'
-  try {
-    await api.updateSettings(
-      d.id === 'decision' ? { decision: { endpoint: v } } : { l3: { endpoint: v } },
-    )
-    // 服务端保存后会后台自动重探该项，稍候读快照
-    await new Promise((r) => setTimeout(r, 1500))
-  } catch (e) {
-    depsMsg.value[d.id] = `保存失败：${errMsg(e)}`
-  } finally {
-    await refreshDeps()
-    depsBusy.value[d.id] = false
-  }
-}
-
-// ── L3 训练飞轮（三期闭环）：确认样本积累 → 重训练提醒 → 重训练 → 热切换 ──
-const flywheelLang = ref('zh')
-const flywheelStatus = ref<L3FlywheelStatus | null>(null)
-const flywheelLoading = ref(false)
-const retraining = ref(false)
-const retrainMsg = ref('')
-let retrainTimer: ReturnType<typeof setTimeout> | null = null
-
-/** 加载飞轮状态（feature-model 不可达时降级展示本地样本数） */
-async function loadFlywheelStatus() {
-  if (!l3Enabled.value) {
-    flywheelStatus.value = null
-    return
-  }
-  flywheelLoading.value = true
-  try {
-    flywheelStatus.value = await api.l3Status(flywheelLang.value)
-  } catch {
-    flywheelStatus.value = null
-  } finally {
-    flywheelLoading.value = false
-  }
-}
-
-/** 触发重训练：合并确认样本 → 重训练 → dev 评测 → F1 未退化则热切换 */
-async function doRetrain() {
-  retraining.value = true
-  retrainMsg.value = ''
-  try {
-    const res = await api.l3Retrain(flywheelLang.value)
-    if (res.swapped) {
-      const before = res.before_f1 != null ? res.before_f1.toFixed(3) : '—'
-      const after = res.after_f1 != null ? res.after_f1.toFixed(3) : '—'
-      retrainMsg.value = `模型已重训练并热切换（dev F1 ${before} → ${after}；合并 ${res.samples?.confirmed ?? 0} 条确认样本）`
-      toast(retrainMsg.value, 'ok')
-    } else {
-      retrainMsg.value = `重训练完成但未切换模型：${res.reason ?? '无法评测'}（保留旧模型）`
-      toast(retrainMsg.value, 'warn')
-    }
-    await loadFlywheelStatus()
-  } catch (e) {
-    retrainMsg.value = `重训练失败：${errMsg(e)}`
-    toast(retrainMsg.value, 'danger')
-  } finally {
-    retraining.value = false
-    if (retrainTimer) clearTimeout(retrainTimer)
-    retrainTimer = setTimeout(() => {
-      retrainMsg.value = ''
-    }, 20000)
-  }
-}
-
-// 特征模型启用时自动加载飞轮状态
-watch(l3Enabled, (v) => {
-  if (v) void loadFlywheelStatus()
-})
 onMounted(() => {
-  void loadFlywheelStatus()
+  // Web 端 / 桌面端均加载设置：桌面端走 Tauri 命令（设置文件 > 环境变量 > 内置默认）；
+  // 依赖服务 / 审校渠道 / 训练飞轮的加载已各自在 composable 内 onMounted
+  load()
 })
 
-// ── 设置测试：各项配置的连通性 / 可用性测试（探测本身只读；表单有未保存修改时先自动保存） ──
-
-/** 测试目标 → 展示名称（「测试全部」逐项结果用） */
-const TEST_LABELS: Record<string, string> = {
-  hanlp: '文本处理服务',
-  llm: 'AI 复查',
-  decision: '快速定案',
-  l3: '快速定案',
-  embedding: '知识查询',
-  tables_dir: '决策表目录',
-  lexicons_dir: '词表目录',
-  all: '全部项目',
-}
-
-const testing = ref<Partial<Record<SettingsTestTarget, boolean>>>({})
-const testResults = ref<Partial<Record<SettingsTestTarget, SettingsTestResult>>>({})
-
-// ── 服务总览（T2-3）：每行一个服务（类型 / 当前状态 / 最近测试结论），配置前先看全景 ──
-
-interface OverviewRow {
-  name: string
-  kind: '进程内' | '外部服务' | '本地目录'
-  state: string
-  stateType: 'success' | 'info' | 'warning'
-  test: SettingsTestResult | null
-}
-
-const serviceColumns: LColumn<OverviewRow>[] = [
-  { key: 'name', label: '服务', width: '150px' },
-  { key: 'kind', label: '类型', width: '90px' },
-  { key: 'state', label: '状态', width: '170px' },
-  { key: 'test', label: '最近测试' },
-]
-const stateTone = (t: OverviewRow['stateType']) =>
-  t === 'success' ? ('ok' as const) : t === 'warning' ? ('warn' as const) : ('neutral' as const)
-
-const serviceOverview = computed<OverviewRow[]>(() => {
-  const t = testResults.value
-  const row = (
-    name: string,
-    kind: OverviewRow['kind'],
-    state: string,
-    stateType: OverviewRow['stateType'],
-    target?: SettingsTestTarget,
-  ): OverviewRow => ({ name, kind, state, stateType, test: target ? (t[target] ?? null) : null })
-  return [
-    row('本地检查', '进程内', '始终可用', 'success'),
-    row(
-      '文本处理服务（HanLP）',
-      '外部服务',
-      offlineMode.value ? '离线模式（仅本地）' : hanlpEndpoint.value.trim() ? '已配置' : '未配置',
-      offlineMode.value ? 'info' : hanlpEndpoint.value.trim() ? 'success' : 'warning',
-      'hanlp',
-    ),
-    // 决策模型：zh v2 达标后重新列示（默认开启，#11.19 补五）
-    row(
-      '决策模型',
-      '外部服务',
-      decisionEnabled.value
-        ? decisionEndpoint.value.trim()
-          ? '已启用'
-          : '已启用（未填地址）'
-        : '未启用',
-      decisionEnabled.value ? 'success' : 'info',
-      'decision',
-    ),
-    row(
-      '快速定案（特征模型）',
-      '外部服务',
-      l3Enabled.value
-        ? l3Endpoint.value.trim()
-          ? '已启用'
-          : '已启用（未填地址）'
-        : '未启用',
-      l3Enabled.value ? 'success' : 'info',
-      'l3',
-    ),
-    row('AI 复查（LLM）', '外部服务', llmEnabled.value ? '已配置' : '未配置', llmEnabled.value ? 'success' : 'warning', 'llm'),
-    row(
-      '知识查询（向量检索）',
-      '外部服务',
-      embeddingEndpoint.value.trim() ? '已配置' : '未配置（知识查询停用）',
-      embeddingEndpoint.value.trim() ? 'success' : 'info',
-      'embedding',
-    ),
-    row(
-      '数据目录（表 / 词表）',
-      '本地目录',
-      tablesDir.value.trim() && lexiconsDir.value.trim() ? '已配置' : '未配置',
-      tablesDir.value.trim() && lexiconsDir.value.trim() ? 'success' : 'warning',
-      'tables_dir',
-    ),
-  ]
-})
-
-/** 对指定配置项发起一次真实探测（服务可达 + 响应符合预期）
- *
- *  测试探测的是服务端**已保存**的设置；若表单有未保存修改，
- *  先自动保存再测试（所见即所测），避免「表单已填但测试报未配置」的误解。
- */
-async function runTest(target: SettingsTestTarget) {
-  if (formIsDirty()) {
-    const ok = await save()
-    if (!ok) {
-      testResults.value[target] = {
-        target,
-        ok: false,
-        message: '设置未保存（自动保存失败），未发起测试；请修正错误后重试',
-        latency_ms: 0,
-      }
-      return
-    }
-  }
-  testing.value[target] = true
-  try {
-    testResults.value[target] = await api.testSetting(target)
-  } catch (e) {
-    testResults.value[target] = {
-      target,
-      ok: false,
-      message: `测试请求失败：${errMsg(e)}`,
-      latency_ms: 0,
-    }
-  } finally {
-    testing.value[target] = false
-  }
-}
 
 function setMediaLevel(v: string | number) {
   mediaLevel.value = Number(v)
@@ -962,9 +555,7 @@ function setMediaApplyMode(v: string | number) {
 function setLlmModelId(v: string | number) {
   llmModelId.value = String(v)
 }
-function setProfileCefr(v: string | number) {
-  profileCefr.value = String(v)
-}
+
 </script>
 
 <template>
