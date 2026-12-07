@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, nextTick, type Ref } from 'vue'
 import { errMsg } from '../lib/err'
-import { identity } from '../lib/auth'
 import { modeLabel } from '../lib/labels'
 import {
   LButton,
   LCheckbox,
-  LDot,
   LEmpty,
   LInput,
   LSection,
@@ -26,6 +24,11 @@ import { useDepsPanel } from '../composables/useDepsPanel'
 import { useFlywheel } from '../composables/useFlywheel'
 import { useSettingsProbe } from '../composables/useSettingsProbe'
 import { useServiceOverview } from '../composables/useServiceOverview'
+import SettingsCaps from './settings/SettingsCaps.vue'
+import SettingsProfile from './settings/SettingsProfile.vue'
+import SettingsDeps from './settings/SettingsDeps.vue'
+import SettingsChannels from './settings/SettingsChannels.vue'
+import SettingsFlywheel from './settings/SettingsFlywheel.vue'
 
 const store = useGecStore()
 
@@ -142,10 +145,6 @@ const mediaLevelOptions: { value: number; label: string }[] = [
   { value: 2, label: modeLabel(2) },
   { value: 3, label: modeLabel(3) },
 ]
-const flywheelLangOptions: { value: string; label: string }[] = [
-  { value: 'zh', label: '中文' },
-  { value: 'en', label: '英文' },
-]
 const modelOptions = computed(() => models.value.map((m) => ({ value: m.id, label: m.name })))
 
 /** 数字输入的原生控件值永远是 string：包一层 computed 保持底层 number ref 与保存逻辑不变 */
@@ -165,58 +164,8 @@ const decisionTimeoutNum = numRef(decisionTimeout)
 const decisionThresholdNum = numRef(decisionThreshold)
 
 
-// ── 独立段（各自一个 composable；加载时机在其内部 onMounted / 建即拉）：
-// 能力位门控 / 学习档案 / 依赖服务 / 外部审校渠道 ──
-const {
-  showOpsToken,
-  opsToken,
-  opsUnlocking,
-  opsUnlockError,
-  showOpsKey,
-  onCapToggle,
-  unlockOps,
-} = useOpsCaps()
-const {
-  profileNative,
-  profileCefr,
-  profileSaving,
-  profileError,
-  cefrOptions,
-  NATIVE_OPTIONS,
-  sessionDeleting,
-  pendingDeleteCount,
-  askDeleteCurrentSession,
-  confirmDeleteCurrentSession,
-  saveProfile,
-  setProfileCefr,
-} = useProfile()
-const {
-  channelDraft,
-  channelEndpoints,
-  channelSaving,
-  channelSavedMsg,
-  channelError,
-  channelFormOptions,
-  channelStrategyOptions,
-  channelFallbackOptions,
-  channelSamplePct,
-  channelPerDoc,
-  channelDailyBudget,
-  toggleChannelEndpoint,
-  saveChannel,
-} = useProviderChannels()
-const {
-  depsBusy,
-  depsMsg,
-  depsAlt,
-  depsRecheck,
-  DEP_STATE_TEXT,
-  DEP_STATE_TONE,
-  DEP_DOT_TONE,
-  recheckDeps,
-  startDep,
-  saveDepEndpoint,
-} = useDepsPanel()
+// ── 独立段已下沉为子组件（./settings/，自带 composable 与加载时机）：
+// 能力位 / 学习档案 / 依赖服务 / 外部审校渠道 / 训练飞轮 ──
 
 
 async function load() {
@@ -533,9 +482,6 @@ watch(l3Enabled, async (v, old) => {
 })
 
 
-// ── L3 训练飞轮（依赖核心表单的「启用特征模型」开关；启停联动在其内部）──
-const { flywheelLang, flywheelStatus, flywheelLoading, retraining, retrainMsg, loadFlywheelStatus, doRetrain } =
-  useFlywheel(l3Enabled)
 
 
 
@@ -561,111 +507,10 @@ function setLlmModelId(v: string | number) {
 <template>
   <div class="settings-wrap">
     <!-- 工作场景与角色（能力位）：核心工作区共享，三个扩展按需开启 -->
-    <LSection id="set-caps" class="settings-card" title="工作场景与角色" desc="检测工作区对所有人共享；以下扩展按需开启">
-      <div class="cap-row">
-        <div>
-          <b>语言学习</b>
-          <div class="sub">「练习与复习」入口、学习者档案（按母语与语言水平个性化讲解）</div>
-        </div>
-        <LSwitch :model-value="store.caps.learning" aria-label="语言学习" @update:model-value="(v: boolean) => onCapToggle('learning', v)" />
-      </div>
-      <div class="cap-row">
-        <div>
-          <b>编校工作</b>
-          <div class="sub">载体审校工作区：图片文字提取 → 检测 → 落点画框 → 回写 / 正误表导出</div>
-        </div>
-        <LSwitch :model-value="store.caps.proofreading" aria-label="编校工作" @update:model-value="(v: boolean) => onCapToggle('proofreading', v)" />
-      </div>
-      <div class="cap-row">
-        <div>
-          <b>平台运营</b>
-          <div class="sub">规则管理、知识维护、进化中心，以及检测能力的高级设置（面向平台维护者）</div>
-        </div>
-        <LSwitch :model-value="store.caps.ops" aria-label="平台运营" @update:model-value="(v: boolean) => onCapToggle('ops', v)" />
-      </div>
-      <div v-if="showOpsToken" class="ops-unlock">
-        <input
-          v-model="opsToken"
-          class="l-input"
-          :type="showOpsKey ? 'text' : 'password'"
-          placeholder="运营 token（服务端 GEC_TABLES_UPDATE_TOKEN）"
-        />
-        <LButton variant="ghost" size="sm" @click="showOpsKey = !showOpsKey">{{ showOpsKey ? '隐藏' : '显示' }}</LButton>
-        <LButton variant="primary" :loading="opsUnlocking" @click="unlockOps">验证并解锁</LButton>
-        <span v-if="opsUnlockError" class="apply-err">{{ opsUnlockError }}</span>
-      </div>
-      <!-- 解锁后的账号管理串联：运营 token 与超管密钥是两套凭证，试用账号不在本卡管 -->
-      <div v-if="store.caps.ops && !isTauri && identity.gateway" class="ops-account">
-        <span class="sub">
-          {{
-            identity.admin
-              ? '试用账号管理在「接入」页的密钥分发：每行「建账号」生成登录用户名与一次性临时口令（首登催改），“重置口令”作废旧口令与在途会话。本卡解锁的运营 token 只管规则 / 知识 / 进化等写端点——账号写端点归超管密钥。'
-              : '本卡解锁的运营 token 只管规则 / 知识 / 进化等写端点；试用账号（用户名 + 口令）需用超管密钥登录后，在「接入」页密钥分发每行的「账号」列创建或重置。'
-          }}
-        </span>
-        <LButton size="sm" variant="ghost" @click="store.requestNav('access')">
-          去接入页
-        </LButton>
-      </div>
-      <p class="desc">
-        能力位是本机偏好（仅保存在此设备）。超管身份下平台运营自动开启（写端点本身受服务端鉴权保护）；
-        其余情形 web 形态解锁需 token 验证，未解锁时相关写端点仍受服务端 token 保护。
-      </p>
-    </LSection>
+    <SettingsCaps />
 
     <!-- 我的档案（学习者画像）：母语 + 自评 CEFR → LLM 讲解自动个性化 -->
-    <LSection id="set-profile" class="settings-card" title="我的档案" desc="讲解时会自动考虑你的母语和语言水平：深度与示例自动贴合">
-      <div class="field">
-        <span class="field__label">母语</span>
-        <div class="field__ctl">
-          <input
-            v-model="profileNative"
-            class="l-input w-280"
-            list="set-native-options"
-            placeholder="如：中文（留空 = 不注入）"
-          />
-          <datalist id="set-native-options">
-            <option v-for="n in NATIVE_OPTIONS" :key="n" :value="n" />
-          </datalist>
-        </div>
-      </div>
-      <div class="field">
-        <span class="field__label">语言水平</span>
-        <div class="field__ctl">
-          <LSelect
-            class="w-280"
-            aria-label="语言水平"
-            :model-value="profileCefr"
-            :options="cefrOptions"
-            @update:model-value="setProfileCefr"
-          />
-        </div>
-      </div>
-      <div class="actions">
-        <LButton variant="primary" :loading="profileSaving" @click="saveProfile">保存档案</LButton>
-        <!-- 删除会话：行内两步确认（弹窗配额只留给 发布 / 删资源包 / 回滚） -->
-        <template v-if="pendingDeleteCount === null">
-          <LButton
-            variant="danger"
-            :loading="sessionDeleting"
-            :disabled="!store.sessionId"
-            @click="askDeleteCurrentSession"
-          >
-            删除当前会话
-          </LButton>
-        </template>
-        <span v-else class="confirm-inline">
-          将移除该会话的 {{ pendingDeleteCount }} 条错题；你的复习进度会保留。
-          <LButton variant="danger" size="sm" @click="confirmDeleteCurrentSession">删除会话</LButton>
-          <LButton size="sm" @click="pendingDeleteCount = null">取消</LButton>
-        </span>
-        <span v-if="profileError" class="apply-err">{{ profileError }}</span>
-        <span v-else class="hint">
-          档案挂在当前会话（{{ store.sessionId || '保存时自动生成' }}）；
-          讲解未指定档位时，自动采用档案里的语言水平
-        </span>
-      </div>
-    </LSection>
+    <SettingsProfile />
 
     <!-- 桌面端：进程内运行（默认离线）；下方表单所有项均可修改（即时生效 + 持久化到本地设置文件） -->
     <LSection v-if="isTauri" class="settings-card" title="桌面端运行方式" desc="检测引擎 / 决策表 / 用户档案均在进程内运行（默认离线）">
@@ -702,36 +547,7 @@ function setLlmModelId(v: string | number) {
 
     <!-- 依赖服务（启动自检 + 监督器）：拉不起来的不能静默——逐项展示原因，
          补救两条路：本机可拉起的「拉起服务」；在其他机器部署的填新地址重测 -->
-    <LSection v-if="store.caps.ops && store.deps.length" id="set-deps" class="settings-card"
-      title="依赖服务" desc="服务启动后按资源自动拉起；未能就绪的服务逐项说明原因，等待处理（不会静默缺位）">
-      <template #actions>
-        <LButton variant="ghost" size="sm" :loading="depsRecheck" @click="recheckDeps">全部重新探测</LButton>
-      </template>
-      <div v-for="d in store.deps" :key="d.id" class="dep-row">
-        <div class="dep-row__main">
-          <LDot :tone="DEP_DOT_TONE[d.state]" />
-          <span class="dep-row__label">{{ d.label }}</span>
-          <LTag :tone="DEP_STATE_TONE[d.state]">{{ DEP_STATE_TEXT[d.state] }}</LTag>
-          <LTag v-if="d.auto" tone="accent">自动拉起</LTag>
-          <span class="sub">{{ d.endpoint || '未配置' }}</span>
-        </div>
-        <!-- 决策模型 ok 态也展示探测结果（含门控判据，审计 F7）；其余项 ok 态保持安静 -->
-        <p v-if="(d.reason || d.hint) && (d.state !== 'ok' || d.id === 'decision')" class="hint">{{ d.reason || d.hint }}</p>
-        <p v-if="depsMsg[d.id]" class="sub">{{ depsMsg[d.id] }}</p>
-        <div v-if="d.managed && (d.state === 'failed' || d.state === 'skipped')" class="actions actions--mt">
-          <LButton size="sm" :disabled="depsBusy[d.id]" @click="startDep(d)">拉起服务</LButton>
-          <span class="hint">本机资源不足或上次拉起失败；若这台机器实在放不下，可部署到其他机器后填地址</span>
-        </div>
-        <div v-if="(d.id === 'decision' || d.id === 'l3') && (d.state === 'failed' || d.state === 'skipped')" class="dep-alt">
-          <LInput v-model="depsAlt[d.id]" :placeholder="`该服务部署在其他机器？填地址（如 http://192.168.1.x:${d.id === 'decision' ? '4804' : '4806'}）`" />
-          <LButton size="sm" :disabled="!((depsAlt[d.id] || '').trim()) || depsBusy[d.id]" @click="saveDepEndpoint(d)">保存其他地址并重测</LButton>
-        </div>
-      </div>
-      <div class="hint">
-        状态来自服务端监督器快照；拉起失败或资源不足时会保留原因供排查（日志见服务端 log/supervisor/）。
-        如果某个服务你计划部署在其他机器上，请填写对应地址——不要让功能静默缺位。
-      </div>
-    </LSection>
+    <SettingsDeps />
 
     <LSection id="set-nlp" class="settings-card" title="文本处理服务（HanLP）" desc="中文 / 英文检测共用的分词与词性标注服务">
       <div class="field">
@@ -969,89 +785,7 @@ function setLlmModelId(v: string | number) {
     </LSection>
 
     <!-- 外部审校渠道（第五批）：本地级联仍是第一优先，渠道只后台补充并标注缺口 -->
-    <LSection
-      v-if="store.caps.proofreading && !isTauri"
-      id="set-channel"
-      class="settings-card"
-      title="外部审校渠道"
-      desc="第三方校对端点后台补充：本地结果照常先出，外部回包后服务端融合；独报行永不自动替换"
-    >
-      <template #actions>
-        <LTag :tone="channelDraft?.enabled ? 'ok' : 'neutral'">{{ channelDraft?.enabled ? '开启' : '关闭' }}</LTag>
-      </template>
-      <template v-if="channelDraft">
-        <div class="field">
-          <span class="field__label">启用渠道</span>
-          <div class="field__ctl">
-            <LSwitch v-model="channelDraft.enabled" aria-label="启用外部审校渠道" />
-            <span class="sub">关闭后检测完全不外呼（本地链路零影响）；首次实调前会按批弹窗征求授权</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">渠道形态</span>
-          <div class="field__ctl">
-            <LSelect v-model="channelDraft.form" :options="channelFormOptions" />
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">端点勾选</span>
-          <div class="field__ctl field__ctl--checks">
-            <span v-for="ep in channelEndpoints" :key="ep.id" class="channel-ep-row">
-              <LCheckbox
-                :model-value="channelDraft.endpoints.includes(ep.id)"
-                :disabled="!ep.gate_passed || !ep.enabled"
-                :label="ep.identity + '@' + ep.id + '（臂 ' + ep.arm_name + '）'"
-                @update:model-value="(v: boolean) => toggleChannelEndpoint(ep.id, v)"
-              />
-              <LTag v-if="!ep.gate_passed" tone="warn">未过 E6 探测门，不可勾</LTag>
-              <LTag v-else-if="!ep.enabled" tone="neutral">未启用</LTag>
-            </span>
-            <span v-if="channelEndpoints.length === 0" class="sub">尚未注册端点实例：到进化中心「端点」页注册并过探测后再勾</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">融合策略</span>
-          <div class="field__ctl">
-            <LSelect v-model="channelDraft.strategy" :options="channelStrategyOptions" />
-            <span class="hint hint--block">重叠句服务端始终本地优先并标共识（also_found_by）；此策略只管外部独报句的去向</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">兜底位分流</span>
-          <div class="field__ctl">
-            <LSelect v-model="channelDraft.fallback_mode" :options="channelFallbackOptions" />
-            <input v-model="channelSamplePct" class="l-input w-120" type="number" min="0" max="100" />
-            <span class="sub">% · dual 模式按采样在 LLM ∥ 端点间分流</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">护栏</span>
-          <div class="field__ctl">
-            <input v-model="channelPerDoc" class="l-input w-120" type="number" min="1" />
-            <span class="sub">句 · 每文档实调上限（超出部分标注缺口）</span>
-            <input v-model="channelDailyBudget" class="l-input w-120" type="number" min="1" />
-            <span class="sub">句 · 日预算（熔断后当日自动降级）</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">结果缓存</span>
-          <div class="field__ctl">
-            <LSwitch v-model="channelDraft.cache" aria-label="缓存外部调用结果" />
-            <span class="sub">同句 × 同端点配置指纹命中即复用，重跑不重复计费；新端点首跑始终实调</span>
-          </div>
-        </div>
-        <div class="actions">
-          <LButton variant="primary" :loading="channelSaving" @click="saveChannel">保存渠道设置</LButton>
-          <span v-if="channelSavedMsg" class="saved">{{ channelSavedMsg }}</span>
-          <span v-else-if="channelError" class="apply-err">{{ channelError }}</span>
-        </div>
-        <div class="hint">
-          灰区分流（fallback）形态的 gray_spans 数据源后续批接入：当前该形态不外呼并在横幅说明原因。
-          勾选了未上线实例会被服务端点名跳过（不静默）；熔断/预算耗尽时只降级不 abort，缺口句在列表横幅标注。
-        </div>
-      </template>
-      <div v-else class="hint">{{ channelError ? `渠道设置加载失败：${channelError}` : '渠道设置加载中…' }}</div>
-    </LSection>
+    <SettingsChannels />
 
     <LSection id="set-llm" class="settings-card" title="AI 复查（LLM）" desc="OpenAI 兼容接口，用于智能复核与讲解 / 练习生成">
       <template #actions>
@@ -1265,74 +999,7 @@ function setLlmModelId(v: string | number) {
     </LSection>
 
     <!-- L3 训练飞轮（三期闭环）：确认样本积累 → 重训练提醒 → 重训练 → 热切换 -->
-    <LSection v-if="l3Enabled && store.caps.ops" class="settings-card" title="快速定案 · 训练飞轮" desc="你确认采纳的纠错会持续汇入训练集，模型随使用变强">
-      <template #actions>
-        <LTag v-if="flywheelStatus?.retrain_ready" tone="warn">建议重训练</LTag>
-        <LTag v-else tone="neutral">积累中</LTag>
-      </template>
-      <template v-if="flywheelStatus">
-        <div class="field">
-          <span class="field__label">语言</span>
-          <div class="field__ctl">
-            <LSegmented v-model="flywheelLang" :options="flywheelLangOptions" @update:model-value="loadFlywheelStatus()" />
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">确认样本</span>
-          <div class="field__ctl">
-            <b>{{ flywheelStatus.samples }}</b> 条
-            <span class="sub">（你采纳的纠错 = 正面样本；AI 复查确认没问题的句子 = 反面样本；按文本去重，上限 5000）</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">当前模型</span>
-          <div class="field__ctl">
-            <template v-if="flywheelStatus.service_available">
-              {{ flywheelStatus.model || '—' }}
-              <span v-if="flywheelStatus.f1 != null" class="sub">（dev F1 {{ flywheelStatus.f1.toFixed(3) }}）</span>
-            </template>
-            <span v-else class="apply-err">feature-model 服务不可达（仅本地样本统计可用）</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">上次重训练</span>
-          <div class="field__ctl">
-            {{ flywheelStatus.last_retrain_at ?? '从未' }}
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">重训练</span>
-          <div class="field__ctl">
-            <LButton
-              variant="primary"
-              :loading="retraining"
-              :disabled="!flywheelStatus.service_available"
-              @click="doRetrain"
-            >
-              重训练并热切换
-            </LButton>
-            <span class="sub">
-              合并确认样本 → 重训练 → dev 集评测；F1 显著退化（&gt; 0.02）时保留旧模型
-            </span>
-          </div>
-        </div>
-        <div v-if="retrainMsg" class="field">
-          <span class="field__label"></span>
-          <div class="field__ctl">
-            <span :class="retrainMsg.startsWith('重训练失败') ? 'apply-err' : 'apply-ok'">{{ retrainMsg }}</span>
-          </div>
-        </div>
-      </template>
-      <div v-else class="hint hint--row">
-        <span v-if="flywheelLoading" class="spin" aria-hidden="true"></span>
-        飞轮状态不可用（feature-model 服务未启动或加载失败）
-      </div>
-      <div class="hint">
-        采集来源：① 你在检测页「采纳」的 AI 检出的错误（正面样本，自动汇入）；
-        ② 检测没发现错误（含 AI 复查确认没问题）时的原句自动汇入（反面样本）。
-        提醒条件：上次重训练后新增 ≥ 10 条（从未训练过则累计 ≥ 30）且距上次重训练 ≥ 7 天。
-      </div>
-    </LSection>
+    <SettingsFlywheel :l3-enabled="l3Enabled" />
 
     <!-- 高级（运营）：目录配置 -->
     <LSection v-if="store.caps.ops" id="set-dirs" class="settings-card" title="数据目录" desc="决策表 / 规则词表目录（保存后即时重载）">

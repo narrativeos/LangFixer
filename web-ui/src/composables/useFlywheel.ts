@@ -17,6 +17,11 @@ export function useFlywheel(l3Enabled: Ref<boolean>) {
   const retrainMsg = ref('')
   let retrainTimer: ReturnType<typeof setTimeout> | null = null
 
+  const flywheelLangOptions: { value: string; label: string }[] = [
+    { value: 'zh', label: '中文' },
+    { value: 'en', label: '英文' },
+  ]
+
   /** 加载飞轮状态（feature-model 不可达时降级展示本地样本数） */
   async function loadFlywheelStatus() {
     if (!l3Enabled.value) {
@@ -71,6 +76,7 @@ export function useFlywheel(l3Enabled: Ref<boolean>) {
 
   return {
     flywheelLang,
+    flywheelLangOptions,
     flywheelStatus,
     flywheelLoading,
     retraining,
