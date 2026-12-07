@@ -98,7 +98,8 @@ def load_blocklist() -> set[str]:
     for name in ("cscd_gold.json", "nacgec_gold.json",
                  "cscdns_gold.json", "nlpcc23_gold.json", "cctc_gold.json",
                  "sig13_gold.json", "sig14_gold.json",
-                 "midu_gold.json", "miduf_gold.json", "ctc21_gold.json"):
+                 "midu_gold.json", "miduf_gold.json", "ctc21_gold.json",
+                 "cecblind_gold.json"):
         p = os.path.join(ds, name)
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
