@@ -25,54 +25,31 @@
  */
 import { ref, computed, onMounted } from 'vue'
 import { errMsg } from '../lib/err'
-import { fmtNum, formatWhen, pct } from '../lib/format'
 import { EVAL_DEFAULTS } from '../lib/eval'
 import {
   BENCHMARKS,
-  BENCHMARK_OPTIONS,
-  MODE_OPTIONS,
   LAYER_ORDER,
   LAYER_NAMES,
-  layerCols,
-  funnelCumCols,
-  reportCols,
-  diffCols,
-  offlineCols,
   type LayerView,
-  armLabel,
-  layerOnFlag,
-  jobStatusTone,
-  jobStatusLabel,
   reportLabel,
   summaryVerdict,
   digestVerdictOf,
   reportDigestLines,
   diffRowsOf,
-  digest8,
 } from '../lib/evalDisplay'
 import { useEvalReports } from '../composables/useEvalReports'
 import { useOfflineArm } from '../composables/useOfflineArm'
 import { useEvalJob } from '../composables/useEvalJob'
 import { useEvalReportView } from '../composables/useEvalReportView'
-import { useProviderArms, SMOKE_POLICY_OPTIONS } from '../composables/useProviderArms'
+import { useProviderArms } from '../composables/useProviderArms'
 import { useProviderMatrix } from '../composables/useProviderMatrix'
-import type { OfflineRunRow } from '../composables/useOfflineArm'
+import EvalRunTab from './eval/EvalRunTab.vue'
+import EvalReportsTab from './eval/EvalReportsTab.vue'
+import EvalVendorTab from './eval/EvalVendorTab.vue'
 import { useVendorEval } from '../composables/useVendorEval'
 import { useGecStore } from '../stores/gec'
 
-import {
-  LButton,
-  LCheckbox,
-  LEmpty,
-  LProgress,
-  LSection,
-  LSegmented,
-  LSelect,
-  LInput,
-  LTable,
-  LTag,
-  toast,
-} from '../ui'
+import { LButton, toast } from '../ui'
 import { api } from '../api/client'
 import type { EvalRunRequest } from '../types'
 
@@ -404,7 +381,184 @@ function setSubset(e: Event) {
 }
 
 
+
+// ── 三个 tab 子组件的上下文：父脚本绑定压平成对象传入（子组件解构回裸名）──
+const evalCtx = {
+  ablDecision,
+
+  ablKnowledge,
+
+  ablL3,
+
+  activeTab,
+
+  armSelectOptions,
+
+  asStr,
+
+  blockedRow,
+
+  cancelVendorEntry,
+
+  compareA,
+
+  compareB,
+
+  compareOptions,
+
+  currentBm,
+
+  diffRows,
+
+  digestVerdict,
+
+  dismissBlocked,
+
+  downloadPackage,
+
+  downloadingPackage,
+
+  dupReminder,
+
+  evalAdvanced,
+
+  evalProviderArm,
+
+  exportOfflinePackage,
+
+  forceReingest,
+
+  form,
+
+  gotoReportsList,
+
+  gotoVendorHub,
+
+  job,
+
+  latestReport,
+
+  latestVerdict,
+
+  layerRows,
+
+  matrixCols,
+
+  matrixEntries,
+
+  matrixLoading,
+
+  offlineBusy,
+
+  offlineConfirm,
+
+  offlineFileEl,
+
+  offlineForce,
+
+  offlineIngestBusy,
+
+  offlineIngestTarget,
+
+  offlineLast,
+
+  offlineReportNote,
+
+  offlineRunList,
+
+  offlineStats,
+
+  offlineVendor,
+
+  offlineView,
+
+  onOfflineArtifactPicked,
+
+  openCompare,
+
+  openCustomForm,
+
+  openEndpointAdmin,
+
+  openIngest,
+
+  openLatestReport,
+
+  openMatrix,
+
+  providerApproved,
+
+  providerReportNote,
+
+  providerReuseHint,
+
+  providerSel,
+
+  providers,
+
+  reexportAsNewBatch,
+
+  rejectNotice,
+
+  report,
+
+  reportA,
+
+  reportB,
+
+  reportDesc,
+
+  reportDigest,
+
+  reports,
+
+  reportsLoading,
+
+  reportsView,
+
+  resetToStart,
+
+  runArmFromLedger,
+
+  runIngestedArm,
+
+  running,
+
+  runningOfflineVendor,
+
+  serviceDown,
+
+  setSplit,
+
+  setSubset,
+
+  showBlocked,
+
+  smokePolicy,
+
+  splitOptions,
+
+  startCompareFromReport,
+
+  startDefaultRun,
+
+  toggleProviderArm,
+
+  vendorCols,
+
+  vendorEntry,
+
+  vendorEvaluable,
+
+  vendorEvaluableCount,
+
+  vendorRows,
+
+  vendorTagTitle,
+}
 </script>
+
+
 
 <template>
   <div class="eval-center">
@@ -451,844 +605,23 @@ function setSubset(e: Event) {
       </div>
     </div>
 
-    <!-- ══════════════════════ 发起评测 tab ══════════════════════ -->
-    <div v-show="activeTab === 'eval'">
-      <!-- E03 评测报告（report 存在时优先） -->
-      <LSection v-if="report" :title="`报告：${reportLabel(report)}`" :desc="reportDesc">
-        <template #actions>
-          <LTag v-if="report.ablation">
-            消融 {{ Object.entries(report.ablation).filter(([, v]) => v === false).map(([k]) => k).join('+') }}
-          </LTag>
-          <LTag v-if="report.dataset?.provider_contamination === 'possible'" tone="warn">
-            污染不可排除
-          </LTag>
-          <LTag v-if="report.provider_gaps?.count" tone="warn">缺口 {{ report.provider_gaps.count }} 句</LTag>
-          <LTag v-if="report.smoke_only" title="这份报告只跑了冒烟子集（未跑全量）">仅冒烟</LTag>
-        </template>
-
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="resetToStart">‹ 返回发起评测</LButton>
-        </div>
-
-        <div class="digest">
-          <div class="digest-head">
-            <b>这份报告在说什么</b>
-            <LTag
-              v-if="digestVerdict"
-              :tone="digestVerdict.tone"
-              title="按「一字不差改对率」粗分：≥80% 不错 / ≥50% 一般 / 以下需调优（仅口头参考；正式结论看 Fβ 趋势与 A/B 对比）"
-            >
-              {{ digestVerdict.text }}
-            </LTag>
-          </div>
-          <p v-for="(line, i) in reportDigest" :key="i" class="digest-line">{{ line }}</p>
-        </div>
-
-        <!-- V04 场景注记：A 实调摘要 / B 回收质量（只用报告与台账现有字段） -->
-        <div v-if="providerReportNote" class="digest">
-          <div class="digest-head">
-            <b>外部端点实调摘要</b>
-            <LTag tone="accent" title="场景 A：厂商给 API，逐句实调">场景 A · 实调</LTag>
-          </div>
-          <p class="digest-line">
-            本报告来自端点 {{ providerReportNote.identity }} 实调（臂 {{ providerReportNote.armName }}）。{{
-              providerReportNote.latency
-            }}
-          </p>
-        </div>
-        <div v-else-if="offlineReportNote" class="digest">
-          <div class="digest-head">
-            <b>文件臂 · 回收质量</b>
-            <LTag title="场景 B：厂商只收文件，零实调">场景 B · 文件臂</LTag>
-          </div>
-          <p class="digest-line">
-            本报告给 {{ offlineReportNote.vendor }} 的文件臂打分。台账显示本批回收：提案
-            {{ offlineReportNote.n_proposals }} 条 · 段落级降级 {{ offlineReportNote.downgraded }} · 无署名
-            {{ offlineReportNote.unattributed }}——降级与无署名越多，归因越粗。
-          </p>
-        </div>
-
-        <div class="overall-row">
-          <div class="metric" title="综合分 0~1（越高越好）：兼顾「改得多」和「改得准」；β 越小越看重准"><span class="k">F{{ report.beta }}（严格）</span><span class="v">{{ report.overall.f_beta?.toFixed(3) }}</span></div>
-          <div class="metric" title="系统改出来的内容里，和标准答案完全一致的比例——越低说明「瞎改」越多"><span class="k">P（严格）</span><span class="v">{{ report.overall.p_strict?.toFixed(3) }}</span></div>
-          <div class="metric" title="标准答案里的修改，被系统一字不差改对的比例——即「全对率」"><span class="k">R（严格）</span><span class="v">{{ report.overall.r_strict?.toFixed(3) }}</span></div>
-          <div class="metric" title="宽口径召回：位置沾边就算命中（含部分改对）"><span class="k">R（重叠）</span><span class="v">{{ report.overall.r_overlap?.toFixed(3) }}</span></div>
-          <div class="metric" title="标准答案没错、系统却多改出来的处数（误报，宽口径）"><span class="k">FP（重叠）</span><span class="v">{{ report.overall.fp_overlap }}</span></div>
-          <div class="metric" title="以「整句」为单位：这句话被改好到什么程度的综合分"><span class="k">句级门控 F1</span><span class="v">{{ report.overall.gate.f1?.toFixed(3) }}</span></div>
-          <div v-if="report.funnel" class="metric" title="有多少比例的句子最终惊动了大模型（其余句子规则 / 知识层就解决了，成本更低）"><span class="k">LLM 触达</span><span class="v">{{ pct(report.funnel.llm_reach) }}</span></div>
-          <div v-if="report.funnel?.llm_calls != null" class="metric" title="大模型调用总次数与每百句平均（成本参考）"><span class="k">LLM 调用</span><span class="v">{{ report.funnel.llm_calls }} 次（{{ report.funnel.llm_calls_per_100 }} / 百句）</span></div>
-          <div v-if="report.provider?.latency_ms_p95 != null" class="metric" title="外部端点调用的 95 分位延迟"><span class="k">端点 p95</span><span class="v">{{ report.provider.latency_ms_p95 }}ms</span></div>
-        </div>
-
-        <h4 class="sec-t" title="每一处标准答案的修改，按级联序归给「最先改对它」的那一层——召回份额 = 该层的功劳占比">
-          层级归因（召回份额 = 该层「最先改对」的修改占比）
-        </h4>
-        <LTable :columns="layerCols" :rows="layerRows" row-key="name" compact>
-          <template #col-p_strict="{ row }">{{ fmtNum(row.p_strict) }}</template>
-          <template #col-r_strict="{ row }">{{ fmtNum(row.r_strict) }}</template>
-          <template #col-f_beta="{ row }"><b>{{ fmtNum(row.f_beta) }}</b></template>
-          <template #col-recall_share="{ row }">{{ pct(row.recall_share) }}</template>
-          <template #col-gate="{ row }">{{ fmtNum(row.gate.f1) }}</template>
-        </LTable>
-
-        <template v-if="report.funnel && report.funnel.cumulative.length">
-          <h4
-            class="sec-t"
-            title="级联视角：规则先改 → 改不动的交给下一层；此表看「到某一层为止累计改对多少」"
-          >
-            漏斗（到每一层为止的累计解决率；LLM 触达率 {{ pct(report.funnel.llm_reach) }}，平均 {{ report.funnel.avg_llm_ms }}ms）
-          </h4>
-          <LTable :columns="funnelCumCols" :rows="report.funnel.cumulative" compact>
-            <template #col-rate="{ row }">{{ pct(row.rate) }}</template>
-          </LTable>
-        </template>
-
-        <div class="eval-actions report-actions">
-          <LButton variant="ghost" @click="resetToStart">再考一次</LButton>
-          <LButton @click="gotoReportsList">查看历史报告</LButton>
-          <LButton @click="startCompareFromReport">发起 A/B 对比</LButton>
-        </div>
-      </LSection>
-
-      <!-- X02 评测失败（job error 且无报告） -->
-      <LSection
-        v-else-if="job && job.status === 'error'"
-        title="评测失败"
-        desc="点「重试」按当前表单重跑，或返回发起页调整配置。"
-      >
-        <div class="eval-banner danger" data-id="job-err">
-          <b>评测失败</b>
-          <p>{{ job.error || '评测失败' }}</p>
-          <div class="banner-actions">
-            <LButton size="sm" variant="primary" :loading="running" @click="startRun">重试</LButton>
-            <LButton size="sm" variant="ghost" @click="job = null">返回发起</LButton>
-          </div>
-        </div>
-      </LSection>
-
-      <!-- E02 任务进度（job 存在且无报告 / 非错误） -->
-      <LSection v-else-if="job" title="任务进度">
-        <template #actions>
-          <LTag :tone="jobStatusTone(job.status)">{{ jobStatusLabel(job.status) }}</LTag>
-        </template>
-        <LProgress :value="job.progress.total ? job.progress.done / job.progress.total : 0" />
-        <p class="job-meta">
-          {{ job.progress.done }} / {{ job.progress.total }} 句
-          <template v-if="job.progress.phase">
-            · {{ job.progress.phase === 'smoke' ? '冒烟阶段' : '全量阶段' }}
-          </template>
-          <template v-if="job.config">
-            · 应考配置：{{ armLabel(job.config.provider?.arm_name ?? job.config.llm_model_id ?? '当前设置') }}
-            <template v-if="job.config.provider">
-              · 指纹 {{ job.config.provider.fingerprint }}
-            </template>
-            · 决策层{{ layerOnFlag(job.config.decision_enabled) }} · L3 层{{ layerOnFlag(job.config.l3_enabled) }}
-          </template>
-        </p>
-        <p v-if="job.error" class="job-err">{{ job.error }}</p>
-        <p v-if="job.warnings?.length" class="job-err">{{ job.warnings.join('；') }}</p>
-      </LSection>
-
-      <!-- E01 自定义评测表单（渐进披露） -->
-      <LSection
-        v-else-if="evalAdvanced"
-        title="自定义评测"
-        desc="改完点「开始评测」；不确定的项保持默认即可，悬停标签看解释。"
-      >
-        <div class="back-row">
-          <LButton
-            v-if="vendorEntry"
-            variant="ghost"
-            size="sm"
-            title="放弃本次厂商臂预勾选，回到厂商列表"
-            @click="cancelVendorEntry"
-            >‹ 取消，返回厂商列表</LButton
-          >
-          <LButton variant="ghost" size="sm" @click="evalAdvanced = false">‹ 返回发起评测</LButton>
-        </div>
-
-        <div class="field">
-          <label
-            class="field-label"
-            title="用哪套标准试题来考纠错系统。MuCGEC / CSCD 是中文纠错常用基准集；名字里的 F0.5 / F1 是计分口径——β 越小越看重「改得准」而非「改得多」"
-            >基准</label
-          >
-          <LSelect
-            class="field-select"
-            :model-value="form.benchmark"
-            :options="BENCHMARK_OPTIONS"
-            @update:model-value="form.benchmark = asStr($event)"
-          />
-        </div>
-        <div v-if="currentBm.splits.length > 1" class="field">
-          <label class="field-label" title="同一基准下的不同分卷（如法律 / 医疗领域）；不确定就保持「全部」">子集</label>
-          <LSelect
-            class="field-select"
-            :model-value="form.split ?? ''"
-            :options="splitOptions"
-            @update:model-value="setSplit"
-          />
-        </div>
-        <div class="field">
-          <label class="field-label" title="先少测一部分快速出结果（冒烟）；留空 = 全部测完，更准但更慢">句数（空 = 全量）</label>
-          <input
-            class="l-input field-select"
-            type="number"
-            min="0"
-            max="100000"
-            step="100"
-            placeholder="全量"
-            :value="form.subset ?? ''"
-            @input="setSubset"
-          />
-        </div>
-        <div class="field">
-          <label class="field-label" title="用哪套配置应考：「当前设置」= 你正在用的纠错配置；选其他模型 = 换成它再考一次，用来对比">纠错模型臂</label>
-          <LSelect
-            class="field-select"
-            :model-value="form.arm ?? ''"
-            :options="armSelectOptions"
-            @update:model-value="form.arm = asStr($event)"
-          />
-        </div>
-        <div class="field">
-          <span class="field-label" title="先拿少量句子试跑，通过再全量（省时间与钱）；同批次内锁定，改策略 = 新批次">冒烟策略（同批次锁定；改策略 = 新批次）</span>
-          <LSegmented v-model="smokePolicy" :options="SMOKE_POLICY_OPTIONS" :disabled="running" />
-        </div>
-        <div class="field">
-          <span class="field-label">外部端点臂（provider；多选 = 同批多臂串行）</span>
-          <p v-if="!providers.length" class="hint">暂无外部端点（可在进化中心 →「端点管理」添加）</p>
-          <div v-else class="field-row" style="flex-wrap: wrap; gap: 6px">
-            <LCheckbox
-              v-for="ep in providers"
-              :key="ep.id"
-              :model-value="providerSel.includes(ep.arm_name)"
-              :disabled="!ep.enabled || running"
-              :label="ep.enabled ? ep.arm_name : `${ep.arm_name}（已下线）`"
-              @update:model-value="toggleProviderArm(ep.arm_name, Boolean($event))"
-            />
-          </div>
-          <p v-if="providerReuseHint" class="hint">{{ providerReuseHint }}</p>
-        </div>
-        <div class="field">
-          <span class="field-label">模式</span>
-          <LSegmented
-            :model-value="form.mode ?? 'funnel'"
-            :options="MODE_OPTIONS"
-            @update:model-value="form.mode = $event"
-          />
-          <p class="hint">
-            漏斗 = 真实使用路径（规则先行，LLM 只兜底疑难句，省钱）；能力 = 每句强制过 LLM（测能力上限，更贵）。
-          </p>
-        </div>
-        <div class="field">
-          <span class="field-label" title="把某一层关掉再考一次，分数掉多少 = 这层平时干了多少活">消融（临时关闭某层，测边际贡献）</span>
-          <div class="field-row">
-            <LCheckbox v-model="ablDecision" label="关闭决策层" />
-            <LCheckbox v-model="ablL3" label="关闭 L3 层" />
-            <LCheckbox v-model="ablKnowledge" label="关闭知识层" />
-          </div>
-          <p class="hint">把某一层关掉再考一次，分数掉多少 = 这层平时干了多少活。</p>
-        </div>
-        <div class="field-row">
-          <LCheckbox
-            :model-value="form.fresh === true"
-            label="忽略缓存，全部重算（fresh）"
-            title="不复用上次的逐句结果、全部重新计算——改了配置后想确保是新结果时用"
-            @update:model-value="form.fresh = Boolean($event)"
-          />
-        </div>
-        <div v-if="providerSel.length" class="field-row">
-          <LCheckbox
-            :model-value="providerApproved"
-            label="授权：本批实调外部端点（外部服务，按量计费）"
-            :disabled="providerApproved || running"
-            @update:model-value="providerApproved = Boolean($event)"
-          />
-          <LTag v-if="providerApproved" tone="ok">已批准</LTag>
-        </div>
-
-        <div class="eval-actions">
-          <LButton
-            variant="primary"
-            :loading="running"
-            :disabled="providerSel.length > 0 && !providerApproved"
-            :title="
-              providerSel.length > 0 && !providerApproved
-                ? '含外部端点臂：需先勾选实调授权'
-                : undefined
-            "
-            @click="startRun"
-          >
-            {{ running ? '评测中…' : '开始评测' }}
-          </LButton>
-          <LButton variant="ghost" @click="evalAdvanced = false">收起</LButton>
-        </div>
-      </LSection>
-
-      <!-- E00 发起评测 · 默认视图（入口） -->
-      <div v-else>
-        <LSection
-          title="发起评测"
-          desc="检测 → 反思 → 训练 → 测试 闭环的「测试」环节（反思 / 训练 / 贡献与轮次在进化中心）"
-        >
-          <p class="hint first-hint">
-            第一次用？点「一键默认评测」即可——系统拿 200 句常用基准题自动考一遍，
-            几分钟后出报告，报告顶部有白话解读。
-          </p>
-          <div class="eval-actions">
-            <LButton
-              variant="primary"
-              :loading="running"
-              :disabled="running"
-              title="以默认参数跑一次：MuCGEC dev · 当前设置 · 漏斗模式 · 200 句（首次使用推荐）"
-              @click="startDefaultRun"
-            >
-              {{ running ? '评测中…' : '一键默认评测' }}
-            </LButton>
-            <LButton variant="ghost" :disabled="running" @click="openCustomForm">
-              自定义评测（臂 / 模式 / 消融 / 端点…）
-            </LButton>
-          </div>
-        </LSection>
-
-        <LSection v-if="latestReport" title="最近报告" desc="最近一次评测的速览；点报告名看完整成绩。">
-          <div class="latest-row">
-            <LButton
-              variant="ghost"
-              size="sm"
-              :title="`${latestReport.id}（点击查看）`"
-              @click="openLatestReport"
-            >
-              {{ reportLabel(latestReport) }}
-            </LButton>
-            <LTag
-              v-if="latestVerdict"
-              :tone="latestVerdict.tone"
-              title="按「一字不差改对率」粗分：≥80% 不错（仅口头参考）"
-            >
-              {{ latestVerdict.text }}
-            </LTag>
-            <span class="hint">{{ formatWhen(latestReport.ts) }}</span>
-          </div>
-        </LSection>
-      </div>
-    </div>
-
-    <!-- ══════════════════════ 历史报告 tab ══════════════════════ -->
-    <div v-show="activeTab === 'reports'">
-      <!-- R02 A/B 对比 -->
-      <LSection
-        v-if="reportsView === 'compare' && reportA && reportB"
-        :title="`A/B 对比（${armLabel(reportA.arm)} vs ${armLabel(reportB.arm)}）`"
-        desc="两份报告并排对比；Δ = B − A，正值表示 B 更好。"
-      >
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="reportsView = 'list'">‹ 返回历史报告</LButton>
-        </div>
-        <LTable :columns="diffCols" :rows="diffRows" compact>
-          <template #col-a="{ row }">{{ row.a.toFixed(3) }}</template>
-          <template #col-b="{ row }">{{ row.b.toFixed(3) }}</template>
-          <template #col-delta="{ row }">
-            <b :class="row.delta >= 0 ? 'delta-up' : 'delta-down'">{{ row.delta >= 0 ? '+' : '' }}{{ row.delta.toFixed(3) }}</b>
-          </template>
-        </LTable>
-      </LSection>
-
-      <!-- R03 provider 矩阵（C03） -->
-      <LSection
-        v-else-if="reportsView === 'matrix' && matrixEntries.length"
-        title="provider 矩阵（C03）"
-        desc="同一套题、同 gold 指纹下每臂最新报告并排；增量列 = 相对 current 基线多召回 / 多误报（C03 契约门）。"
-      >
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="reportsView = 'list'">‹ 返回历史报告</LButton>
-        </div>
-        <LTable :columns="matrixCols" :rows="matrixEntries" row-key="id" compact>
-          <template #col-f_beta="{ row }">{{ fmtNum(row.f_beta) }}</template>
-          <template #col-incremental_recall="{ row }">{{
-            row.baseline ? '—' : row.incremental_recall == null ? '—' : pct(row.incremental_recall)
-          }}</template>
-          <template #col-incremental_fp="{ row }">{{
-            row.baseline || row.incremental_fp == null ? '—' : row.incremental_fp
-          }}</template>
-          <template #col-latency_ms_p95="{ row }">{{
-            row.latency_ms_p95 == null ? '—' : `${row.latency_ms_p95}ms`
-          }}</template>
-          <template #col-consistency="{ row }">{{
-            row.baseline || row.consistency == null ? '—' : pct(row.consistency)
-          }}</template>
-          <template #col-note="{ row }">
-            <LTag v-if="row.baseline" tone="accent">基线</LTag>
-            <LTag v-if="row.contamination === 'possible'" tone="warn">污染不可排除</LTag>
-            <LTag v-if="row.smoke_only">仅冒烟</LTag>
-          </template>
-        </LTable>
-      </LSection>
-
-      <!-- R01 历史报告列表 -->
-      <LSection v-else title="历史报告" desc="点报告名查看成绩；选两份可 A/B 对比。">
-        <p v-if="reportsLoading" class="hint">加载中…</p>
-        <LEmpty
-          v-else-if="!reports.length && !serviceDown"
-          text="还没有历史报告"
-          hint="发起一次评测后，报告会出现在这里（顶部带白话解读）。"
-        >
-          <template #action>
-            <LButton variant="primary" @click="resetToStart">去发起评测</LButton>
-          </template>
-        </LEmpty>
-        <LTable v-else :columns="reportCols" :rows="reports" row-key="id" compact>
-          <template #col-id="{ row }">
-            <LButton variant="ghost" size="sm" :title="`${row.id}（点击查看）`" @click="gotoReport(row.id)">
-              {{ reportLabel(row) }}
-            </LButton>
-          </template>
-          <template #col-ts="{ row }"><span class="hint">{{ formatWhen(row.ts) }}</span></template>
-          <template #col-f_beta="{ row }">{{ row.f_beta?.toFixed(3) ?? '—' }}</template>
-          <template #col-p_strict="{ row }">{{ row.p_strict?.toFixed(3) ?? '—' }}</template>
-          <template #col-r_strict="{ row }">{{ row.r_strict?.toFixed(3) ?? '—' }}</template>
-          <template #col-llm_reach="{ row }">{{ pct(row.llm_reach) }}</template>
-        </LTable>
-        <div v-if="reports.length" class="compare-row">
-          <LSelect
-            class="compare-select"
-            :model-value="compareA"
-            :options="compareOptions"
-            @update:model-value="compareA = asStr($event)"
-          />
-          <LSelect
-            class="compare-select"
-            :model-value="compareB"
-            :options="compareOptions"
-            @update:model-value="compareB = asStr($event)"
-          />
-          <LButton size="sm" :disabled="!compareA || !compareB" @click="openCompare">对比</LButton>
-          <LButton
-            size="sm"
-            :loading="matrixLoading"
-            title="当前基准、同 gold 指纹（E5 门）下每臂最新报告并排；provider 臂附增量召回/增量 FP/一致率/p95"
-            @click="openMatrix"
-          >
-            provider 矩阵（C03）
-          </LButton>
-        </div>
-      </LSection>
-    </div>
-
-    <!-- ══════════════════════ 厂商评测 tab（vendor-eval-scenarios） ══════════════════════ -->
-    <div v-show="activeTab === 'offline'">
-      <!-- V00 场景选择（hub：这家厂商怎么交卷？A 实调 / B 文件臂） -->
-      <div v-if="offlineView === 'hub'" class="scen-hub">
-        <div class="eval-banner info" data-id="scen-intro">
-          <b>这家厂商怎么交卷？</b>
-          <p>
-            评测前先分清两种对接方式——<b>场景 A</b>：厂商给 API，LangFixer 逐句实调；<b>场景 B</b>：厂商只收文件，导出任务包、收 Word
-            修订/批注回来解析。拿不准就问一句：「能不能逐句调用？」
-          </p>
-        </div>
-
-        <div class="scen-grid">
-          <!-- 场景 A：厂商有 API · 实调臂 -->
-          <div class="scen-card a">
-            <div class="scen-head">
-              <span class="scen-letter">A</span>
-              <span class="scen-title">厂商有 API · 已接入</span>
-              <LTag tone="accent" title="实调臂：eval_server 逐句 HTTP 调用">实调</LTag>
-            </div>
-            <p class="scen-desc">
-              端点登记进「端点管理」后，评测按句实调厂商接口（按量计费）。报告含端点延迟等实调摘要——「接进来之后」到底多赚多少。
-            </p>
-            <ol class="scen-steps">
-              <li>登记端点：URL / API Key / appId（蜜度 OAuth2 · 方正 · 自定义 REST 三种身份模板）</li>
-              <li>E6 探测：样例句实调一次，类型映射 + 响应解析通过才放行</li>
-              <li>上线可评：臂名 <code>provider:&lt;身份&gt;[@实例]</code>，首跑禁缓存</li>
-            </ol>
-            <div class="scen-status">
-              <span class="lbl">已接入</span>
-              <LTag
-                v-for="ep in providers"
-                :key="ep.id"
-                :tone="vendorEvaluable(ep) ? 'ok' : 'warn'"
-                :title="vendorTagTitle(ep)"
-              >
-                {{ ep.arm_name }}
-              </LTag>
-              <span class="lbl">{{ providers.length }} 个端点 · {{ vendorEvaluableCount }} 个可评测</span>
-            </div>
-            <div class="scen-actions">
-              <LButton variant="primary" @click="offlineView = 'vendors'">评测已接入厂商</LButton>
-              <LButton @click="offlineView = 'guide'">接入新厂商</LButton>
-            </div>
-          </div>
-
-          <!-- 场景 B：厂商没有 API · 文件臂 -->
-          <div class="scen-card b">
-            <div class="scen-head">
-              <span class="scen-letter">B</span>
-              <span class="scen-title">厂商没有 API · 文件交付</span>
-              <LTag title="文件臂：零实调，回收物即原始输出">文件臂 · 零实调</LTag>
-            </div>
-            <p class="scen-desc">
-              不提供 API 的审校产品（如 QKCLAW：网页传 .docx，交带修订与批注的 Word）。一条臂不走 HTTP，走四步；回收物即原始输出，之后与在线臂<b>同管道、同报告</b>。
-            </p>
-            <div class="scen-flow">
-              <span class="step">① 导出任务包</span>
-              <span class="arr">→</span>
-              <span class="step">② 交付厂商</span>
-              <span class="arr">→</span>
-              <span class="step">③ 回收 .docx</span>
-              <span class="arr">→</span>
-              <span class="step">④ 解析打分</span>
-            </div>
-            <p class="hint scen-note">
-              task.docx 带样本锚点 + offset 映射封存；解析还原 span，对不上降级段落级并如实标注。
-            </p>
-            <div class="scen-status">
-              <span class="lbl">{{ offlineStats.batches ? '进行中' : '待开始' }}</span>
-              <LTag v-if="offlineStats.batches" title="进入文件臂工作台看台账：导出 / 回收 / 跑臂">
-                {{ offlineStats.batches }} 个任务包批次 · {{ offlineStats.vendors }} 家已回收（{{
-                  offlineStats.proposals
-                }}
-                提案）
-              </LTag>
-              <LTag v-else>还没有任务包批次</LTag>
-            </div>
-            <div class="scen-actions">
-              <LButton variant="primary" @click="offlineView = 'ledger'">进入文件臂工作台</LButton>
-            </div>
-          </div>
-        </div>
-
-        <p class="hint scen-note">
-          两种场景的报告在「进度与报告」屏汇合——同一打分管道，同表可比；A 附端点实调摘要（延迟），B 附回收质量指标（提案/降级/无署名）。
-        </p>
-      </div>
-
-      <!-- V01 已接入端点列表（vendors：场景 A 工作台） -->
-      <LSection
-        v-else-if="offlineView === 'vendors'"
-        title="已接入端点（场景 A 工作台）"
-        desc="行内「评测」= 切到发起评测 tab，臂已预勾选；端点配置 / 密钥 / 探测在进化中心「端点管理」维护。"
-      >
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="gotoVendorHub">‹ 返回场景选择</LButton>
-        </div>
-
-        <!-- X07 屏内解释横幅（状态列「查看」展开） -->
-        <div v-if="blockedRow" class="eval-banner warn" data-id="vendor-blocked">
-          <b>{{ blockedRow.ep.arm_name }} 暂不可评测 · {{ blockedRow.statusText }}</b>
-          <p>{{ blockedRow.explain }}</p>
-          <div class="banner-actions">
-            <LButton size="sm" variant="primary" title="去端点管理核对配置 → 重新探测" @click="offlineView = 'guide'">
-              去修复 · 重新探测
-            </LButton>
-            <LButton size="sm" variant="ghost" @click="dismissBlocked">取消</LButton>
-          </div>
-          <p class="hint">等不及修复？这家厂商若只收文件，可返回场景选择走场景 B 文件臂先评起来（解析稳定后再回来接 API）。</p>
-        </div>
-
-        <LEmpty
-          v-if="!providers.length"
-          text="还没有接入任何厂商端点"
-          hint="场景 A 需要先在进化中心「端点管理」登记端点并通过 E6 探测。看「接入指引」走四步；如果厂商根本不给 API，返回场景选择走文件臂（场景 B）也一样能评。"
-        >
-          <template #action>
-            <LButton variant="primary" @click="offlineView = 'guide'">看接入指引</LButton>
-            <LButton variant="ghost" @click="gotoVendorHub">返回场景选择</LButton>
-          </template>
-        </LEmpty>
-        <LTable v-else :columns="vendorCols" :rows="vendorRows" row-key="id" compact>
-          <template #col-arm="{ row }">
-            <code>{{ row.ep.arm_name }}</code>
-            <p class="hint cell-note">{{ row.ep.identity }}{{ row.ep.app_id ? ` · app ${row.ep.app_id}` : '' }}</p>
-          </template>
-          <template #col-status="{ row }">
-            <div class="vendor-status-cell">
-              <LTag :tone="row.tone" :title="vendorTagTitle(row.ep)">{{ row.statusText }}</LTag>
-              <LButton
-                v-if="row.status !== 'ok'"
-                variant="ghost"
-                size="sm"
-                title="看原因与修复入口"
-                @click="showBlocked(row.ep)"
-              >
-                查看
-              </LButton>
-            </div>
-          </template>
-          <template #col-fingerprint="{ row }">
-            <code>{{ row.ep.fingerprint }}</code>
-            <p class="hint cell-note">配置变更即变（缓存键成员）</p>
-          </template>
-          <template #col-latest="{ row }">
-            <LButton
-              v-if="row.latestReport"
-              variant="ghost"
-              size="sm"
-              :title="`${row.latestReport.id}（点击查看）`"
-              @click="gotoReport(row.latestReport.id)"
-            >
-              {{ formatWhen(row.latestReport.ts) }}
-            </LButton>
-            <span v-else class="hint">—</span>
-          </template>
-          <template #col-ops="{ row }">
-            <LButton
-              size="sm"
-              :disabled="row.status !== 'ok' || running"
-              :title="
-                row.status === 'ok'
-                  ? '切到发起评测 tab：臂已预勾选，勾实调授权后开跑'
-                  : `暂不可评测（${row.statusText}），点状态列「查看」看原因`
-              "
-              @click="evalProviderArm(row.ep.arm_name)"
-            >
-              评测
-            </LButton>
-          </template>
-        </LTable>
-        <div class="vendor-foot">
-          <span class="hint">横向比较：多家厂商 / 与本地臂同基准同 gold 指纹并排 → 历史报告 tab「provider 矩阵」。</span>
-          <LButton variant="ghost" size="sm" title="跳进化中心 · 端点管理 tab" @click="openEndpointAdmin">
-            看端点管理
-          </LButton>
-        </div>
-      </LSection>
-
-      <!-- V02 接入指引（guide：场景 A 四步） -->
-      <LSection
-        v-else-if="offlineView === 'guide'"
-        title="接入一个新厂商（场景 A）"
-        desc="四步走完，这家厂商就能作为「实调臂」参加评测。全程在进化中心「端点管理」完成。"
-      >
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="gotoVendorHub">‹ 返回场景选择</LButton>
-        </div>
-        <ol class="scen-steps guide-steps">
-          <li>
-            <b>选身份模板</b> —— 内置三种：蜜度（OAuth2，appSecret 即 Key）/ 方正 / 自定义 REST（兼容层填响应字段路径，字段结构不动）
-          </li>
-          <li>
-            <b>登记端点</b> —— 填请求 URL、API Key、appId（蜜度等 OAuth2 厂商用）、超时与熔断参数；一个身份可开多实例（臂名带
-            <code>@实例</code> 后缀）
-          </li>
-          <li>
-            <b>E6 探测</b> —— 发一条样例句实调：HTTP 200 + 业务码成功 + 类型映射可解析 → <code>gate_passed</code> 持久化；不过则按响应体错误定位（鉴权
-            / 超时 / 字段路径）
-          </li>
-          <li>
-            <b>上线可评</b> —— 端点 enabled 后，臂 <code>provider:&lt;身份&gt;[@实例]</code> 出现在发起评测表单；新端点首跑禁缓存，同 digest ×
-            指纹已跑过给复用提示
-          </li>
-        </ol>
-        <div class="eval-actions">
-          <LButton variant="primary" @click="openEndpointAdmin">去端点管理添加</LButton>
-          <LButton variant="ghost" @click="gotoVendorHub">‹ 返回场景选择</LButton>
-        </div>
-        <p class="hint">成本纪律：付费接口按「数据集 digest × 端点配置指纹」记已跑批次；冒烟策略 smoke_then_full 先 24 句试跑再全量。</p>
-        <p class="hint">厂商只收文件、不给 API？→ 返回场景选择走场景 B（文件臂），不经过这四步。</p>
-      </LSection>
-
-      <!-- O02 交付物回收 -->
-      <LSection
-        v-if="offlineView === 'ingest'"
-        title="回收交付物"
-        desc="选厂商回传的批注版 / 修订版 .docx，系统原样封存并解析成统一提案流。"
-      >
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="offlineView = 'ledger'">‹ 返回台账</LButton>
-        </div>
-
-        <div v-if="rejectNotice" class="eval-banner warn" data-id="reject-banner">
-          <b>回收被拒</b>
-          <p>gold 已发新版（digest 不符），拒回收。确认交付物对应旧版，可勾 force 强行回收。</p>
-          <div class="banner-actions">
-            <LButton size="sm" variant="primary" @click="forceReingest">force 强行回收</LButton>
-            <LButton size="sm" variant="ghost" @click="rejectNotice = false">取消</LButton>
-          </div>
-        </div>
-
-        <div class="field-row" style="flex-wrap: wrap; gap: 10px; align-items: center">
-          <LInput
-            v-model="offlineVendor"
-            placeholder="回收厂商名（批注署名归因用，缺省 vendor）"
-            style="max-width: 260px"
-          />
-          <LCheckbox
-            :model-value="offlineForce"
-            label="force（gold 已发新版仍强行回收）"
-            @update:model-value="offlineForce = Boolean($event)"
-          />
-        </div>
-        <div class="eval-actions">
-          <LButton
-            size="sm"
-            :loading="offlineIngestBusy"
-            :disabled="!offlineIngestTarget"
-            title="选厂商回传的 .docx（base64 JSON 上传，原样封存 + 解析落臂缓存）"
-            @click="offlineFileEl?.click()"
-          >
-            选择 .docx 并解析
-          </LButton>
-          <LButton v-if="offlineLast" size="sm" variant="primary" @click="runIngestedArm(offlineLast.vendor)">
-            跑 file:{{ offlineLast.vendor }}
-          </LButton>
-        </div>
-        <p v-if="offlineLast" class="hint">
-          上次回收：{{ offlineLast.vendor }} · 提案 {{ offlineLast.n_proposals }} ·
-          降级 {{ offlineLast.downgraded }} · 无署名 {{ offlineLast.unattributed }} ·
-          锚点窗口 {{ offlineLast.windows }} · 臂 {{ offlineLast.arm }}
-        </p>
-      </LSection>
-
-      <!-- O03 跑离线臂 -->
-      <LSection
-        v-else-if="offlineView === 'run'"
-        :title="`跑离线臂 file:${runningOfflineVendor || 'vendor'}`"
-        desc="与在线臂同一打分管道；离线臂零实调，冒烟策略直接 full。进度自动推进，完成后直接看报告。"
-      >
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="offlineView = 'ledger'">‹ 返回台账</LButton>
-        </div>
-        <template v-if="job">
-          <LProgress :value="job.progress.total ? job.progress.done / job.progress.total : 0" />
-          <p class="job-meta">
-            {{ job.progress.done }} / {{ job.progress.total }} 句 · 应考配置：file:{{ runningOfflineVendor }}
-          </p>
-          <p v-if="job.error" class="job-err">{{ job.error }}</p>
-        </template>
-        <p v-else class="hint">准备发起…</p>
-      </LSection>
-
-      <!-- O01 任务包导出与台账（场景 B 工作台） -->
-      <LSection
-        v-else
-        title="离线臂（文件臂）：无 API 厂商回收"
-        desc="导出任务包（task.docx）分发厂商 → Word 修订/批注回传 → 此处上传解析 → file:<vendor> 臂打分（零实调，docs/EVAL_PROVIDERS.md §9）"
-      >
-        <template #actions>
-          <LButton
-            size="sm"
-            :loading="offlineBusy"
-            title="用当前选定基准导出 gold 任务包；同批不改，已回收过重导会弹「已跑过」提醒"
-            @click="exportOfflinePackage"
-          >
-            导出任务包（当前基准）
-          </LButton>
-        </template>
-
-        <div class="back-row">
-          <LButton variant="ghost" size="sm" @click="gotoVendorHub">‹ 返回场景选择</LButton>
-        </div>
-
-        <div class="eval-banner info" data-id="o01-scen-banner">
-          <b>文件臂 · 场景 B：厂商没有 API</b>
-          <p>
-            导出任务包（task.docx）分发厂商 → Word 修订 / 批注回传 → 此处回收解析 → <code>file:&lt;厂商&gt;</code> 臂打分。零实调，与在线臂同管道、同报告。
-          </p>
-        </div>
-
-        <div v-if="dupReminder" class="eval-banner warn" data-id="dup-banner">
-          <b>已跑过提醒</b>
-          <p>该基准 + digest 已回收过。确认要另开一批，勾「重发=新批」再导出；同批不改。</p>
-          <div class="banner-actions">
-            <LButton size="sm" variant="primary" @click="reexportAsNewBatch">重发=新批</LButton>
-            <LButton size="sm" variant="ghost" @click="dupReminder = false">取消</LButton>
-          </div>
-        </div>
-
-        <div class="field-row" style="flex-wrap: wrap; gap: 10px; align-items: center">
-          <LInput
-            v-model="offlineVendor"
-            placeholder="回收厂商名（批注署名归因用，缺省 vendor）"
-            style="max-width: 260px"
-          />
-          <LCheckbox
-            :model-value="offlineConfirm"
-            label="重发=新批（绕过已跑过提醒）"
-            @update:model-value="offlineConfirm = Boolean($event)"
-          />
-          <LCheckbox
-            :model-value="offlineForce"
-            label="force（gold 已发新版仍强行回收）"
-            @update:model-value="offlineForce = Boolean($event)"
-          />
-        </div>
-
-        <LTable
-          v-if="offlineRunList.length"
-          :columns="offlineCols"
-          :rows="offlineRunList"
-          row-key="orun_id"
-          compact
-        >
-          <template #col-orun_id="{ row }">
-            <code>{{ row.orun_id }}</code>
-            <p class="hint">
-              {{ row.benchmark }}{{ row.split ? ` / ${row.split}` : '' }} ·
-              digest {{ digest8(row.digest) }}
-            </p>
-          </template>
-          <template #col-vendors="{ row }">
-            <div
-              v-for="(v, name) in row.vendors"
-              :key="name"
-              class="field-row"
-              style="gap: 8px; flex-wrap: wrap"
-            >
-              <LTag>file:{{ name }}</LTag>
-              <span class="hint">
-                提案 {{ v.n_proposals }} · 降级 {{ v.downgraded }} · 无署名 {{ v.unattributed }}
-              </span>
-              <LButton size="sm" :disabled="running" @click="runArmFromLedger(row, String(name))">
-                跑 file:{{ name }}
-              </LButton>
-            </div>
-            <p v-if="!Object.keys(row.vendors).length" class="hint">待回收（右侧选 .docx）</p>
-          </template>
-          <template #col-ops="{ row }">
-            <LButton
-              size="sm"
-              :disabled="downloadingPackage"
-              title="下载该批次 task.docx 交厂商修订/批注（文件名带基准与批次号）"
-              @click="downloadPackage(row.orun_id)"
-            >
-              下载任务包
-            </LButton>
-            <LButton
-              size="sm"
-              title="进回收屏：选厂商回传的批注版/修订版 .docx（base64 上传，原样封存 + 解析落臂缓存）"
-              @click="openIngest(row.orun_id)"
-            >
-              回收 .docx
-            </LButton>
-          </template>
-        </LTable>
-        <LEmpty
-          v-else
-          text="尚无离线任务包"
-          hint="选基准后点右上「导出任务包」，台账行内「下载任务包」取 task.docx 交厂商（Word 修订/批注交付），再在此回收"
-        />
-      </LSection>
-
-      <!-- 隐藏文件选择器：挂在 tab 容器层（v-show 常驻），O01/O02 共用 -->
-      <input
-        ref="offlineFileEl"
-        type="file"
-        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        style="display: none"
-        @change="onOfflineArtifactPicked"
-      />
-    </div>
+    <!-- 发起评测 tab → ./eval/EvalRunTab.vue（状态经 :ctx 注入） -->
+    <EvalRunTab :ctx="evalCtx" />
+    <!-- 历史报告 tab → ./eval/EvalReportsTab.vue -->
+    <EvalReportsTab :ctx="evalCtx" />
+    <!-- 厂商评测 tab → ./eval/EvalVendorTab.vue -->
+    <EvalVendorTab :ctx="evalCtx" />
   </div>
 </template>
-
 <style scoped>
+
+
 .eval-center {
   padding: var(--space-3) var(--space-4);
 }
+
 /* 视图头 + 持久 tab 栏（design-flow: eval-center-redesign 三 tab 工作台） */
+
 .eval-head {
   display: flex;
   justify-content: space-between;
@@ -1297,15 +630,18 @@ function setSubset(e: Event) {
   margin-bottom: var(--space-3);
   flex-wrap: wrap;
 }
+
 .eval-title {
   font-size: var(--fs-xl);
   font-weight: 700;
 }
+
 .eval-sub {
   font-size: var(--fs-sm);
   color: var(--text-2);
   margin-top: 2px;
 }
+
 .eval-tabs {
   display: inline-flex;
   background: var(--surface-2);
@@ -1314,6 +650,7 @@ function setSubset(e: Event) {
   padding: 3px;
   gap: 2px;
 }
+
 .eval-tab {
   border: 0;
   background: transparent;
@@ -1323,193 +660,95 @@ function setSubset(e: Event) {
   border-radius: var(--radius-ctl);
   cursor: pointer;
 }
+
 .eval-tab.on {
   background: var(--surface);
   color: var(--primary);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
+
 /* 错误 / 提醒横幅（X01 服务未运行 / X02 评测失败 / X04 已跑过 / X05 拒收） */
+
 .eval-banner {
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
   margin-bottom: var(--space-3);
 }
+
 .eval-banner.danger {
   background: var(--danger-soft);
   border: 1px solid var(--danger-line);
 }
+
 .eval-banner.warn {
   background: var(--warn-soft);
   border: 1px solid var(--warn-line);
 }
+
 /* 信息横幅（V00 场景引言 / O01 场景 B 说明） */
+
 .eval-banner.info {
   background: var(--blue-soft);
   border: 1px solid var(--border);
 }
+
 .eval-banner.info b {
   color: var(--blue);
 }
+
 /* 横幅正文里的行内强调（引言横幅的 场景 A / 场景 B） */
+
 .eval-banner p b {
   display: inline;
   margin: 0;
   font-size: inherit;
 }
+
 .eval-banner b {
   display: block;
   margin-bottom: 4px;
   font-size: var(--fs-md);
 }
+
 .eval-banner.danger b {
   color: var(--danger-ink);
 }
+
 .eval-banner.warn b {
   color: var(--warn-ink);
 }
+
 .eval-banner p {
   margin: 0 0 var(--space-2);
   font-size: var(--fs-sm);
   color: var(--text-2);
   line-height: 1.6;
 }
+
 .banner-actions {
   display: flex;
   gap: var(--space-2);
 }
+
 /* 子视图返回链（多按钮时横排） */
-.back-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
+
 /* 最近报告速览 */
-.latest-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.report-actions {
-  margin-top: var(--space-4);
-}
+
 /* 测评表单：主操作行 + 高级选项折叠区（T2-2） */
-.eval-actions { display: flex; gap: var(--space-2); margin: var(--space-1) 0; }
+
 .eval-advanced { margin-top: var(--space-2); }
+
 /* 表单字段布局 */
-.field { margin-bottom: var(--space-3); }
-.field-label {
-  display: block;
-  margin-bottom: var(--space-1);
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.field-select { width: 100%; }
-.field-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.hint {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.job-meta {
-  margin: var(--space-2) 0 0;
-  font-size: var(--fs-ui);
-}
-.job-err {
-  color: var(--danger);
-  font-size: var(--fs-ui);
-  margin: var(--space-1) 0 0;
-  word-break: break-all;
-}
-.overall-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-ctl);
-  min-width: 90px;
-}
-.metric .k {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.metric .v {
-  font-size: var(--fs-xl);
-  font-weight: 700;
-}
-.sec-t {
-  margin: var(--space-4) 0 var(--space-2);
-  font-size: var(--fs-md);
-}
-.compare-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-}
-.compare-select { width: 240px; }
-.delta-up { color: var(--ok); }
-.delta-down { color: var(--danger); }
+
 /* 白话解读卡（报告人性化：结论标签 + 叙述行，全部由报告数据生成） */
-.digest {
-  padding: var(--space-3);
-  margin-bottom: var(--space-3);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-ctl);
-}
-.digest-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-.digest-line {
-  margin: var(--space-1) 0;
-  font-size: var(--fs-ui);
-  color: var(--text-2);
-  line-height: 1.7;
-}
+
 /* 首次使用指引（发起评测区顶部） */
-.first-hint { margin-bottom: var(--space-3); }
 
 /* ─── 厂商评测 · 场景选择（V00：A 实调 / B 文件臂）与指引（V02） ─── */
-.scen-hub { display: grid; gap: var(--space-3); }
-.scen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--space-3); align-items: start; }
-.scen-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
-.scen-card.a { border-top: 3px solid var(--primary); }
-.scen-card.b { border-top: 3px solid var(--violet); }
-.scen-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.scen-letter { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--radius-ctl); font-weight: 700; }
-.scen-card.a .scen-letter { background: var(--primary-soft); color: var(--primary); }
-.scen-card.b .scen-letter { background: var(--violet-soft); color: var(--violet); }
-.scen-title { font-weight: 700; }
-.scen-desc { margin: 0; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.7; }
-.scen-steps { margin: 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.8; }
-.scen-steps code { font-size: var(--fs-sm); }
-.scen-flow { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; font-size: var(--fs-sm); }
-.scen-flow .step { background: var(--violet-soft); color: var(--violet); border-radius: var(--radius-ctl); padding: 2px 8px; white-space: nowrap; }
-.scen-flow .arr { color: var(--muted); }
-.scen-note { margin: 0; }
-.scen-status { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); background: var(--surface-2); border-radius: var(--radius-ctl); }
-.scen-status .lbl { font-size: var(--fs-sm); color: var(--muted); }
-.scen-actions { display: flex; gap: var(--space-2); margin-top: auto; padding-top: var(--space-2); }
+
 /* V02 接入指引步骤 */
-.guide-steps { margin-bottom: var(--space-3); }
+
 /* V01 列表：状态单元格 / 表内提示行 / 表尾入口 */
-.vendor-status-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cell-note { margin: 2px 0 0; }
-.vendor-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+
 </style>
