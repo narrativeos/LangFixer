@@ -41,6 +41,9 @@ import {
   diffRowsOf,
 } from '../lib/evalDisplay'
 import { useEvalReports } from '../composables/useEvalReports'
+import { useOfflineArm } from '../composables/useOfflineArm'
+import type { OfflineRunRow } from '../composables/useOfflineArm'
+import { useVendorEval } from '../composables/useVendorEval'
 import { useGecStore } from '../stores/gec'
 
 import {
@@ -65,8 +68,6 @@ import type {
   EvalLayerStats,
   EvalReport,
   EvalReportSummary,
-  OfflineIngestResult,
-  OfflineRun,
   ProviderEndpointView,
 } from '../types'
 
@@ -95,17 +96,11 @@ const vendorEntry = ref(false)
 const activeTab = ref<'eval' | 'reports' | 'offline'>('eval')
 /** 历史报告 tab 内子视图：列表（R01）/ A/B 对比（R02）/ provider 矩阵（R03） */
 const reportsView = ref<'list' | 'compare' | 'matrix'>('list')
-/** 厂商评测 tab 内子视图（vendor-eval-scenarios）：hub = V00 场景选择（根屏）/
- *  vendors = V01 已接入列表 / guide = V02 接入指引 / ledger = O01 台账 /
- *  ingest = O02 回收 / run = O03 跑臂；tab 切回保留位置（与 reportsView 一致） */
-const offlineView = ref<'hub' | 'vendors' | 'guide' | 'ledger' | 'ingest' | 'run'>('hub')
 /** 测评服务（eval_server :4807）不可达 → 顶部 X01 横幅 */
 const serviceDown = ref(false)
 /** X04 已跑过提醒（导出命中）/ X05 回收被拒（gold 已发新版） */
 const dupReminder = ref(false)
 const rejectNotice = ref(false)
-/** 离线臂正在跑的厂商名（O03 标题 / 配置行用） */
-const runningOfflineVendor = ref('')
 
 function startDefaultRun() {
   form.value = { ...DEFAULT_FORM }
@@ -156,16 +151,7 @@ async function startRun() {
     for (const arm of arms) {
       const body: EvalRunRequest = { ...base, arm, smoke_policy: smokePolicy.value }
       if (batchId) body.batch_id = batchId
-      const r = await api.runEval(body)
-      job.value = {
-        id: r.job_id,
-        status: 'pending',
-        progress: { done: 0, total: base.subset ?? 0 },
-        created_at: new Date().toISOString(),
-      }
-      const j = await pollJob(r.job_id)
-      if (j.report_id) await loadReport(j.report_id)
-      await loadReports()
+      await pollRun(body, base.subset ?? 0)
       // 本批已发生实调 → 批内后续臂显示「已批准」不再拦
       if (withProvider) providerApproved.value = true
       if (pollAborted) break
@@ -194,6 +180,20 @@ function pollJob(id: string): Promise<EvalJob> {
     }
     step()
   })
+}
+
+/** 单臂发起 + 轮询到落地：startRun 的多臂循环与离线臂共用；running / 清报告前置由调用方包办 */
+async function pollRun(body: EvalRunRequest, totalSamples: number) {
+  const r = await api.runEval(body)
+  job.value = {
+    id: r.job_id,
+    status: 'pending',
+    progress: { done: 0, total: totalSamples },
+    created_at: new Date().toISOString(),
+  }
+  const j = await pollJob(r.job_id)
+  if (j.report_id) await loadReport(j.report_id)
+  await loadReports()
 }
 
 // ─────────────────────────── 报告 ───────────────────────────
@@ -292,137 +292,50 @@ const providerReuseHint = computed(() => {
     : ''
 })
 
-// ───── 离线臂（文件臂）：无 API 厂商的任务包导出 / 交付物回收 / 台账（docs/EVAL_PROVIDERS.md §9）─────
-
-type OfflineRunRow = OfflineRun & { orun_id: string }
-const offlineRunsMap = ref<Record<string, OfflineRun>>({})
-const offlineBusy = ref(false)
-const offlineIngestBusy = ref(false)
-const offlineVendor = ref('')
-const offlineConfirm = ref(false)
-const offlineForce = ref(false)
-const offlineLast = ref<OfflineIngestResult | null>(null)
-const offlineFileEl = ref<HTMLInputElement | null>(null)
-/** 当前要点回收的任务包（文件选择器回调时定位目标行） */
-let offlineIngestTarget = ''
-
-const offlineRunList = computed<OfflineRunRow[]>(() =>
-  Object.entries(offlineRunsMap.value)
-    .map(([orun_id, r]) => ({ orun_id, ...r }))
-    .sort((a, b) => (a.exported_at < b.exported_at ? 1 : -1)),
-)
-
-async function loadOfflineRuns() {
-  try {
-    offlineRunsMap.value = await api.offlineRuns()
-  } catch {
-    /* 测评服务未运行：离线台账置空不弹错（X01 横幅统一提示） */
-    offlineRunsMap.value = {}
-  }
-}
-
-async function exportOfflinePackage() {
-  offlineBusy.value = true
-  try {
-    const r = await api.offlineExport({
-      benchmark: form.value.benchmark,
-      split: form.value.split || null,
-      confirm: offlineConfirm.value,
-    })
-    toast(`任务包已导出：${r.n_samples} 句——台账行内「下载任务包」取 task.docx 交厂商`, 'ok')
-    dupReminder.value = false
-    await loadOfflineRuns()
-  } catch (e) {
-    const m = errMsg(e)
-    if (m.includes('已跑过提醒')) {
-      dupReminder.value = true // X04：O01 内横幅（重发=新批 / 取消）
-    } else toast(`任务包导出失败：${m}`, 'danger')
-  } finally {
-    offlineBusy.value = false
-  }
-}
-
-/** File → base64（DataURL 截头部；docx 几 MB 量级，不走 octet-stream 是为了复用 JSON 转发代理） */
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader()
-    fr.onload = () => {
-      const s = String(fr.result)
-      resolve(s.slice(s.indexOf(',') + 1))
+// ───── 离线臂（文件臂）：导出 / 回收 / 台账 / 跑臂 → useOfflineArm composable ─────
+// 跑臂前置（running / 中止轮询 / 清报告）与轮询本体经 launchArm 闭包接回组件核心
+const {
+  offlineView,
+  runningOfflineVendor,
+  offlineRunsMap,
+  offlineBusy,
+  offlineIngestBusy,
+  offlineVendor,
+  offlineConfirm,
+  offlineForce,
+  offlineLast,
+  offlineFileEl,
+  offlineIngestTarget,
+  downloadingPackage,
+  offlineRunList,
+  loadOfflineRuns,
+  exportOfflinePackage,
+  pickOfflineArtifact,
+  onOfflineArtifactPicked,
+  openIngest,
+  downloadPackage,
+  runArmFromLedger,
+  runIngestedArm,
+  reexportAsNewBatch,
+  forceReingest,
+} = useOfflineArm({
+  form,
+  dupReminder,
+  rejectNotice,
+  launchArm: async (body, total) => {
+    running.value = true
+    pollAborted = false
+    report.value = null
+    try {
+      await pollRun(body, total)
+    } finally {
+      running.value = false
     }
-    fr.onerror = () => reject(fr.error ?? new Error('文件读取失败'))
-    fr.readAsDataURL(file)
-  })
-}
-
-function pickOfflineArtifact(orunId: string) {
-  offlineIngestTarget = orunId
-  offlineFileEl.value?.click()
-}
-
-async function onOfflineArtifactPicked(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file || !offlineIngestTarget) return
-  offlineIngestBusy.value = true
-  try {
-    const r = await api.offlineIngest({
-      orun_id: offlineIngestTarget,
-      vendor: offlineVendor.value.trim() || 'vendor',
-      artifact_base64: await fileToBase64(file),
-      force: offlineForce.value,
-    })
-    offlineLast.value = r
-    rejectNotice.value = false
-    toast(
-      `回收完成：${r.vendor} 提案 ${r.n_proposals} 条 · 降级 ${r.downgraded} · 无署名 ${r.unattributed} · 锚点窗口 ${r.windows}（臂 ${r.arm}）`,
-      'ok',
-    )
-    await loadOfflineRuns()
-  } catch (e) {
-    const m = errMsg(e)
-    if (m.includes('已发新版')) rejectNotice.value = true // X05：force 强行回收 / 取消
-    else toast(`交付物回收失败：${m}`, 'danger')
-  } finally {
-    offlineIngestBusy.value = false
-  }
-}
-
-/** file:<vendor> 臂打分：与在线臂同管道；离线臂零实调，冒烟策略直接 full */
-async function runOfflineArm(run: OfflineRunRow, vendor: string) {
-  running.value = true
-  pollAborted = false
-  report.value = null
-  try {
-    const body: EvalRunRequest = {
-      benchmark: run.benchmark,
-      split: run.split ?? null,
-      arm: `file:${vendor}`,
-      mode: 'capability',
-      subset: null,
-      seed: 42,
-      workers: 8,
-      smoke_policy: 'full',
-    }
-    const r = await api.runEval(body)
-    job.value = {
-      id: r.job_id,
-      status: 'pending',
-      progress: { done: 0, total: run.n_samples },
-      created_at: new Date().toISOString(),
-    }
-    const j = await pollJob(r.job_id)
-    if (j.report_id) await loadReport(j.report_id)
-    await loadReports()
+  },
+  onArmDone: () => {
     activeTab.value = 'eval' // O03 → E03：离线臂完成直接看报告
-    offlineView.value = 'ledger'
-  } catch (e) {
-    toast(`离线臂评测发起失败：${errMsg(e)}`, 'danger')
-  } finally {
-    running.value = false
-  }
-}
+  },
+})
 
 // C03 provider 矩阵：当前基准同 gold digest 下每臂最新报告并排（增量列基于 current 基线）
 const matrixEntries = ref<EvalCompareEntry[]>([])
@@ -465,118 +378,21 @@ const matrixCols: LColumn<EvalCompareEntry>[] = [
   { key: 'note', label: '备注', width: '170px' },
 ]
 
-// ───── 厂商评测（design-flow: vendor-eval-scenarios · V00 场景选择 / V01 列表 / V02 指引 / V04 注记）─────
-
-/** 可实调判定（V00 计数 / 卡 A 标签 / V01 行状态共用）：上线 + 探测过 + 熔断未开 */
-function vendorEvaluable(ep: ProviderEndpointView): boolean {
-  return ep.enabled && ep.gate_passed && ep.breaker_state !== 'open'
-}
-/** V00 卡 A 状态行：可评测端点数 */
-const vendorEvaluableCount = computed(() => providers.value.filter(vendorEvaluable).length)
-/** V00 卡 A 每端点标签的悬停解释 */
-function vendorTagTitle(ep: ProviderEndpointView): string {
-  if (!ep.enabled) return '端点已下线，评测不会调用'
-  if (!ep.gate_passed) return '已上线但 E6 探测未通过，实调会被门禁拦下'
-  if (ep.breaker_state === 'open') return '连续失败触发熔断，调用被暂时拦下'
-  if (ep.breaker_state === 'half-open') return '熔断冷却后试探恢复中'
-  return '已上线 · E6 探测通过 · 熔断器 closed'
-}
-/** V00 卡 B 状态行：批次数 / 已回收厂商数 / 提案总数（遍历台账 vendors） */
-const offlineStats = computed(() => {
-  const vendors = new Set<string>()
-  let proposals = 0
-  for (const run of offlineRunList.value) {
-    for (const [name, v] of Object.entries(run.vendors)) {
-      vendors.add(name)
-      proposals += v.n_proposals
-    }
-  }
-  return { batches: offlineRunList.value.length, vendors: vendors.size, proposals }
-})
-
-interface VendorRow {
-  /** 端点 id（LTable row-key 用） */
-  id: string
-  ep: ProviderEndpointView
-  /** ok 可评测 / warn 探测未过 / break 熔断中 / off 已下线 */
-  status: 'ok' | 'warn' | 'break' | 'off'
-  statusText: string
-  tone: 'ok' | 'warn' | 'danger' | 'neutral'
-  /** X07 屏内解释横幅正文 */
-  explain: string
-  latestReport: EvalReportSummary | null
-}
-/** V01 列表行；状态判定优先级：已下线 > 探测未过 > 熔断中 > 可评测 */
-const vendorRows = computed<VendorRow[]>(() =>
-  providers.value.map((ep) => {
-    let status: VendorRow['status'] = 'ok'
-    let statusText = '可评测'
-    let tone: VendorRow['tone'] = 'ok'
-    let explain = ''
-    if (!ep.enabled) {
-      status = 'off'
-      statusText = '已下线'
-      tone = 'neutral'
-      explain = '端点已下线（enabled=false），评测不会调用它。到端点管理重新上线、E6 探测通过后即可评测。'
-    } else if (!ep.gate_passed) {
-      status = 'warn'
-      statusText = '探测未过'
-      tone = 'warn'
-      explain =
-        '端点已登记上线，但 E6 探测（样例句实调）未通过——实调会被门禁拦下，评测表单里该臂置灰。常见原因：鉴权失败（Key / appId 错）、端点不可达、响应字段路径与兼容层不符。'
-    } else if (ep.breaker_state === 'open') {
-      status = 'break'
-      statusText = '熔断中'
-      tone = 'danger'
-      explain = '连续失败触发了熔断器，调用被暂时拦下。冷却结束或修好配置后会自动半开重试；急用可去端点管理核对配置。'
-    }
-    const latestReport = reports.value.find((r) => r.arm === ep.arm_name) ?? null
-    return { id: ep.id, ep, status, statusText, tone, explain, latestReport }
-  }),
-)
-const vendorCols: LColumn<VendorRow>[] = [
-  { key: 'arm', label: '厂商（臂名）' },
-  { key: 'status', label: '状态', width: '150px' },
-  { key: 'fingerprint', label: '配置指纹', width: '140px' },
-  { key: 'latest', label: '最新报告', width: '140px' },
-  { key: 'ops', label: '操作', width: '90px' },
-]
-/** X07：屏内展开解释的端点 id（null = 收起；不做独立屏） */
-const blockedVendorId = ref<string | null>(null)
-const blockedRow = computed(() => vendorRows.value.find((r) => r.ep.id === blockedVendorId.value) ?? null)
-function showBlocked(ep: ProviderEndpointView) {
-  blockedVendorId.value = ep.id
-}
-function dismissBlocked() {
-  blockedVendorId.value = null
-}
-
-/** V04 场景注记 A：报告带端点实调摘要（只用 EvalReport.provider 现有字段，不发明成本/增量） */
-const providerReportNote = computed(() => {
-  const p = report.value?.provider
-  if (!p) return null
-  const latency: string[] = []
-  if (p.latency_ms_p95 != null) latency.push(`延迟 p95 ${p.latency_ms_p95}ms`)
-  if (p.latency_ms_p50 != null) latency.push(`p50 ${p.latency_ms_p50}ms`)
-  return {
-    identity: p.identity,
-    armName: p.arm_name,
-    latency: latency.length ? `本次实调：${latency.join(' · ')}。` : '',
-  }
-})
-/** V04 场景注记 B：file:<vendor> 臂 → 从离线台账取该厂商回收质量 */
-const offlineReportNote = computed(() => {
-  const arm = report.value?.arm ?? ''
-  if (!arm.startsWith('file:')) return null
-  const vendor = arm.slice('file:'.length)
-  for (const run of offlineRunList.value) {
-    const v = run.vendors[vendor]
-    if (v) {
-      return { vendor, n_proposals: v.n_proposals, downgraded: v.downgraded, unattributed: v.unattributed }
-    }
-  }
-  return null
-})
+// ───── 厂商评测（V00 / V01 / V02 / V04 投影）→ useVendorEval composable ─────
+const {
+  vendorEvaluable,
+  vendorTagTitle,
+  vendorEvaluableCount,
+  offlineStats,
+  vendorRows,
+  vendorCols,
+  blockedVendorId,
+  blockedRow,
+  showBlocked,
+  dismissBlocked,
+  providerReportNote,
+  offlineReportNote,
+} = useVendorEval({ providers, offlineRunList, reports, report })
 
 // ─────────────────────── 视图导航动作（design-flow 屏幕跳转） ───────────────────────
 
@@ -647,49 +463,6 @@ function gotoReportsList() {
 function openMatrix() {
   reportsView.value = 'matrix'
   void runProviderMatrix()
-}
-/** 离线台账 → 回收交付物（O02） */
-function openIngest(orunId: string) {
-  offlineIngestTarget = orunId
-  offlineView.value = 'ingest'
-}
-/** 离线台账「下载任务包」→ task.docx 进浏览器下载（web blob / 桌面 base64 在 client 抹平） */
-const downloadingPackage = ref(false)
-async function downloadPackage(orunId: string) {
-  downloadingPackage.value = true
-  try {
-    await api.offlinePackageDownload(orunId)
-  } catch (e) {
-    toast(`任务包下载失败：${errMsg(e)}`, 'danger')
-  } finally {
-    downloadingPackage.value = false
-  }
-}
-/** 离线台账「跑 file:<vendor>」→ 跑臂屏（O03） */
-function runArmFromLedger(row: OfflineRunRow, vendor: string) {
-  runningOfflineVendor.value = vendor
-  offlineView.value = 'run'
-  void runOfflineArm(row, vendor)
-}
-/** 回收成功（O02）→ 跑离线臂（O03） */
-function runIngestedArm(vendor: string) {
-  const run = offlineRunsMap.value[offlineIngestTarget]
-  if (!run) return
-  runningOfflineVendor.value = vendor
-  offlineView.value = 'run'
-  void runOfflineArm({ orun_id: offlineIngestTarget, ...run }, vendor)
-}
-/** X04「重发=新批」：勾 confirm 后重导 */
-function reexportAsNewBatch() {
-  offlineConfirm.value = true
-  dupReminder.value = false
-  void exportOfflinePackage()
-}
-/** X05「force 强行回收」：勾 force 后重选 .docx */
-function forceReingest() {
-  offlineForce.value = true
-  rejectNotice.value = false
-  offlineFileEl.value?.click()
 }
 /** 探测测评服务（eval_server :4807）可达性（X01 横幅） */
 async function probeService() {
