@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { EvalLayerStats, EvalReport } from '../types'
 import {
   armLabel,
+  digest8,
   digestVerdictOf,
+  jobStatusTone,
+  jobStatusLabel,
   diffRowsOf,
   layerOnFlag,
   modeLabel,
@@ -138,5 +141,22 @@ describe('diffRowsOf A/B 对比', () => {
     ])
     expect(rows[0]).toMatchObject({ a: 0.4, b: 0.55 })
     expect(Math.abs(rows[0]!.delta - 0.15)).toBeLessThan(1e-9)
+  })
+})
+
+describe('digest8 / jobStatus 展示单元', () => {
+  it('digest8 取 hex 段前 8 位；无前缀原样截', () => {
+    expect(digest8('sha256:abcdef1234567890')).toBe('abcdef12')
+    expect(digest8('abcdef1234567890')).toBe('abcdef12')
+  })
+  it('jobStatus：done/error 定调，其余进行中/排队', () => {
+    expect(jobStatusTone('done')).toBe('ok')
+    expect(jobStatusTone('error')).toBe('danger')
+    expect(jobStatusTone('running')).toBe('warn')
+    expect(jobStatusTone('pending')).toBe('warn')
+    expect(jobStatusLabel('done')).toBe('完成')
+    expect(jobStatusLabel('error')).toBe('失败')
+    expect(jobStatusLabel('running')).toBe('运行中')
+    expect(jobStatusLabel('pending')).toBe('排队中')
   })
 })

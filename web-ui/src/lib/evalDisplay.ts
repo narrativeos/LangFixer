@@ -4,7 +4,9 @@
  * 从 EvaluationCenter.vue 拆出（文件超 2000 行时的展示层下沉）。
  */
 import { pct } from './format'
-import type { EvalReport, EvalReportSummary } from '../types'
+import type { LColumn } from '../ui'
+import type { EvalLayerStats, EvalReport, EvalReportSummary } from '../types'
+import type { OfflineRunRow } from '../composables/useOfflineArm'
 
 /** 评测基准注册表（id ↔ 展示名 / 可用子集） */
 export const BENCHMARKS = [
@@ -22,6 +24,27 @@ export const BENCHMARKS = [
   { id: 'ctc21', name: 'CTC2021 校对集（zh · F0.5）', splits: ['ctc21'] },
   { id: 'jfleg', name: 'JFLEG（en · F0.5）', splits: ['dev', 'test'] },
 ]
+
+/** 评测基准下拉选项（表单 / 导出任务包屏共用） */
+export const BENCHMARK_OPTIONS = BENCHMARKS.map((b) => ({ value: b.id, label: b.name }))
+export const MODE_OPTIONS: { value: 'capability' | 'funnel'; label: string }[] = [
+  { value: 'capability', label: '能力（强制 LLM）' },
+  { value: 'funnel', label: '漏斗（自然级联）' },
+]
+
+/** 作业状态灯色 / 人话标签（任务进度屏与离线跑臂共用） */
+export function jobStatusTone(status: string): 'ok' | 'warn' | 'danger' {
+  return status === 'done' ? 'ok' : status === 'error' ? 'danger' : 'warn'
+}
+export function jobStatusLabel(status: string): string {
+  return status === 'done' ? '完成' : status === 'error' ? '失败' : status === 'running' ? '运行中' : '排队中'
+}
+
+/** gold 指纹短形（sha256:hex… → 前 8 位，与服务端 G.digest8 一致） */
+export function digest8(d: string): string {
+  const hex = d.includes(':') ? d.split(':')[1] : d
+  return hex.slice(0, 8)
+}
 
 export const LAYER_ORDER = ['rule', 'decision', 'knowledge', 'feature', 'statistical', 'llm']
 export const LAYER_NAMES: Record<string, string> = {
@@ -105,10 +128,16 @@ export function reportDigestLines(r: EvalReport | null): string[] {
 }
 
 /** A/B 对比差异行（B 相对 A 的 delta；缺任一份报告为空表） */
+export interface DiffRow {
+  label: string
+  a: number
+  b: number
+  delta: number
+}
 export function diffRowsOf(
   a: EvalReport | null | undefined,
   b: EvalReport | null | undefined,
-): { label: string; a: number; b: number; delta: number }[] {
+): DiffRow[] {
   if (!a || !b) return []
   const av = a.overall
   const bv = b.overall
@@ -127,3 +156,52 @@ export function diffRowsOf(
     },
   ]
 }
+
+// ─────────────────────── LTable 列定义（静态展示配置，与报告结构同源） ───────────────────────
+
+export type LayerView = { name: string } & EvalLayerStats
+
+export type EvalFunnelStep = EvalReport['funnel']['cumulative'][number]
+
+export const layerCols: LColumn<LayerView>[] = [
+  { key: 'name', label: '层', width: '110px' },
+  { key: 'n_pred', label: '预测', width: '70px', align: 'right' },
+  { key: 'tp_strict', label: 'TP 严格', width: '80px', align: 'right' },
+  { key: 'p_strict', label: 'P', width: '70px', align: 'right' },
+  { key: 'r_strict', label: 'R', width: '70px', align: 'right' },
+  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
+  { key: 'recall_share', label: '召回份额', width: '90px', align: 'right' },
+  { key: 'fp_overlap', label: 'FP 重叠', width: '80px', align: 'right' },
+  { key: 'gate', label: '门控 F1', width: '80px', align: 'right' },
+]
+
+export const funnelCumCols: LColumn<EvalFunnelStep>[] = [
+  { key: 'prefix', label: '级联前缀' },
+  { key: 'resolved', label: '解决 gold 编辑', width: '140px', align: 'right' },
+  { key: 'rate', label: '累计解决率', width: '120px', align: 'right' },
+]
+
+/** 臂/模式/句数并入人话报告名（reportLabel），列面只留时间 + 关键分数 */
+export const reportCols: LColumn<EvalReportSummary>[] = [
+  { key: 'id', label: '报告', width: '34%' },
+  { key: 'ts', label: '时间', width: '130px' },
+  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
+  { key: 'p_strict', label: 'P', width: '70px', align: 'right' },
+  { key: 'r_strict', label: 'R', width: '70px', align: 'right' },
+  { key: 'llm_reach', label: 'LLM 触达', width: '90px', align: 'right' },
+]
+
+export const diffCols: LColumn<DiffRow>[] = [
+  { key: 'label', label: '指标' },
+  { key: 'a', label: 'A', align: 'right' },
+  { key: 'b', label: 'B', align: 'right' },
+  { key: 'delta', label: 'Δ（B−A）', width: '120px', align: 'right' },
+]
+
+export const offlineCols: LColumn<OfflineRunRow>[] = [
+  { key: 'orun_id', label: '任务包' },
+  { key: 'n_samples', label: '句数', width: '70px', align: 'right' },
+  { key: 'exported_at', label: '导出时间', width: '160px' },
+  { key: 'vendors', label: '已回收厂商（提案/降级/无署名）' },
+  { key: 'ops', label: '操作', width: '180px' },
+]

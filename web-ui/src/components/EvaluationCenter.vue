@@ -23,25 +23,39 @@
  * 反思 / 训练 / 贡献与轮次 / 端点管理 / 可观测仍在 EvolutionCenter.vue；
  * 进化中心闭环导览的「测评」步经 store.requestNav('eval') 跳回本视图。
  */
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { errMsg } from '../lib/err'
 import { fmtNum, formatWhen, pct } from '../lib/format'
 import { EVAL_DEFAULTS } from '../lib/eval'
 import {
   BENCHMARKS,
+  BENCHMARK_OPTIONS,
+  MODE_OPTIONS,
   LAYER_ORDER,
   LAYER_NAMES,
+  layerCols,
+  funnelCumCols,
+  reportCols,
+  diffCols,
+  offlineCols,
+  type LayerView,
   armLabel,
-  modeLabel,
   layerOnFlag,
+  jobStatusTone,
+  jobStatusLabel,
   reportLabel,
   summaryVerdict,
   digestVerdictOf,
   reportDigestLines,
   diffRowsOf,
+  digest8,
 } from '../lib/evalDisplay'
 import { useEvalReports } from '../composables/useEvalReports'
 import { useOfflineArm } from '../composables/useOfflineArm'
+import { useEvalJob } from '../composables/useEvalJob'
+import { useEvalReportView } from '../composables/useEvalReportView'
+import { useProviderArms, SMOKE_POLICY_OPTIONS } from '../composables/useProviderArms'
+import { useProviderMatrix } from '../composables/useProviderMatrix'
 import type { OfflineRunRow } from '../composables/useOfflineArm'
 import { useVendorEval } from '../composables/useVendorEval'
 import { useGecStore } from '../stores/gec'
@@ -59,17 +73,8 @@ import {
   LTag,
   toast,
 } from '../ui'
-import type { LColumn } from '../ui'
 import { api } from '../api/client'
-import type {
-  EvalRunRequest,
-  EvalJob,
-  EvalCompareEntry,
-  EvalLayerStats,
-  EvalReport,
-  EvalReportSummary,
-  ProviderEndpointView,
-} from '../types'
+import type { EvalRunRequest } from '../types'
 
 /** 跨视图导航（V01/V02「看端点」→ 进化中心 · 端点管理 tab） */
 const store = useGecStore()
@@ -118,12 +123,20 @@ const armOptions = computed(() => [
   ...models.value,
 ])
 
-// ─────────────────────── 任务轮询 ───────────────────────
+// ─────────────────────── 报告 / 任务轮询 → useEvalReportView + useEvalJob ───────────────────────
 
-const job = ref<EvalJob | null>(null)
-const running = ref(false)
-let pollTimer: number | null = null
-let pollAborted = false
+// 报告本体 / 副标题 / A/B 对比取数；历史列表在 useEvalReports（与进化中心共用同一拉取实现）
+const { report, loadReport, reportDesc, compareA, compareB, reportA, reportB, loadCompare } =
+  useEvalReportView()
+const { reports, reportsLoading, loadReports } = useEvalReports()
+
+// 任务轮询核心（job / 单臂轮询 / 卸载清理）；单臂善后 = 取报告 + 刷新历史列表
+const { job, running, pollJob, pollRun, resetArmState, isAborted } = useEvalJob({
+  afterArmDone: async (reportId) => {
+    if (reportId) await loadReport(reportId)
+    await loadReports()
+  },
+})
 
 async function startRun() {
   const ablation: { decision?: boolean; l3?: boolean; knowledge?: boolean } = {}
@@ -145,7 +158,7 @@ async function startRun() {
     ? `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
     : null
   running.value = true
-  pollAborted = false
+  resetArmState()
   report.value = null
   try {
     for (const arm of arms) {
@@ -154,7 +167,7 @@ async function startRun() {
       await pollRun(body, base.subset ?? 0)
       // 本批已发生实调 → 批内后续臂显示「已批准」不再拦
       if (withProvider) providerApproved.value = true
-      if (pollAborted) break
+      if (isAborted()) break
     }
   } catch (e) {
     toast(`评测发起失败：${errMsg(e)}`, 'danger')
@@ -163,134 +176,16 @@ async function startRun() {
   }
 }
 
-/** 单臂轮询 Promise 化（复用 pollTimer，卸载清理语义不变） */
-function pollJob(id: string): Promise<EvalJob> {
-  return new Promise((resolve, reject) => {
-    const step = () => {
-      api
-        .evalJob(id)
-        .then((j) => {
-          job.value = j
-          if (j.status === 'done') resolve(j)
-          else if (j.status === 'error') reject(new Error(j.error || '评测失败'))
-          else if (pollAborted) reject(new Error('页面已离开，停止进度轮询'))
-          else pollTimer = window.setTimeout(step, 3000)
-        })
-        .catch((e) => reject(new Error(`进度查询失败：${errMsg(e)}`)))
-    }
-    step()
-  })
-}
-
-/** 单臂发起 + 轮询到落地：startRun 的多臂循环与离线臂共用；running / 清报告前置由调用方包办 */
-async function pollRun(body: EvalRunRequest, totalSamples: number) {
-  const r = await api.runEval(body)
-  job.value = {
-    id: r.job_id,
-    status: 'pending',
-    progress: { done: 0, total: totalSamples },
-    created_at: new Date().toISOString(),
-  }
-  const j = await pollJob(r.job_id)
-  if (j.report_id) await loadReport(j.report_id)
-  await loadReports()
-}
-
-// ─────────────────────────── 报告 ───────────────────────────
-
-const report = ref<EvalReport | null>(null)
-// 历史报告列表：与进化中心「贡献与轮次」共用同一拉取实现（含加载态 + 降级提示）
-const { reports, reportsLoading, loadReports } = useEvalReports()
-
-async function loadReport(id: string) {
-  try {
-    report.value = await api.getEvalReport(id)
-  } catch (e) {
-    toast(`报告加载失败：${errMsg(e)}`, 'danger')
-  }
-}
-
-/** gold 指纹短形（sha256:hex… → 前 8 位，与服务端 G.digest8 一致） */
-function digest8(d: string): string {
-  const hex = d.includes(':') ? d.split(':')[1] : d
-  return hex.slice(0, 8)
-}
-
-/** 报告头副标题：相对时间/句数/标准答案修改处数 + 数据集封存物 name@version·digest */
-const reportDesc = computed(() => {
-  const r = report.value
-  if (!r) return ''
-  const ds = r.dataset ? ` · ${r.dataset.name}@${r.dataset.version} digest=${digest8(r.dataset.digest)}` : ''
-  return `${formatWhen(r.ts)} · ${r.n_sentences} 句 · 标准答案修改 ${r.n_gold_edits} 处` + ds
-})
-
-// A/B 对比：选两份报告并排 diff
-const compareA = ref('')
-const compareB = ref('')
-const reportA = ref<EvalReport | null>(null)
-const reportB = ref<EvalReport | null>(null)
-
-async function loadCompare() {
-  if (!compareA.value || !compareB.value) return
-  try {
-    reportA.value = await api.getEvalReport(compareA.value)
-    reportB.value = await api.getEvalReport(compareB.value)
-  } catch (e) {
-    toast(`对比加载失败：${errMsg(e)}`, 'danger')
-  }
-}
-
-// ───── 第三批：外部端点（provider）臂 · 同批多臂 · 冒烟批次锁 ─────
-
-type SmokePolicy = 'smoke_then_full' | 'smoke_only' | 'full'
-const SMOKE_POLICY_OPTIONS: { value: SmokePolicy; label: string }[] = [
-  { value: 'smoke_then_full', label: '冒烟先行→全量' },
-  { value: 'smoke_only', label: '仅冒烟' },
-  { value: 'full', label: '直接全量' },
-]
-const smokePolicy = ref<SmokePolicy>('smoke_then_full')
-const providers = ref<ProviderEndpointView[]>([])
-/** 勾选的 provider 臂名集合（端点 arm_name = provider:<identity>[@实例]） */
-const providerSel = ref<string[]>([])
-/** 实调授权：每数据集一次显式批准（换数据集重置；批内不重复拦） */
-const providerApproved = ref(false)
-
-async function loadProviders() {
-  try {
-    providers.value = (await api.providersList()).endpoints
-  } catch {
-    /* 端点管理不可用（含桌面形态）：仅普通臂可用 */
-  }
-}
-
-function toggleProviderArm(arm: string, on: boolean) {
-  const s = new Set(providerSel.value)
-  if (on) s.add(arm)
-  else s.delete(arm)
-  providerSel.value = [...s]
-}
-
-// 换数据集（基准/子集）→ 实调授权需重新显式确认
-watch(
-  () => [form.value.benchmark, form.value.split],
-  () => {
-    providerApproved.value = false
-  },
-)
-
-/** 历史命中：同 bench+split+臂已有报告 → 默认复用缓存不重复实调；fresh = 强制重调 */
-const providerReuseHint = computed(() => {
-  if (!providerSel.value.length) return ''
-  const hits = reports.value.filter(
-    (r) =>
-      r.benchmark === form.value.benchmark &&
-      (r.split ?? null) === (form.value.split ?? null) &&
-      providerSel.value.includes(r.arm),
-  )
-  return hits.length
-    ? `${hits.map((h) => h.arm).join('、')} 已有历史结果：默认复用（不重复实调）；需强制重调请勾 fresh`
-    : ''
-})
+// ───── 第三批：外部端点（provider）臂 · 同批多臂 · 冒烟批次锁 → useProviderArms ─────
+const {
+  smokePolicy,
+  providers,
+  providerSel,
+  providerApproved,
+  loadProviders,
+  toggleProviderArm,
+  providerReuseHint,
+} = useProviderArms({ form, reports })
 
 // ───── 离线臂（文件臂）：导出 / 回收 / 台账 / 跑臂 → useOfflineArm composable ─────
 // 跑臂前置（running / 中止轮询 / 清报告）与轮询本体经 launchArm 闭包接回组件核心
@@ -324,7 +219,7 @@ const {
   rejectNotice,
   launchArm: async (body, total) => {
     running.value = true
-    pollAborted = false
+    resetArmState()
     report.value = null
     try {
       await pollRun(body, total)
@@ -337,46 +232,11 @@ const {
   },
 })
 
-// C03 provider 矩阵：当前基准同 gold digest 下每臂最新报告并排（增量列基于 current 基线）
-const matrixEntries = ref<EvalCompareEntry[]>([])
-const matrixLoading = ref(false)
-
-async function runProviderMatrix() {
-  const inBm = reports.value.filter((r) => r.benchmark === form.value.benchmark && r.digest)
-  if (!inBm.length) {
-    toast('该基准还没有带 gold 指纹的报告；先发起一次评测', 'warn')
-    return
-  }
-  // 报告列表新→旧：锁最新 digest（E5 跨版本拒比），每臂取最新一份
-  const digest = inBm[0].digest
-  const seen = new Set<string>()
-  const ids: string[] = []
-  for (const r of inBm) {
-    if (r.digest !== digest || seen.has(r.arm)) continue
-    seen.add(r.arm)
-    ids.push(r.id)
-  }
-  matrixLoading.value = true
-  try {
-    const c = await api.evalCompare(ids)
-    matrixEntries.value = c.reports
-  } catch (e) {
-    matrixEntries.value = []
-    toast(`provider 矩阵生成失败：${errMsg(e)}`, 'danger')
-  } finally {
-    matrixLoading.value = false
-  }
-}
-
-const matrixCols: LColumn<EvalCompareEntry>[] = [
-  { key: 'arm', label: '臂' },
-  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
-  { key: 'incremental_recall', label: '增量召回', width: '90px', align: 'right' },
-  { key: 'incremental_fp', label: '增量 FP', width: '80px', align: 'right' },
-  { key: 'latency_ms_p95', label: 'p95', width: '80px', align: 'right' },
-  { key: 'consistency', label: '一致率', width: '80px', align: 'right' },
-  { key: 'note', label: '备注', width: '170px' },
-]
+// C03 provider 矩阵：同 gold digest 下每臂最新报告并排 → useProviderMatrix
+const { matrixEntries, matrixLoading, matrixCols, runProviderMatrix } = useProviderMatrix({
+  reports,
+  benchmark: () => form.value.benchmark,
+})
 
 // ───── 厂商评测（V00 / V01 / V02 / V04 投影）→ useVendorEval composable ─────
 const {
@@ -522,20 +382,10 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(() => {
-  pollAborted = true
-  if (pollTimer) window.clearTimeout(pollTimer)
-})
-
 // ─────────────────────── 原语绑定辅助（纯展示层，不改作业逻辑） ───────────────────────
 
 const asStr = (v: string | number): string => String(v)
 
-const BENCHMARK_OPTIONS = BENCHMARKS.map((b) => ({ value: b.id, label: b.name }))
-const MODE_OPTIONS: { value: 'capability' | 'funnel'; label: string }[] = [
-  { value: 'capability', label: '能力（强制 LLM）' },
-  { value: 'funnel', label: '漏斗（自然级联）' },
-]
 const armSelectOptions = computed(() => armOptions.value.map((a) => ({ value: a.id, label: a.name })))
 const splitOptions = computed(() => [
   { value: '', label: '全部' },
@@ -553,61 +403,7 @@ function setSubset(e: Event) {
   form.value.subset = v === '' ? null : Number(v)
 }
 
-function jobStatusTone(status: string): 'ok' | 'warn' | 'danger' {
-  return status === 'done' ? 'ok' : status === 'error' ? 'danger' : 'warn'
-}
-function jobStatusLabel(status: string): string {
-  return status === 'done' ? '完成' : status === 'error' ? '失败' : status === 'running' ? '运行中' : '排队中'
-}
 
-// ─────────────────────── LTable 列定义 ───────────────────────
-
-type LayerView = { name: string } & EvalLayerStats
-
-type EvalFunnelStep = EvalReport['funnel']['cumulative'][number]
-
-const layerCols: LColumn<LayerView>[] = [
-  { key: 'name', label: '层', width: '110px' },
-  { key: 'n_pred', label: '预测', width: '70px', align: 'right' },
-  { key: 'tp_strict', label: 'TP 严格', width: '80px', align: 'right' },
-  { key: 'p_strict', label: 'P', width: '70px', align: 'right' },
-  { key: 'r_strict', label: 'R', width: '70px', align: 'right' },
-  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
-  { key: 'recall_share', label: '召回份额', width: '90px', align: 'right' },
-  { key: 'fp_overlap', label: 'FP 重叠', width: '80px', align: 'right' },
-  { key: 'gate', label: '门控 F1', width: '80px', align: 'right' },
-]
-
-const funnelCumCols: LColumn<EvalFunnelStep>[] = [
-  { key: 'prefix', label: '级联前缀' },
-  { key: 'resolved', label: '解决 gold 编辑', width: '140px', align: 'right' },
-  { key: 'rate', label: '累计解决率', width: '120px', align: 'right' },
-]
-
-/** 臂/模式/句数并入人话报告名（reportLabel），列面只留时间 + 关键分数 */
-const reportCols: LColumn<EvalReportSummary>[] = [
-  { key: 'id', label: '报告', width: '34%' },
-  { key: 'ts', label: '时间', width: '130px' },
-  { key: 'f_beta', label: 'Fβ', width: '80px', align: 'right' },
-  { key: 'p_strict', label: 'P', width: '70px', align: 'right' },
-  { key: 'r_strict', label: 'R', width: '70px', align: 'right' },
-  { key: 'llm_reach', label: 'LLM 触达', width: '90px', align: 'right' },
-]
-
-const diffCols: LColumn<{ label: string; a: number; b: number; delta: number }>[] = [
-  { key: 'label', label: '指标' },
-  { key: 'a', label: 'A', align: 'right' },
-  { key: 'b', label: 'B', align: 'right' },
-  { key: 'delta', label: 'Δ（B−A）', width: '120px', align: 'right' },
-]
-
-const offlineCols: LColumn<OfflineRunRow>[] = [
-  { key: 'orun_id', label: '任务包' },
-  { key: 'n_samples', label: '句数', width: '70px', align: 'right' },
-  { key: 'exported_at', label: '导出时间', width: '160px' },
-  { key: 'vendors', label: '已回收厂商（提案/降级/无署名）' },
-  { key: 'ops', label: '操作', width: '180px' },
-]
 </script>
 
 <template>
