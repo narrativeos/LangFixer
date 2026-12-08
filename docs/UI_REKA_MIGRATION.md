@@ -26,12 +26,13 @@
 | LPopover | 47 | 手写 document 监听、无焦点管理、absolute 定位被容器裁剪 | ✅ **已换**（`1a5d667`） |
 | LToaster + toast.ts | 35 | 无堆叠动画、无焦点圈闭、自动-dismiss 是裸 setTimeout | **S2** |
 | LTable | 122 | 排序/选中/固定列逻辑手写，无虚拟滚动 | **S6**（TanStack） |
-| LSelect | 21 | 原生 select——浏览器已给足 a11y，缺的是键盘 typeahead 与受控组合 | 缓议 |
+| LSelect | 21 | 原生 select——浏览器已给足 a11y，缺的是键盘 typeahead 与受控组合 | ✅ 收官已换（组合键盘+portal） |
 | LSwitch | 19 | role/aria 已手写对——缺的是键盘组合与表单提交语义 | ✅ **S4 已换** |
-| LCheckbox | 16 | 原生 input 的 a11y 本对；Reka 增量（indeterminate/分组）当前无使用场景 | **保留原生**（例外登记） |
+| LCheckbox | 16 | 原生 input 的 a11y 本对；Reka 增量（indeterminate/分组）当前无使用场景 | ✅ 收官已换（as='label' 保点文字切换） |
 | LSegmented | 24 | role=tablist 已挂——缺方向键导航与 roving tabindex | S4 |
 | LDialog | 40 | 原生 `<dialog>` showModal——top layer + 焦点圈闭本来就有 | S5（仅当遇到裁切/嵌套需求） |
-| LButton/LTag/LDot/LProgress/LSection/LEmpty/LSidebar/LInput | ~150 | 纯视觉，无行为可外包 | **不动** |
+| LButton/LTag/LDot/LSection/LEmpty/LSidebar/LInput | ~150 | 纯视觉，无行为可外包 | **不动** |
+| LProgress | 14 | 手写 role/aria——Reka 有 Progress 原语 | ✅ 收官已换 |
 
 ## 3. 换用映射（reka-ui 2.12 原语）
 
@@ -55,7 +56,7 @@
 | S2 | LToaster 换 Toast 家族；34 个调用方零改动 | 高（反馈是产品主线） | ✅ `94ff070`（踩坑：ToastAnnounce 非公开导出） |
 | S3 | LSegmented 换 Tabs 家族（评测中心 tab 栏首当其冲） | 中（键盘导航实缺） | ✅ `ff4023b`（CSS 零改动，选择器照旧命中） |
 | S4 | LSwitch 换 SwitchRoot；LCheckbox 登记为保留原生例外 | 中 | ✅ 本提交 |
-| S5 | LDialog 按需（先在 S2/S3 后观察是否仍有裁切/嵌套事故） | 低（原生 dialog 够用） | 按需 |
+| S5 | LDialog 换 Dialog 家族（收官收编）；::backdrop 换真实 Overlay | 低（原生够用）但用户令全量 | ✅ `316f39d` |
 | S6 | LTable 逻辑层换 TanStack + 虚拟滚动（评测报告表 2000+ 行场景） | 高（性能+规范双收） | ✅ `766bdfe`（>300 行自动虚拟，排序进行模型） |
 
 **每片验收**：三关绿 + 公共面 diff=0 + 调用方零改动 + `npm run build` 产物
@@ -87,6 +88,10 @@ ui/ 的行为面全部由原语供给；此文档退役，残留经验并入 UI_
 
 **2026-12-08 收官记录**：S1–S4、S6 全部落地（`1a5d667` → `766bdfe` 五提交），
 调用方累计 63 处零改动；唯二行为差异已登记（排序三击循环、toast 播报
-交由 Viewport）；bundle 增量 raw 约 +86 kB（gzip 约 +25 kB，预算内）；
-S5 LDialog 维持按需；LCheckbox/LSelect 登记为保留原生例外。待办仅剩：
-在真实 2000 行报告表上补一条 P95 读数后，此文档退役。
+交由 Viewport）；bundle 增量 raw 约 +86 kB（gzip 约 +25 kB，预算内）。
+
+**同日全量收官**（`316f39d`）：LDialog（S5 收编）/LSelect/LCheckbox/LProgress
+四件一并换心；例外全部销案——原语家族覆盖 12/17 导出，剩余 5 件
+（LButton/LTag/LDot/LSection/LEmpty/LSidebar/LInput 中的纯视觉件）无
+原语可换也不需换。待办仅剩：在真实 2000 行报告表上补一条 P95 读数后，
+此文档退役。
