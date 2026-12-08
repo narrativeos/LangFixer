@@ -1110,8 +1110,9 @@ function setLlmModelId(v: string | number) {
   </div>
 </template>
 
-<style scoped>
-.ops-account {
+<style>
+
+.settings-wrap .ops-account {
   display: flex;
   gap: var(--space-2);
   align-items: flex-start;
@@ -1122,18 +1123,18 @@ function setLlmModelId(v: string | number) {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-.ops-account .sub {
+.settings-wrap .ops-account .sub {
   flex: 1;
   min-width: 0;
 }
 .settings-wrap { display: flex; flex-direction: column; gap: var(--space-3); max-width: 760px; }
 .settings-wrap .l-section { margin-bottom: 0; }
 /* 锚点直达高亮（PipelineStatus 点击 → 对应卡片滚动定位后短暂高亮） */
-.settings-card.anchor-flash {
+.settings-wrap .settings-card.anchor-flash {
   box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow-sm);
   transition: box-shadow 0.3s ease;
 }
-.field {
+.settings-wrap .field {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr);
   column-gap: var(--space-3);
@@ -1141,17 +1142,17 @@ function setLlmModelId(v: string | number) {
   padding: var(--space-1) 0;
   font-size: var(--fs-ui);
 }
-.field__label { color: var(--text-2); }
-.field__ctl { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.settings-wrap .field__label { color: var(--text-2); }
+.settings-wrap .field__ctl { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
 /* ③ LLM 两臂配置分组（主判 / 影子）：视觉独立，自动双判开关居两者之间 */
-.arm-group {
+.settings-wrap .arm-group {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-3) 0;
   margin: var(--space-2) 0;
   background: var(--surface-2);
 }
-.arm-group__title {
+.settings-wrap .arm-group__title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
@@ -1159,24 +1160,24 @@ function setLlmModelId(v: string | number) {
   color: var(--text);
   padding-top: var(--space-1);
 }
-.arm-group--off { opacity: 0.55; }
-.field__ctl--checks { gap: var(--space-4); }
-.field__ctl--wrap { flex-direction: column; align-items: flex-start; }
-.w-120 { width: calc(var(--space-7) * 2 + var(--space-2)); }
-.w-200 { width: calc(var(--space-7) * 4 + var(--space-2)); }
-.w-240 { width: calc(var(--space-7) * 5); }
-.w-280 { width: calc(var(--space-7) * 5 + var(--space-7)); }
-.w-420 { width: 100%; max-width: calc(var(--space-7) * 8 + var(--space-3)); }
-.desc { font-size: var(--fs-ui); color: var(--text-2); line-height: var(--lh-body); }
-.hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-body); margin-top: var(--space-1); }
-.hint--block { margin-top: 0; }
-.hint--row { display: flex; align-items: center; gap: var(--space-2); }
-.sub { color: var(--muted); font-size: var(--fs-sm); }
-.actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.actions--mt { margin-top: var(--space-2); }
-.saved { color: var(--ok); font-size: var(--fs-ui); }
-.loading { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-ui); }
-.banner {
+.settings-wrap .arm-group--off { opacity: 0.55; }
+.settings-wrap .field__ctl--checks { gap: var(--space-4); }
+.settings-wrap .field__ctl--wrap { flex-direction: column; align-items: flex-start; }
+.settings-wrap .w-120 { width: calc(var(--space-7) * 2 + var(--space-2)); }
+.settings-wrap .w-200 { width: calc(var(--space-7) * 4 + var(--space-2)); }
+.settings-wrap .w-240 { width: calc(var(--space-7) * 5); }
+.settings-wrap .w-280 { width: calc(var(--space-7) * 5 + var(--space-7)); }
+.settings-wrap .w-420 { width: 100%; max-width: calc(var(--space-7) * 8 + var(--space-3)); }
+.settings-wrap .desc { font-size: var(--fs-ui); color: var(--text-2); line-height: var(--lh-body); }
+.settings-wrap .hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-body); margin-top: var(--space-1); }
+.settings-wrap .hint--block { margin-top: 0; }
+.settings-wrap .hint--row { display: flex; align-items: center; gap: var(--space-2); }
+.settings-wrap .sub { color: var(--muted); font-size: var(--fs-sm); }
+.settings-wrap .actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.settings-wrap .actions--mt { margin-top: var(--space-2); }
+.settings-wrap .saved { color: var(--ok); font-size: var(--fs-ui); }
+.settings-wrap .loading { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-ui); }
+.settings-wrap .banner {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -1190,35 +1191,36 @@ function setLlmModelId(v: string | number) {
   border-radius: var(--radius-sm);
 }
 /* 结果行状态色：红色只用于「未通过 / 失败」 */
-.apply-ok { color: var(--ok); font-size: var(--fs-ui); }
-.apply-err { color: var(--danger); font-size: var(--fs-ui); }
+.settings-wrap .apply-ok { color: var(--ok); font-size: var(--fs-ui); }
+.settings-wrap .apply-err { color: var(--danger); font-size: var(--fs-ui); }
 /* 「测试全部」逐项结果行 */
-.test-line { font-size: var(--fs-ui); line-height: 1.9; }
+.settings-wrap .test-line { font-size: var(--fs-ui); line-height: 1.9; }
 /* 「工作场景与角色」能力位行 */
-.cap-row {
+.settings-wrap .cap-row {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
   padding: var(--space-2) 0; border-bottom: 1px dashed var(--border);
 }
-.cap-row:last-of-type { border-bottom: none; }
-.ops-unlock { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.ops-unlock .l-input { max-width: 320px; flex: 1; min-width: 0; }
-.confirm-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
+.settings-wrap .cap-row:last-of-type { border-bottom: none; }
+.settings-wrap .ops-unlock { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-wrap .ops-unlock .l-input { max-width: 320px; flex: 1; min-width: 0; }
+.settings-wrap .confirm-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
 /* 依赖服务状态行（监督器快照） */
-.dep-row { padding: var(--space-2) 0; border-bottom: 1px dashed var(--border); }
-.dep-row:last-of-type { border-bottom: none; }
-.dep-row__main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
-.dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
-.channel-ep-row {
+.settings-wrap .dep-row { padding: var(--space-2) 0; border-bottom: 1px dashed var(--border); }
+.settings-wrap .dep-row:last-of-type { border-bottom: none; }
+.settings-wrap .dep-row__main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.settings-wrap .dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
+.settings-wrap .dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-wrap .dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
+.settings-wrap .channel-ep-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-.spin {
+.settings-wrap .spin {
   width: var(--space-3); height: var(--space-3); flex: none; display: inline-block;
   border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor; border-radius: 50%;
   animation: l-spin 0.7s linear infinite;
 }
+
 </style>
