@@ -93,6 +93,8 @@ BENCHMARKS = {
     "miduf": {"file": "miduf_gold.json", "lang": "zh", "splits": ["miduf"], "beta": 0.5},
     "ctc21": {"file": "ctc21_gold.json", "lang": "zh", "splits": ["ctc21"], "beta": 0.5},
     "jfleg": {"file": "jfleg_gold.json", "lang": "en", "splits": ["dev", "test"], "beta": 0.5},
+    # CEC-Blind 盲测：零曝光自建语料（cec-corpus 三道闸 + 专家复核；审校大赛题源）
+    "cecblind": {"file": "cecblind_gold.json", "lang": "zh", "splits": ["eval"], "beta": 0.5},
 }
 
 

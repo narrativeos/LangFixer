@@ -23,6 +23,8 @@ export const BENCHMARKS = [
   { id: 'miduf', name: '蜜度 2022 决赛（zh · F0.5）', splits: ['miduf'] },
   { id: 'ctc21', name: 'CTC2021 校对集（zh · F0.5）', splits: ['ctc21'] },
   { id: 'jfleg', name: 'JFLEG（en · F0.5）', splits: ['dev', 'test'] },
+  // 零曝光自建盲测（cec-corpus 出料）：审校大赛题源
+  { id: 'cecblind', name: 'CEC-Blind 盲测（zh · F0.5）', splits: ['eval'] },
 ]
 
 /** 评测基准下拉选项（表单 / 导出任务包屏共用） */
