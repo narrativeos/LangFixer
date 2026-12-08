@@ -26,9 +26,9 @@
 | LPopover | 47 | 手写 document 监听、无焦点管理、absolute 定位被容器裁剪 | ✅ **已换**（`1a5d667`） |
 | LToaster + toast.ts | 35 | 无堆叠动画、无焦点圈闭、自动-dismiss 是裸 setTimeout | **S2** |
 | LTable | 122 | 排序/选中/固定列逻辑手写，无虚拟滚动 | **S6**（TanStack） |
-| LSelect | 21 | 原生 select——浏览器已给足 a11y，缺的是键盘 typeahead 与受控组合 | S3（低收益，可缓） |
-| LSwitch | 19 | role/aria 已手写对——缺的是键盘组合与表单提交语义 | S3 |
-| LCheckbox | 16 | 同上 | S3 |
+| LSelect | 21 | 原生 select——浏览器已给足 a11y，缺的是键盘 typeahead 与受控组合 | 缓议 |
+| LSwitch | 19 | role/aria 已手写对——缺的是键盘组合与表单提交语义 | ✅ **S4 已换** |
+| LCheckbox | 16 | 原生 input 的 a11y 本对；Reka 增量（indeterminate/分组）当前无使用场景 | **保留原生**（例外登记） |
 | LSegmented | 24 | role=tablist 已挂——缺方向键导航与 roving tabindex | S4 |
 | LDialog | 40 | 原生 `<dialog>` showModal——top layer + 焦点圈闭本来就有 | S5（仅当遇到裁切/嵌套需求） |
 | LButton/LTag/LDot/LProgress/LSection/LEmpty/LSidebar/LInput | ~150 | 纯视觉，无行为可外包 | **不动** |
@@ -52,9 +52,9 @@
 | 片 | 内容 | 动机强度 | 预估 |
 |---|---|---|---|
 | S1 ✅ | LPopover | 高（8 调用方、裁切实伤） | 已完成 |
-| S2 | LToaster + toast.ts 换 Toast 家族；34 个调用方零改动（公共 API `toast()/dismissToast()` 保留） | 高（反馈是产品主线） | 半天 |
-| S3 | LSegmented 换 Tabs 家族（评测中心 tab 栏首当其冲） | 中（键盘导航实缺） | 半天 |
-| S4 | LSwitch/LCheckbox 换表单原语 | 中 | 半天 |
+| S2 | LToaster 换 Toast 家族；34 个调用方零改动 | 高（反馈是产品主线） | ✅ `94ff070`（踩坑：ToastAnnounce 非公开导出） |
+| S3 | LSegmented 换 Tabs 家族（评测中心 tab 栏首当其冲） | 中（键盘导航实缺） | ✅ `ff4023b`（CSS 零改动，选择器照旧命中） |
+| S4 | LSwitch 换 SwitchRoot；LCheckbox 登记为保留原生例外 | 中 | ✅ 本提交 |
 | S5 | LDialog 按需（先在 S2/S3 后观察是否仍有裁切/嵌套事故） | 低（原生 dialog 够用） | 按需 |
 | S6 | LTable 逻辑层换 TanStack + 虚拟滚动（评测报告表 2000+ 行场景） | 高（性能+规范双收） | 2–3 天，单独一轮 |
 
