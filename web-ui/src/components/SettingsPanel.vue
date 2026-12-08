@@ -1131,7 +1131,8 @@ function setLlmModelId(v: string | number) {
    卡片原子（break-inside: avoid）不跨列切割；窄屏自动回落单列。
    列间/卡间用 margin，不用 gap（columns 不认 flex gap）。 */
 .settings-wrap { display: block; columns: 680px 4; column-gap: var(--space-7); }
-.settings-wrap > * { break-inside: avoid; margin-bottom: var(--space-4); }
+.settings-wrap > * { break-inside: avoid; margin-bottom: var(--space-7); }
+.settings-wrap > .l-section { margin-bottom: var(--space-7); }
 /* 锚点直达高亮（PipelineStatus 点击 → 对应卡片滚动定位后短暂高亮） */
 .settings-wrap .settings-card.anchor-flash {
   box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow-sm);
