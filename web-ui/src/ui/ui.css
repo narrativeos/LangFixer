@@ -29,33 +29,6 @@ select.l-select:focus-visible,
   background-repeat: no-repeat;
   background-position: right 9px center;
 }
-/* Reka Select：触发器与下拉面板 */
-.l-select-trigger {
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-}
-.l-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-select-content {
-  z-index: 40;
-  min-width: var(--reka-select-trigger-width);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-pop);
-  overflow: hidden;
-}
-.l-select-item {
-  display: flex;
-  align-items: center;
-  padding: 6px var(--space-3);
-  font-size: var(--fs-ui);
-  color: var(--text);
-  cursor: pointer;
-  outline: none;
-}
-.l-select-item[data-highlighted] { background: var(--surface-2); }
-.l-select-item[data-state='checked'] { font-weight: 500; color: var(--accent); }
 
 button.l-btn {
   display: inline-flex;
@@ -266,8 +239,7 @@ table.l-table { width: 100%; border-collapse: collapse; font-size: var(--fs-ui);
 .l-table.l-compact td, .l-table.l-compact th { height: var(--h-control); }
 
 /* 对话框:用原生 <dialog>,Esc / 遮罩点击原生支持;仅三处破例使用 */
-dialog.l-dialog,
-.l-dialog {
+dialog.l-dialog {
   width: min(480px, calc(100vw - 48px));
   padding: var(--space-5);
   color: var(--text);
@@ -276,26 +248,10 @@ dialog.l-dialog,
   border-radius: var(--radius);
   box-shadow: var(--shadow-pop);
 }
-/* Reka Dialog：portal 后不再走 top-layer，定位/遮罩改由真实元素承担 */
-.l-dialog {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 50;
-}
-.l-dialog-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 45;
-  background: rgba(15, 18, 30, 0.45);
-}
 dialog.l-dialog::backdrop { background: rgba(15, 18, 30, 0.45); }
 dialog.l-dialog h2 { margin: 0 0 var(--space-2); font-size: var(--fs-lg); }
-.l-dialog .l-dialog__title { margin: 0 0 var(--space-2); font-size: var(--fs-lg); }
 dialog.l-dialog .l-dialog__desc { margin: 0 0 var(--space-4); font-size: var(--fs-ui); color: var(--text-2); }
-dialog.l-dialog menu.l-dialog__foot,
-.l-dialog menu.l-dialog__foot {
+dialog.l-dialog menu.l-dialog__foot {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
@@ -449,31 +405,6 @@ dialog.l-dialog menu.l-dialog__foot,
   cursor: pointer;
 }
 .l-checkbox input { width: 14px; height: 14px; accent-color: var(--accent); }
-/* Reka CheckboxRoot 盒子（原生 input 规则保留兼容，新控件走这套） */
-.l-checkbox-box {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 3px;
-  cursor: pointer;
-  vertical-align: middle;
-}
-.l-checkbox-box[data-state='checked'] {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.l-checkbox-box:disabled { opacity: 0.45; cursor: default; }
-.l-checkbox-mark {
-  font-size: 10px;
-  line-height: 1;
-  font-style: normal;
-  color: #fff;
-}
 
 /* 说明横幅:深链/能力未解锁提示(不弹窗) */
 .l-banner {

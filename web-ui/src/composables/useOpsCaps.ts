@@ -7,7 +7,7 @@
 import { ref } from 'vue'
 import { errMsg } from '../lib/err'
 import { identity } from '../lib/auth'
-import { markOpsUserChoice, markOpsSessionUnlocked } from '../lib/caps'
+import { markOpsUserChoice } from '../lib/caps'
 import { toast } from '../ui/toast'
 import { api, isTauri } from '../api/client'
 import { useGecStore } from '../stores/gec'
@@ -47,7 +47,6 @@ export function useOpsCaps() {
     try {
       await api.opsUnlock(opsToken.value || undefined)
       store.setCap('ops', true)
-      markOpsSessionUnlocked() // 非超管：解锁只在本会话生效，不留设备级痕迹
       showOpsToken.value = false
       opsToken.value = ''
       toast('已解锁平台运营功能', 'ok')
