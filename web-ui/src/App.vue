@@ -23,7 +23,7 @@ import PatrolPanel from './components/PatrolPanel.vue'
 import TokenGate from './components/TokenGate.vue'
 import InviteGate from './components/InviteGate.vue'
 import WorkbenchView from './views/WorkbenchView.vue'
-import { viewAllowed, hasOpsUserChoice, type AppView } from './lib/caps'
+import { viewAllowed, hasOpsUserChoice, hasOpsSessionUnlocked, type AppView } from './lib/caps'
 import { ALL_VIEWS, CONSOLE_ORDER, VIEW_DEFS, shellOf } from './lib/views'
 import { api, isTauri, tauriListen } from './api/client'
 import { gateReady, identity, initGate, inviteCode } from './lib/auth'
@@ -64,7 +64,12 @@ const inConsole = computed(() => shellOf(activeView.value) === 'console')
 /** 运营台侧栏条目与可达性的单一判定(壳/侧栏/深链/菜单共用) */
 function consoleItemVisible(v: AppView): boolean {
   if (v === 'rules' || v === 'knowledge' || v === 'evolution' || v === 'eval' || v === 'patrol')
-    return store.caps.ops
+    // 网关形态钉身份：caps.ops 是设备级偏好，超管开过后同浏览器切普通账号
+    // 不得泄漏运营台可见性；非超管的 token 解锁是会话级的（sessionStorage）
+    return (
+      store.caps.ops &&
+      (!identity.value.gateway || identity.value.admin || hasOpsSessionUnlocked())
+    )
   if (v === 'layers') return identity.value.gateway || store.caps.ops
   if (v === 'access') return !isTauri
   if (v === 'settings') return canConfigure.value
