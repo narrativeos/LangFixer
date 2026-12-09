@@ -1,0 +1,6 @@
+# Orca worktree 设置:新工作树创建后自动运行(见 docs/model/orca-yaml)
+scripts:
+  setup: |
+    # 预热依赖下载,agent 启动前完成(wait-for-setup)
+    cargo fetch
+setupAgentStartupPolicy: wait-for-setup
