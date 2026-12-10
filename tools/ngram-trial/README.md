@@ -10,8 +10,12 @@
   经 gateway 调 Qwen4-35B-A3B(`echo + logprobs`,prompt 区间 logP **求和**)。
   用法:`python3 tools/ngram-trial/score_pairs.py --gold datasets/cscdns_gold.json --only-sub --limit 1500 --workers 4`
 - `ngram_hash.py` —— 试验 B:Qwen4Exp PLE 表行号哈希的独立移植
-  (DeepSeek engram.py 血统,按 Qwen4 配置收缩:8 头 × 1,250,048 行 × 256 维)。
+  (DeepSeek engram.py 血统)。**2026-12-13 已对真 Q8_0 表修复**:16 头 × 128 维、
+  每头独立质数行空间、splitmix64 乘数派生(seed 1234,ple_layer_index 0)。
   自检:`python3 tools/ngram-trial/ngram_hash.py`(需 /tmp/q4-tokenizer.json)
+- `verify_ple_rows.py` / `run_ple_verification.py` / `ple_verify_output.json` /
+  `PLE_GGUF_VERIFICATION.md` —— 2026-12-13 乘数派生对照真表(100 上 21.76 GB
+  Q8_0 GGUF,CPU 侧只读):常量零容差全等、行号/行向量结构一致,判定与修复细节见报告。
 - `cscdns_scored_sum.json` —— 1500 对打分明细(总和口径,最终证据)。
   已被取代的按 token 均一口径文件未保留。
 
@@ -23,9 +27,10 @@
 3. **校准**:阈值 1.0 nat 时 86% 可纯查分定案,约 10% 才需送 LLM 复查;
    失手多为金集质量或两可读变体(「融和/融合」「的地得」),非噪声;
 4. **性能**:4 卡 R9700 实测 13 句/秒持续吞吐,2-4 并发;
-5. **表资产**:本地 36 GB GGUF 不含 10M 行 PLE 表(转换时被剥);真表在
-   R9700 checkpoint 的 2 个 Engram 分片(~19 GiB fp8),要用需按 safetensors
-   头 + range 请求取切片。
+5. **表资产**:本地 36 GB GGUF 不含 10M 行 PLE 表(转换时被剥);真表现在在
+   训练机 192.168.1.100 `/mnt/data/services/Strata/models/qwen4-35b-a3b/`
+   `Qwen4-35B-A3B-PLE-Q8_0.gguf`(21.76 GB,Q8_0,160,003,086 行 × 128 维共享一张),
+   派生/布局已逐常量对过元数据(见 PLE_GGUF_VERIFICATION.md);R9700 生产机不需碰。
 
 ## 已知未决
 
