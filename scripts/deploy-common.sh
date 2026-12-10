@@ -241,7 +241,9 @@ build_start_remote() { # $1 = 远端日志路径
 }
 
 # ── 本机实例（网关形态 + 隔离库） ────────────────────────────────────────
-local_listener() { lsof -nP -ti "tcp:$LF_PORT" 2>/dev/null | head -1; }
+# 端口空闲时 lsof 退 1,pipefail + set -e 会静默杀脚本(2026-12 实测:重启时 4801
+# 已停 → 本函数作为命令替换在 set -e 下直接终止)——`|| true` 兑现「空 = 无监听」语义
+local_listener() { lsof -nP -ti "tcp:$LF_PORT" 2>/dev/null | head -1 || true; }
 
 local_stop() {
   local pid="" cmd
