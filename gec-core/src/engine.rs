@@ -927,12 +927,13 @@ impl GecEngine for CascadeDetector {
         // ③-T 门控（开局预声明）：挂 L3、非 force 且已配置 LLM → 灰区句定向复查
         // 可能出现（是否实际触发取决于 L3 是否部分定案；未触发在尾部记 skipped）
         let targeted_gate = self.l3.is_some() && level >= 2 && !force_llm && llm.is_some();
-        // ⑤ 流畅性复核门控（开局预声明）：已配置 LLM 且未显式关闭 → 带修正的错误
-        // 逐个验分（是否实际打分取决于有无带修正错误；未触发在尾部记 skipped）
-        let fluency_gate = llm.is_some()
-            && std::env::var("GEC_FLUENCY_ENABLED")
-                .map(|v| v != "0" && v != "false")
-                .unwrap_or(true);
+        // ⑤ 流畅性复核门控（生产默认开，2026-12-12 定案；见 fluency::enabled）：
+        // 已配置 LLM 且未显式关闭 → 带修正的错误逐个验分（是否实际打分取决于
+        // 有无带修正错误；未触发在尾部记 skipped）
+        let fluency_gate = llm.is_some() && crate::fluency::enabled();
+        // ⑤ 复查路由可能触发 LLM（灰区定向复查）的场景：level 1 非 force 且 ③ 不会跑。
+        // 开局预声明入计划，未触发时尾部补记 skipped（与 ③ 的 LLM 跳过声明对称）
+        let fluency_routed_llm_possible = fluency_gate && level < 2 && !force_llm;
         // 阶段事件：开局声明本次参与的阶段计划（与 timings 各字段的挂载条件一致；
         // LLM 只要门控存在就入计划，实际未触发时在尾部补记 skipped）
         if let Some(sink) = &progress {
@@ -954,6 +955,10 @@ impl GecEngine for CascadeDetector {
             }
             if fluency_gate {
                 plan.push(shared_model::sources::FLUENCY);
+            }
+            // ⑤ 复查路由（level 1 灰区定向复查）可能动用 LLM → 入计划
+            if fluency_routed_llm_possible {
+                plan.push(shared_model::sources::LLM);
             }
             sink(crate::progress::StageEvent::Start { stages: plan });
         }
@@ -1415,16 +1420,23 @@ impl GecEngine for CascadeDetector {
         if let Some(term) = &self.terminology {
             term.apply(&self.lang, text, &mut errors);
         }
-        // ⑤ 流畅性复核（fluency 通道）：LLM 教师强制 PPL 差分复核带修正的错误，
-        // 「原文更顺」者剔错。只动精度不动召回（打分失败一律保留），端点复用
-        // ③ 的 LLM 引擎（同 LLM 同网关）；无带修正错误 / 显式关闭则记 skipped。
+        // ⑤ 流畅性复核（fluency 通道，生产默认）：LLM 教师强制 PPL 差分复核带修正的
+        // 错误——原文更顺者剔错、多候选按 fluency 重排（fluency 独占排序位）、
+        // 灰区 ⑤ 复查路由。只动精度不动召回（打分失败一律保留），端点复用
+        // ③ 的 LLM 引擎（同 LLM 同网关）；定案边际读 GEC_FLUENCY_MARGIN（缺省 1.0 nat
+        // 试验校准值）；无带修正错误 / 显式关闭则记 skipped。
         let mut fluency_settled = false;
+        // ⑤ 复查路由是否已自行落定（ran / unavailable）：已落定则不再补 LLM skipped
+        let mut fluency_routed_llm = false;
         if fluency_gate {
             let has_correction = errors.iter().any(|e| {
                 e.correction.as_deref().is_some_and(|c| c != e.original)
+                    || !e.suggestions.is_empty()
             });
             if has_correction {
-                let scorer = llm.expect("fluency_gate implies llm").fluency_scorer(0.0);
+                let scorer = llm
+                    .expect("fluency_gate implies llm")
+                    .fluency_scorer(crate::fluency::env_margin().unwrap_or(0.0));
                 let t = std::time::Instant::now();
                 let report = crate::fluency::review_errors(&scorer, text, &mut errors).await;
                 let ms = Some(t.elapsed().as_millis() as u64);
@@ -1449,8 +1461,58 @@ impl GecEngine for CascadeDetector {
                     scored = report.scored,
                     dropped = report.dropped,
                     failed = report.failed,
+                    settled = report.settled,
+                    gray = report.gray,
+                    ranked = report.ranked,
                     "⑤ 流畅性复核完成"
                 );
+                // ⑤ 复查路由：灰区错误 → ③ LLM 本轮未跑时送定向 LLM 复查
+                // （③ 已跑的轮次里灰区已被 ③/③-T 复查，不重复送）；复用 ③-T 的
+                // 定向复查机器（span 摘录 + 映射回原文 + merge），结果层归因仍记 llm
+                if report.gray > 0 && !llm_ran && fluency_routed_llm_possible {
+                    fluency_routed_llm = true;
+                    let l = llm.expect("fluency_gate implies llm");
+                    let t = std::time::Instant::now();
+                    match targeted_llm_review(l, text, &report.gray_spans).await {
+                        Ok((extra, ledger)) => {
+                            dropped.merge(&ledger);
+                            llm_ms = Some(t.elapsed().as_millis() as u64);
+                            llm_ran = true;
+                            if let Some(sink) = &progress {
+                                sink(crate::progress::StageEvent::Stage {
+                                    stage: shared_model::sources::LLM,
+                                    status: "ran",
+                                    ms: llm_ms,
+                                });
+                            }
+                            layers.push(LayerReport::new(
+                                sources::LLM,
+                                "ran",
+                                extra.len(),
+                            ));
+                            let n_extra = extra.len();
+                            merge_errors(&mut errors, extra);
+                            tracing::debug!(
+                                gray = report.gray,
+                                extra = n_extra,
+                                "⑤ 复查路由：灰区 → LLM 定向复查"
+                            );
+                        }
+                        Err(e) => {
+                            if let Some(sink) = &progress {
+                                sink(crate::progress::StageEvent::Stage {
+                                    stage: shared_model::sources::LLM,
+                                    status: "unavailable",
+                                    ms: Some(t.elapsed().as_millis() as u64),
+                                });
+                            }
+                            tracing::warn!(
+                                error = %e,
+                                "⑤ 复查路由：LLM 复查失败，灰区按原判定保留"
+                            );
+                        }
+                    }
+                }
             }
         }
         if fluency_gate && !fluency_settled && let Some(sink) = &progress {
@@ -1459,6 +1521,16 @@ impl GecEngine for CascadeDetector {
                 status: "skipped",
                 ms: None,
             });
+        }
+        // ⑤ 复查路由预声明了 LLM（level 1）但未触发 → 记 skipped（与 ③ 的跳过声明对称）
+        if fluency_routed_llm_possible && !llm_ran && !fluency_routed_llm && llm.is_some() {
+            if let Some(sink) = &progress {
+                sink(crate::progress::StageEvent::Stage {
+                    stage: shared_model::sources::LLM,
+                    status: "skipped",
+                    ms: None,
+                });
+            }
         }
         let timings = DetectTimings {
             rule_ms,

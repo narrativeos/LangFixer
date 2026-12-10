@@ -257,12 +257,26 @@ pub(crate) async fn run_detection(
                 .cloned()
                 .ok_or_else(|| DetectorError::UnsupportedLanguage(lang.to_string()))?;
             // 统一走 detect_level：1 级结果 + 各阶段计时（含 NLP 预热）
+            // ⑤ fluency 通道（生产默认，GEC_FLUENCY_ENABLED 缺省开）：level 1 不触发 ③
+            // 但 ⑤ 门控是 llm.is_some()——已配置 LLM 时挂上引擎，⑤ 即可对带修正/带
+            // 候选的错误做剔错复核、fluency 排序与灰区复查路由；LLM 未配置 → None（旧行为）
+            let llm = if gec_core::fluency::enabled() {
+                state.as_ref().llm_detect_engine(lang)
+            } else {
+                None
+            };
             let outcome = engine
-                .detect_level_traced(text, 1, false, None, sink)
+                .detect_level_traced(text, 1, false, llm.as_deref(), sink)
                 .await?;
             // 缓存资格：仅 quality=full 的运行可写 LRU（partial/degraded 只回传
-            // 不入缓存，杜绝降级结果被缓存放大）
+            // 不入缓存，杜绝降级结果被缓存放大）；⑤ fluency 实打分过的运行
+            // 网关依赖（剔错/排序/复查路由随网关可用性变化）→ 不入 LRU；
+            // 历史复用仍允许（⑤ 结果非 LLM 来源，同口径判定）
+            let fluency_ran = outcome.layers.iter().any(
+                |l| l.layer == shared_model::sources::FLUENCY && l.status == "ran",
+            );
             if let Some(k) = cache_k
+                && !fluency_ran
                 && outcome.quality.as_ref().is_none_or(|q| q.cacheable())
             {
                 state.as_ref().cache.insert(k, outcome.errors.clone());

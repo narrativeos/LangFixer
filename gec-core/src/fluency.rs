@@ -29,6 +29,24 @@ use serde_json::json;
 /// 定案边际缺省(nat;试验校准值,CSCDNS 1500 对 89% 命中口径)
 pub const DEFAULT_MARGIN: f64 = 1.0;
 
+/// ⑤ 通道生产开关:缺省**开**(2026-12-12 生产启用定案,A/B 见
+/// `tools/rerank-vs-fluency/RESULTS.md`),`GEC_FLUENCY_ENABLED=0/false` 显式关闭。
+/// 引擎门控与 API 层(是否随 level 1 挂 LLM 引擎)共用此判定。
+pub fn enabled() -> bool {
+    std::env::var("GEC_FLUENCY_ENABLED")
+        .map(|v| v != "0" && v != "false")
+        .unwrap_or(true)
+}
+
+/// 读 `GEC_FLUENCY_MARGIN` 覆盖值(nat,须 > 0);未设 / 非法 → [`None`]
+/// (= 用 [`DEFAULT_MARGIN`] 试验校准值)。配置解析与 [`FluencyConfig::from_env`] 同口径。
+pub fn env_margin() -> Option<f64> {
+    std::env::var("GEC_FLUENCY_MARGIN")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+}
+
 /// 流畅性打分配置(环境变量驱动,回落主 LLM 端点)
 #[derive(Debug, Clone, Serialize)]
 pub struct FluencyConfig {
@@ -63,12 +81,7 @@ impl FluencyConfig {
                 .filter(|v| *v >= 5)
                 .unwrap_or(60),
         );
-        let margin = std::env::var("GEC_FLUENCY_MARGIN")
-            .ok()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| *v > 0.0)
-            .unwrap_or(DEFAULT_MARGIN);
-        Self { endpoint, model, api_key, timeout, margin }
+        Self { endpoint, model, api_key, timeout, margin: env_margin().unwrap_or(DEFAULT_MARGIN) }
     }
 }
 
@@ -227,14 +240,29 @@ pub struct FluencyReviewReport {
     pub dropped: usize,
     /// 打分失败按保留处理的数
     pub failed: usize,
+    /// ⑤ 定案数(最优候选 Δ ≥ margin,纯查分即可采纳,无需 LLM 复查)
+    pub settled: usize,
+    /// 灰区数(0 < Δ ≤ margin → ⑤ 复查路由送 LLM 定向复查)
+    pub gray: usize,
+    /// 多候选按 fluency 重排的错误数(fluency 独占排序位)
+    pub ranked: usize,
+    /// 灰区错误的原文 span(字节偏移;送定向 LLM 复查前由调用方合并去重)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gray_spans: Vec<[usize; 2]>,
 }
 
-/// ⑤ 流畅性复核:对带修正的错误逐个验分,「原文更顺」者剔错。
+/// ⑤ 流畅性复核 + 排序(生产默认通道;A/B 定案见 `tools/rerank-vs-fluency/RESULTS.md`):
+/// 对带修正 / 带多候选的错误逐个验分——
+/// - Δ ≤ −margin →「原文更顺」剔错;
+/// - 最优候选 Δ ≥ margin → 定案(纯查分采纳,无需 LLM 复查);
+/// - 0 < Δ ≤ margin → 灰区,span 记入报告(调用方 ⑤ 复查路由送 LLM 定向复查);
+/// - 多候选(`suggestions` ≥ 2 且打分成功 ≥ 2)→ 按 fluency Δ 降序**重排**
+///   候选(fluency 独占排序位),`correction` 同步为最优候选。
 ///
-/// 打分对 = 错误所在**句**的原文 vs 把 span 替换为修正后的句子
+/// 打分对 = 错误所在**句**的原文 vs 把 span 替换为候选后的句子
 ///(句级打分即试验 A 验证过的口径;span 不在任何句内时退化为
-/// `original` vs `correction` 短文本对)。(原文, 修正文) 相同的错误
-/// 共享一次打分。打分失败 / 无 logprobs 一律保留(增量信号不推翻既有判定)。
+/// `original` vs 候选 短文本对)。(原文, 候选文) 相同的对共享一次打分。
+/// 打分失败 / 无 logprobs 一律保留(增量信号不推翻既有判定)。
 pub async fn review_errors(
     scorer: &FluencyScorer,
     text: &str,
@@ -250,16 +278,10 @@ pub async fn review_errors(
             .find(|(_, s, e)| *s <= start && start < *e)
             .map(|(s, s0, e0)| (s.clone(), *s0, *e0))
     };
-    let mut cache: HashMap<(String, String), f64> = HashMap::new();
-    let mut drop_mask = vec![false; errors.len()];
-    for (i, err) in errors.iter().enumerate() {
-        let Some(correction) = err.correction.as_deref() else { continue };
-        if correction == err.original { continue; }
-        // 构造句级对
-        let (orig, fixed) = match containing(err.span[0]) {
+    // 候选的句级打分对(span 吸附 char 边界;吸附后退化为同点 → 无法句级打分)
+    let sentence_pair = |err: &shared_model::Error, candidate: &str| -> Option<(String, String)> {
+        match containing(err.span[0]) {
             Some((sentence, s0, _)) => {
-                // span 吸附到 char 边界(容错:宿主测试/旧数据可能给字符偏移;
-                // 吸附后退化为同点则 span 无效,不参与复核)
                 let snap_floor = |i: usize| {
                     let mut i = i.min(sentence.len());
                     while i > 0 && !sentence.is_char_boundary(i) { i -= 1; }
@@ -268,36 +290,93 @@ pub async fn review_errors(
                 let rel = snap_floor(err.span[0].saturating_sub(s0));
                 let rel_end = snap_floor((err.span[1].saturating_sub(s0)).min(sentence.len()));
                 if rel_end <= rel {
-                    continue;
+                    return None;
                 }
                 let mut fixed_sentence = String::with_capacity(sentence.len());
                 fixed_sentence.push_str(&sentence[..rel]);
-                fixed_sentence.push_str(correction);
+                fixed_sentence.push_str(candidate);
                 fixed_sentence.push_str(&sentence[rel_end..]);
-                (sentence, fixed_sentence)
+                Some((sentence, fixed_sentence))
             }
-            None => (err.original.clone(), correction.to_string()),
-        };
-        let key = (orig.clone(), fixed.clone());
-        let delta = match cache.get(&key) {
-            Some(d) => *d,
-            None => match scorer.delta(&orig, &fixed).await {
-                Ok(d) => { report.scored += 1; d }
-                Err(_) => { report.failed += 1; continue }
-            },
-        };
-        cache.insert(key, delta);
-        if delta <= -scorer.config.margin {
+            None => Some((err.original.clone(), candidate.to_string())),
+        }
+    };
+    let margin = scorer.config.margin;
+    let mut cache: HashMap<(String, String), f64> = HashMap::new();
+    let mut drop_mask = vec![false; errors.len()];
+    for (i, err) in errors.iter_mut().enumerate() {
+        // 候选表 = correction(即 suggestions[0])+ suggestions 去重、剔与原文全等
+        // (持有 String 所有权:后续重排会变更 err,引用会被借折)
+        let mut cands: Vec<String> = Vec::new();
+        if let Some(c) = err.correction.as_deref() {
+            if c != err.original && !cands.iter().any(|t| t == c) {
+                cands.push(c.to_string());
+            }
+        }
+        for s in &err.suggestions {
+            let t = s.text.as_str();
+            if !t.is_empty() && t != err.original && !cands.iter().any(|u| u == t) {
+                cands.push(t.to_string());
+            }
+        }
+        if cands.is_empty() {
+            continue;
+        }
+        // 逐候选打分(去重缓存);全部失败 → 保留不推翻
+        let mut scored: Vec<(usize, f64)> = Vec::with_capacity(cands.len()); // (候选下标, Δ)
+        for (ci, c) in cands.iter().enumerate() {
+            let Some((orig, fixed)) = sentence_pair(err, c) else { continue };
+            let key = (orig.clone(), fixed.clone());
+            let delta = match cache.get(&key) {
+                Some(d) => *d,
+                None => match scorer.delta(&orig, &fixed).await {
+                    Ok(d) => { report.scored += 1; d }
+                    Err(_) => { report.failed += 1; continue }
+                },
+            };
+            cache.insert(key, delta);
+            scored.push((ci, delta));
+        }
+        if scored.is_empty() {
+            continue;
+        }
+        // 排序位(fluency 独占):多候选打分成功 ≥ 2 → suggestions 按 Δ 降序重排,
+        // correction 同步为最优候选;未打分的候选视为最差(Δ = −∞)沉底
+        if scored.len() >= 2 && err.suggestions.len() >= 2 {
+            let delta_of = |s: &shared_model::Suggestion| -> f64 {
+                scored
+                    .iter()
+                    .find(|(ci, _)| cands.get(*ci).is_some_and(|u| u == &s.text))
+                    .map(|(_, d)| *d)
+                    .unwrap_or(f64::NEG_INFINITY)
+            };
+            err.suggestions.sort_by(|a, b| delta_of(b).partial_cmp(&delta_of(a)).unwrap_or(std::cmp::Ordering::Equal));
+            if let Some(best) = err.suggestions.first() {
+                err.correction = Some(best.text.clone());
+            }
+            report.ranked += 1;
+        }
+        let &(bi, bd) = scored
+            .iter()
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .expect("non-empty");
+        if bd <= -margin {
             drop_mask[i] = true;
             report.dropped += 1;
             tracing::info!(
                 error_type = %err.error_type,
                 source = err.source.as_deref().unwrap_or("?"),
                 original = %err.original,
-                correction = %correction,
-                delta,
+                correction = %cands[bi],
+                delta = bd,
                 "⑤ 流畅性复核:原文更顺,剔错(候选存疑)"
             );
+        } else if bd >= margin {
+            report.settled += 1;
+        } else {
+            // 灰区 → ⑤ 复查路由(调用方在 ③ LLM 未跑时送定向复查)
+            report.gray += 1;
+            report.gray_spans.push(err.span);
         }
     }
     if report.dropped > 0 {
@@ -479,10 +558,42 @@ mod tests {
         ];
         let report = review_errors(&scorer, text, &mut errors).await;
         assert_eq!(report.dropped, 1);
+        // 等长替换 → Δ=0 → 灰区(⑤ 复查路由候选)
+        assert_eq!(report.gray, 1);
+        assert_eq!(report.gray_spans, vec![[8, 9]]);
         // 带修正且被复核的错误只剩等长替换那条;无修正的原样保留
         assert_eq!(errors.len(), 2);
         assert_eq!(errors[0].original, "i");
         assert_eq!(errors[1].correction, None);
+    }
+
+    #[tokio::test]
+    async fn review_errors_ranks_suggestions_by_fluency() {
+        // 每 token logprob = -1.0:suggestion A 把 2 字换 4 字 → 句 +2 token → Δ=-2;
+        // suggestion B 等长替换 → Δ=0。margin 1.0:无人超 +1.0 / 无人 ≤ -1.0 → 灰区,
+        // 但多候选应被重排:B(Δ=0) 升首,correction 同步为 B(不剔错)
+        let endpoint = mock_scorer(
+            -1.0,
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        )
+        .await;
+        let scorer = FluencyScorer::new(scorer_config(endpoint));
+        let text = "abcdef ghij.";
+        let mut errors = vec![shared_model::Error::new(
+            "zh", "spelling", 0.9, [0, 2], "ab", Some("cdef".into()), "加长候选(A,应沉底)",
+        )];
+        // 追加两个候选(与 correction 同文的首建议 + 等长替换 Δ=0 更顺者):
+        // 候选表去重后 ["cdef"(correction/suggestions[0]), "cd"]
+        errors[0].suggestions.push(shared_model::Suggestion::new("cdef", 0.7));
+        errors[0].suggestions.push(shared_model::Suggestion::new("cd", 0.5));
+        let report = review_errors(&scorer, text, &mut errors).await;
+        assert_eq!(report.dropped, 0);
+        assert_eq!(report.ranked, 1, "两候选均打分成功应计入重排");
+        assert_eq!(report.gray, 1);
+        // 重排后:更顺的 "cd" 升首,correction 同步;A 沉底
+        assert_eq!(errors[0].suggestions[0].text, "cd");
+        assert_eq!(errors[0].correction.as_deref(), Some("cd"));
     }
 
     #[tokio::test]

@@ -656,6 +656,43 @@ api-server **直读**报告档案（目录按 `GEC_EVAL_REPORTS_DIR` > `datasets
 层级贡献表 + config 开关 chips + 级联漏斗；作为核心视图对网关形态全员开放，
 单机形态只在运营位显示入口（数据是本地档案，普通用户看到只会是空页）。
 
+### 2026-12-12 · ⑤ 流畅性通道上生产（fluency 独占排序位）
+
+主人批「可以上生产」。fluency 通道（`gec-core/src/fluency.rs`）生产路径**默认启用**；
+A/B 已定案它独占纠错候选排序位（qwen3-rerank 退出该分工，见
+`tools/rerank-vs-fluency/RESULTS.md`：符号命中 89%/89%、阈值 1.0 nat 时 86% 纯查分
+定案、~2.6% 灰区、吞吐 6.9 句对/秒）。
+
+**配置位置与开关**（同 ①–④ 惯例：引擎读 env 开关，生产落地值在
+`deploy/gateway/langfixer.env.example`）：
+
+| 开关 | 缺省 | 语义 |
+|---|---|---|
+| `GEC_FLUENCY_ENABLED` | **开** | ⑤ 门控（`0`/`false` 显式关）；level 1 时 API 层据此决定是否挂 LLM 引擎 |
+| `GEC_FLUENCY_MARGIN` | 1.0 nat | 定案边际（ngram-trial 试验校准定案值）；⑤ 定案/剔错/灰区同一口径 |
+| `GEC_FLUENCY_ENDPOINT/MODEL/API_KEY/TIMEOUT_SECS` | 回落 LLM 主端点 | 打分端点独立配置（可指向另一模型） |
+
+**改动**：
+
+- ⑤ 门控不再依赖 ③ 触发——api-server level 1（生产默认路径）在 ⑤ 开启且
+  LLM 已配置时挂上 LLM 引擎；③ 仍不触发，LLM 只为 ⑤ 打分；
+- ⑤ 从「剔错复核」升级为**复核 + 排序 + 复查路由**：多候选（suggestions）按
+  fluency Δ 降序重排、`correction` 同步最优候选；0 < Δ ≤ 1.0 nat 灰区在 ③ LLM
+  本轮未跑时复用 ③-T 定向复查机器送 LLM 复查（结果层归因仍记 `llm`）；
+- `GEC_FLUENCY_MARGIN` env 此前是死的（引擎硬编码缺省 1.0），现在真正接入 ⑤；
+- 缓存纪律：⑤ 实打分过的运行不进 LRU（网关依赖）；历史复用保留（⑤ 结果
+  非 LLM 来源）；阶段事件补 level 1 的 LLM skipped 对称声明；
+- 字级判别侧生产默认**不动**（`char_ctc_zh_v2` + τ=0.004，§12.4 定案）。
+
+**验收**（2026-12-12，Qwen4-35B 网关）：`tools/fluency-prod/selfcheck.py` ——
+gray380 366 对现跑：符号命中 88.5%（结论卡 89.1，−0.6pp）、纯查分定案 85.5%
+（结论卡 87.2，−1.7pp）、复查 3.0%（结论卡 1.9%），容差 ±3pp 内对齐；CSCDNS 1500 缓存离线：
+89.0% / 86.4% / 2.6% 与结论卡逐位一致。gec-core 336 单测过（新增排序重排与
+灰区 span 两测）；⑤ 级联实弹测试（真网关）2 过。
+
+**遗留**：level 2/3 且 ③ LLM 被高置信定案跳过时 ⑤ 灰区不路由复查（维持保留，
+成本权衡）；复查路由目前只在 ③ 未跑的轮次触发。
+
 ## 11. 项目 #1 重评：决策模型（vegaml）选型 / 架构作用 / 实际贡献（2026-10-18 测量记录）
 
 **背景**：§7 项目 #1 = 「用测评中心消融工具在 P0.5 后重跑 vegaml vs L3-only，
