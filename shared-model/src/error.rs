@@ -80,6 +80,9 @@ pub mod sources {
     /// ③-T 灰区句定向复查（**仅阶段事件层名**：结果层归因仍记 `llm`，
     /// 见 docs/DETECT_PIPELINE.md §5 的 layers 契约）
     pub const TARGETED: &str = "targeted";
+    /// ⑤ 流畅性打分门（fluency 通道：LLM 教师强制 PPL 差分复核纠错候选，
+    /// 仅阶段事件层名；通过复核的错误来源不变）
+    pub const FLUENCY: &str = "fluency";
 }
 
 impl Error {

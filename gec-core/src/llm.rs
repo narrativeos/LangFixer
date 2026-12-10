@@ -346,6 +346,19 @@ impl LlmGecEngine {
     pub async fn detect_tracked(&self, text: &str) -> Result<(Vec<Error>, bool), DetectorError> {
         self.detect_anchored(text).await
     }
+
+    /// 复用本引擎的端点 / 密钥 / 模型构建流畅性打分器(⑤ 复核用:同一 LLM 同一网关,
+    /// completions 协议与 chat 协议同端点不同路由)。
+    /// 超时取本引擎超时下限 30s:打分是短句教师强制前向,不得比主链路更宽松。
+    pub fn fluency_scorer(&self, margin: f64) -> crate::fluency::FluencyScorer {
+        crate::fluency::FluencyScorer::new(crate::fluency::FluencyConfig {
+            endpoint: self.config.base_url.clone(),
+            model: self.config.model.clone(),
+            api_key: self.config.api_key.clone(),
+            timeout: std::time::Duration::from_secs(self.config.timeout_secs.clamp(30, 60)),
+            margin: if margin > 0.0 { margin } else { crate::fluency::DEFAULT_MARGIN },
+        })
+    }
 }
 
 /// 文档级块并行复查的结果（覆盖率核算的原料）

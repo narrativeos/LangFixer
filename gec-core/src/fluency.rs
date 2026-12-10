@@ -26,6 +26,9 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::json;
 
+/// 定案边际缺省(nat;试验校准值,CSCDNS 1500 对 89% 命中口径)
+pub const DEFAULT_MARGIN: f64 = 1.0;
+
 /// 流畅性打分配置(环境变量驱动,回落主 LLM 端点)
 #[derive(Debug, Clone, Serialize)]
 pub struct FluencyConfig {
@@ -64,7 +67,7 @@ impl FluencyConfig {
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| *v > 0.0)
-            .unwrap_or(1.0);
+            .unwrap_or(DEFAULT_MARGIN);
         Self { endpoint, model, api_key, timeout, margin }
     }
 }
@@ -215,6 +218,100 @@ impl FluencyScorer {
     }
 }
 
+/// 复核报告(阶段事件 / 日志用)
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct FluencyReviewReport {
+    /// 实际打分数(去重后)
+    pub scored: usize,
+    /// 因「原文更顺」被剔错的错误数
+    pub dropped: usize,
+    /// 打分失败按保留处理的数
+    pub failed: usize,
+}
+
+/// ⑤ 流畅性复核:对带修正的错误逐个验分,「原文更顺」者剔错。
+///
+/// 打分对 = 错误所在**句**的原文 vs 把 span 替换为修正后的句子
+///(句级打分即试验 A 验证过的口径;span 不在任何句内时退化为
+/// `original` vs `correction` 短文本对)。(原文, 修正文) 相同的错误
+/// 共享一次打分。打分失败 / 无 logprobs 一律保留(增量信号不推翻既有判定)。
+pub async fn review_errors(
+    scorer: &FluencyScorer,
+    text: &str,
+    errors: &mut Vec<shared_model::Error>,
+) -> FluencyReviewReport {
+    use std::collections::HashMap;
+    let mut report = FluencyReviewReport::default();
+    let sentences = crate::knowledge_recall::split_sentences(text);
+    // 句表:包含 span 起点的句(字节偏移语义一致)
+    let containing = |start: usize| {
+        sentences
+            .iter()
+            .find(|(_, s, e)| *s <= start && start < *e)
+            .map(|(s, s0, e0)| (s.clone(), *s0, *e0))
+    };
+    let mut cache: HashMap<(String, String), f64> = HashMap::new();
+    let mut drop_mask = vec![false; errors.len()];
+    for (i, err) in errors.iter().enumerate() {
+        let Some(correction) = err.correction.as_deref() else { continue };
+        if correction == err.original { continue; }
+        // 构造句级对
+        let (orig, fixed) = match containing(err.span[0]) {
+            Some((sentence, s0, _)) => {
+                // span 吸附到 char 边界(容错:宿主测试/旧数据可能给字符偏移;
+                // 吸附后退化为同点则 span 无效,不参与复核)
+                let snap_floor = |i: usize| {
+                    let mut i = i.min(sentence.len());
+                    while i > 0 && !sentence.is_char_boundary(i) { i -= 1; }
+                    i
+                };
+                let rel = snap_floor(err.span[0].saturating_sub(s0));
+                let rel_end = snap_floor((err.span[1].saturating_sub(s0)).min(sentence.len()));
+                if rel_end <= rel {
+                    continue;
+                }
+                let mut fixed_sentence = String::with_capacity(sentence.len());
+                fixed_sentence.push_str(&sentence[..rel]);
+                fixed_sentence.push_str(correction);
+                fixed_sentence.push_str(&sentence[rel_end..]);
+                (sentence, fixed_sentence)
+            }
+            None => (err.original.clone(), correction.to_string()),
+        };
+        let key = (orig.clone(), fixed.clone());
+        let delta = match cache.get(&key) {
+            Some(d) => *d,
+            None => match scorer.delta(&orig, &fixed).await {
+                Ok(d) => { report.scored += 1; d }
+                Err(_) => { report.failed += 1; continue }
+            },
+        };
+        cache.insert(key, delta);
+        if delta <= -scorer.config.margin {
+            drop_mask[i] = true;
+            report.dropped += 1;
+            tracing::info!(
+                error_type = %err.error_type,
+                source = err.source.as_deref().unwrap_or("?"),
+                original = %err.original,
+                correction = %correction,
+                delta,
+                "⑤ 流畅性复核:原文更顺,剔错(候选存疑)"
+            );
+        }
+    }
+    if report.dropped > 0 {
+        let mut kept = Vec::with_capacity(errors.len() - report.dropped);
+        for (i, err) in std::mem::take(errors).into_iter().enumerate() {
+            if !drop_mask[i] {
+                kept.push(err);
+            }
+        }
+        *errors = kept;
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +451,62 @@ mod tests {
         assert!(matches!(scorer.delta("a", "b").await, Err(FluencyError::NoLogprobs)));
     }
 
+    #[tokio::test]
+    async fn review_errors_drops_original_preferred() {
+        // 每 token logprob = -1.0:2 字换 6 字 → 修正句多 4 token → Δ=-4 ≤ -margin 剔错;
+        // 等长替换 → Δ=0 → 灰区保留(负 logprob 下修正句越短 Δ 越正——剔错方向是「变差」)
+        let endpoint = mock_scorer(
+            -1.0,
+            std::sync::Arc::new(Mutex::new(Vec::new())),
+            std::sync::Arc::new(Mutex::new(Vec::new())),
+        )
+        .await;
+        let scorer = FluencyScorer::new(scorer_config(endpoint));
+        let text = "abcdef ghij.";
+        let mut errors = vec![
+            // 2 字换 6 字 → 句多 4 token → Δ=-4 剔错
+            shared_model::Error::new(
+                "zh", "spelling", 0.9, [0, 2], "ab", Some("xxxxxx".into()), "加长修正",
+            ),
+            // 等长替换 → Δ=0 → 灰区保留
+            shared_model::Error::new(
+                "zh", "spelling", 0.9, [8, 9], "i", Some("k".into()), "替换修正",
+            ),
+            // 无修正 → 不参与复核
+            shared_model::Error::new(
+                "zh", "grammar", 0.9, [4, 5], "e", None, "无修正",
+            ),
+        ];
+        let report = review_errors(&scorer, text, &mut errors).await;
+        assert_eq!(report.dropped, 1);
+        // 带修正且被复核的错误只剩等长替换那条;无修正的原样保留
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].original, "i");
+        assert_eq!(errors[1].correction, None);
+    }
+
+    #[tokio::test]
+    async fn review_errors_keeps_on_scorer_failure() {
+        // 端点回 null logprobs → 全部打分失败但错误全保留(增量信号不推翻判定)
+        let app = axum::Router::new().route(
+            "/v1/completions",
+            axum::routing::post(|| async move {
+                axum::Json(serde_json::json!({"choices": [{"logprobs": null}]})).into_response()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.ok(); });
+        let scorer = FluencyScorer::new(scorer_config(format!("http://{addr}/v1")));
+        let mut errors = vec![shared_model::Error::new(
+            "zh", "spelling", 0.9, [0, 2], "ab", Some("cd".into()), "替换修正",
+        )];
+        let report = review_errors(&scorer, "abcdef", &mut errors).await;
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.dropped, 0);
+        assert_eq!(errors.len(), 1);
+    }
+
     #[test]
     fn config_env_fallback() {
         // 无 GEC_FLUENCY_* 时回落 LLM_BASE_URL / 默认模型
@@ -371,7 +524,9 @@ mod tests {
 #[cfg(test)]
 mod live_tests {
     //! 实弹测试(默认跳过;`cargo test -p gec-core --lib live -- --ignored` 手动触发):
-    //! 对真实网关跑试验 A 已验证的句对,断言修正文 Δ 符号为正
+    //! 对真实网关跑试验 A 已验证的句对,断言修正文 Δ 符号为正;
+    //! 并在完整级联(CascadeDetector + 真 LLM 引擎)上验证 ⑤ 流畅性复核的
+    //! 剔错/保留行为。
     use super::*;
 
     #[tokio::test]
@@ -387,5 +542,66 @@ mod live_tests {
             .await
             .unwrap();
         assert!(d > 0.5, "剑→检 修正应显著更顺,Δ = {d}");
+    }
+
+    /// 固定错误集的假规则引擎(级联实弹用)
+    struct FixedRule(Vec<shared_model::Error>);
+
+    #[async_trait::async_trait]
+    impl crate::detector::GECDetector for FixedRule {
+        fn language(&self) -> &str {
+            "zh"
+        }
+        async fn detect(&self, _text: &str) -> Result<Vec<shared_model::Error>, crate::detector::DetectorError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_cascade_fluency_review() {
+        let base = std::env::var("GEC_FLUENCY_ENDPOINT")
+            .unwrap_or_else(|_| "http://192.168.1.130:4000/v1".into());
+        let key = std::env::var("GEC_FLUENCY_API_KEY").unwrap_or_default();
+        let llm_cfg = crate::llm::LlmDetectConfig::from_parts(
+            base, key, "Qwen4-35B-A3B", 60, "s", "u",
+        );
+        let llm = crate::llm::LlmGecEngine::new("zh", llm_cfg);
+        let text = "完善检剑检测体系，加强检验检测公共服务平台建设。";
+        // 完善=bytes 0..6 检剑=6..12 检测=12..18
+        let rule = FixedRule(vec![
+            // 检剑→检测:试验验证 Δ 为正 → 应保留
+            shared_model::Error::new(
+                "zh", "spelling", 0.9, [6, 12], "检剑", Some("检测".into()), "剑→测",
+            ),
+            // 检测→检测检测:句加长 2 字 → Δ 显著为负 → 应被 ⑤ 剔错
+            shared_model::Error::new(
+                "zh", "spelling", 0.9, [12, 18], "检测", Some("检测检测".into()), "加长对照",
+            ),
+        ]);
+        let engine = crate::engine::CascadeDetector::new(
+            "zh",
+            std::sync::Arc::new(rule),
+            None,
+        );
+        use crate::engine::GecEngine;
+        let outcome = engine
+            .detect_level(text, 1, false, Some(&llm))
+            .await
+            .unwrap();
+        let kept: Vec<&str> = outcome
+            .errors
+            .iter()
+            .filter_map(|e| e.correction.as_deref())
+            .collect();
+        assert!(kept.contains(&"检测"), "好修正应被保留,实得 {kept:?}");
+        assert!(
+            !kept.contains(&"检测检测"),
+            "差修正应被 ⑤ 剔错,实得 {kept:?}"
+        );
+        assert!(
+            outcome.layers.iter().any(|l| l.layer == shared_model::sources::FLUENCY),
+            "⑤ 应入 layers 账本"
+        );
     }
 }

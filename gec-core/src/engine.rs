@@ -927,6 +927,12 @@ impl GecEngine for CascadeDetector {
         // ③-T 门控（开局预声明）：挂 L3、非 force 且已配置 LLM → 灰区句定向复查
         // 可能出现（是否实际触发取决于 L3 是否部分定案；未触发在尾部记 skipped）
         let targeted_gate = self.l3.is_some() && level >= 2 && !force_llm && llm.is_some();
+        // ⑤ 流畅性复核门控（开局预声明）：已配置 LLM 且未显式关闭 → 带修正的错误
+        // 逐个验分（是否实际打分取决于有无带修正错误；未触发在尾部记 skipped）
+        let fluency_gate = llm.is_some()
+            && std::env::var("GEC_FLUENCY_ENABLED")
+                .map(|v| v != "0" && v != "false")
+                .unwrap_or(true);
         // 阶段事件：开局声明本次参与的阶段计划（与 timings 各字段的挂载条件一致；
         // LLM 只要门控存在就入计划，实际未触发时在尾部补记 skipped）
         if let Some(sink) = &progress {
@@ -945,6 +951,9 @@ impl GecEngine for CascadeDetector {
             }
             if force_llm || level >= 2 {
                 plan.push(shared_model::sources::LLM);
+            }
+            if fluency_gate {
+                plan.push(shared_model::sources::FLUENCY);
             }
             sink(crate::progress::StageEvent::Start { stages: plan });
         }
@@ -1405,6 +1414,51 @@ impl GecEngine for CascadeDetector {
         // 受保护术语上的错误过滤 + 强制更正词注入
         if let Some(term) = &self.terminology {
             term.apply(&self.lang, text, &mut errors);
+        }
+        // ⑤ 流畅性复核（fluency 通道）：LLM 教师强制 PPL 差分复核带修正的错误，
+        // 「原文更顺」者剔错。只动精度不动召回（打分失败一律保留），端点复用
+        // ③ 的 LLM 引擎（同 LLM 同网关）；无带修正错误 / 显式关闭则记 skipped。
+        let mut fluency_settled = false;
+        if fluency_gate {
+            let has_correction = errors.iter().any(|e| {
+                e.correction.as_deref().is_some_and(|c| c != e.original)
+            });
+            if has_correction {
+                let scorer = llm.expect("fluency_gate implies llm").fluency_scorer(0.0);
+                let t = std::time::Instant::now();
+                let report = crate::fluency::review_errors(&scorer, text, &mut errors).await;
+                let ms = Some(t.elapsed().as_millis() as u64);
+                fluency_settled = true;
+                if let Some(sink) = &progress {
+                    sink(crate::progress::StageEvent::Stage {
+                        stage: shared_model::sources::FLUENCY,
+                        status: if report.failed > 0 && report.scored == 0 {
+                            "unavailable"
+                        } else {
+                            "ran"
+                        },
+                        ms,
+                    });
+                }
+                layers.push(LayerReport::new(
+                    shared_model::sources::FLUENCY,
+                    "ran",
+                    report.dropped,
+                ));
+                tracing::debug!(
+                    scored = report.scored,
+                    dropped = report.dropped,
+                    failed = report.failed,
+                    "⑤ 流畅性复核完成"
+                );
+            }
+        }
+        if fluency_gate && !fluency_settled && let Some(sink) = &progress {
+            sink(crate::progress::StageEvent::Stage {
+                stage: shared_model::sources::FLUENCY,
+                status: "skipped",
+                ms: None,
+            });
         }
         let timings = DetectTimings {
             rule_ms,
