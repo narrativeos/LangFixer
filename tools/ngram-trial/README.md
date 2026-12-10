@@ -31,4 +31,9 @@
 
 - 哈希移植的乘数派生(单一 layer_multiplier 的确切用法)未经真表切片对照;
 - 蒸馏标量表(方向 1 的 40 MB 形态)管线未写;
-- `qwen3-rerank`(同机现成)与 fluency 打分的分工未定。
+- ~~`qwen3-rerank`(同机现成)与 fluency 打分的分工未定~~ **已定(2026-12-12)**:
+  A/B 配对评测(fluency 占位)——qwen3-rerank 不占排序位。对称口径符号命中
+  63.8%(CSCDNS)/42.9%(gray380),fluency 89%/89%;秩相关≈0;吞吐 2.2 vs 6.9
+  句对/秒,B 不更省。reranker 度量 query-文档相关性,与「哪个更通顺」目标错位,
+  调阈值救不回。它作为网关通用检索资产保留,gec-core 不新增依赖。
+  详见 `tools/rerank-vs-fluency/RESULTS.md`。
