@@ -27,6 +27,7 @@ pub mod nlpchunk;
 pub mod optimization_round;
 pub mod pipeline;
 pub mod progress;
+pub mod fluency;
 pub mod quality;
 pub mod reflection;
 pub mod reflection_center;
@@ -82,6 +83,7 @@ pub use reflection_center::{
     select_evidence_report_id,
 };
 pub use settings_test::TestResult;
+pub use fluency::{FluencyConfig, FluencyError, FluencyScorer, FluencyVerdict};
 pub use statistical::{StatisticalConfig, StatisticalGecEngine};
 pub use timings::{DetectTimings, NlpCall};
 pub use training_center::{
