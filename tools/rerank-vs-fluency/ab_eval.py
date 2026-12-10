@@ -165,7 +165,10 @@ def build_gray380_pairs(path, limit):
             continue
         cats = gray380_cats([e for _, _, e in kept])
         pairs.append({"id": "g%03d" % len(pairs), "src": text, "fixed": fixed,
-                      "cats": cats, "n_edits_applied": len(kept), "n_edits_skipped": n_skipped})
+                      "cats": cats, "n_edits_applied": len(kept), "n_edits_skipped": n_skipped,
+                      # 已应用编辑清单(右到左前的原坐标;供逐编辑蒸馏/查表用,
+                      # 消费方取 span 时自行右到左换算或按 src 校验)
+                      "edits": [e for _, _, e in kept]})
         if limit and len(pairs) >= limit:
             break
     return pairs, skipped
