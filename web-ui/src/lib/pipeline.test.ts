@@ -268,6 +268,35 @@ describe('applyStageEvents（分阶段进度条视图）', () => {
     expect(v).toMatchObject({ finished: true, totalMs: 42 })
   })
 
+  it('⑤ 流畅性复核（2026-12-12 生产默认）：⑤/流畅性复核 标签不再泄漏原始键名', () => {
+    const evs: StageEvent[] = [
+      start(['rule', 'knowledge', 'fluency', 'llm']),
+      stage('rule', 'ran'),
+      stage('knowledge', 'ran'),
+      stage('fluency', 'ran', 120),
+    ]
+    const m = byKey(evs)
+    expect(m.fluency).toMatchObject({ no: '⑤', label: '流畅性复核', status: 'done', ms: 120 })
+  })
+
+  it('⑤ 推进位按计划序：level 1 在 ③ 前——⑤ 前序落定即 running，③ 等 ⑤ 落定才亮', () => {
+    const evs: StageEvent[] = [start(['rule', 'fluency', 'llm']), stage('rule', 'ran')]
+    expect(byKey(evs).fluency.status).toBe('running')
+    expect(byKey(evs).llm.status).toBe('pending')
+    const m2 = byKey([...evs, stage('fluency', 'ran', 30)])
+    expect(m2.fluency.status).toBe('done')
+    expect(m2.llm.status).toBe('running')
+  })
+
+  it('⑤ 在 ③ 后（level 2/3 计划序）：⑤ 未定案不阻塞 ③ 的 running 显示，③ 落定后 ⑤ 才亮', () => {
+    const evs: StageEvent[] = [start(['rule', 'llm', 'fluency']), stage('rule', 'ran')]
+    expect(byKey(evs).llm.status).toBe('running')
+    expect(byKey(evs).fluency.status).toBe('pending')
+    const m2 = byKey([...evs, stage('llm', 'ran', 80)])
+    expect(m2.llm.status).toBe('done')
+    expect(m2.fluency.status).toBe('running')
+  })
+
   it('计划外阶段标识兜底：仍渲染（no 空、label = 标识）', () => {
     const v = applyStageEvents([start(['rule', 'mystery'])])
     const m = v.stages.find((s) => s.key === 'mystery')

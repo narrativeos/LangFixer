@@ -24,6 +24,9 @@ pub mod mcp;
 pub mod media;
 pub mod observability;
 pub mod optimization;
+pub mod patrol;
+pub mod provider_channel;
+pub mod providers;
 pub mod recheck;
 pub mod reflection_center;
 pub mod rules;
@@ -32,10 +35,9 @@ pub mod settings;
 pub mod tables;
 pub mod training_center;
 
-use std::sync::Arc;
-
 use axum::Router;
 use axum::response::IntoResponse;
+use std::sync::Arc;
 
 use crate::state::AppState;
 
@@ -164,15 +166,80 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route("/gec/eval/run", axum::routing::post(eval::run))
+        .route(
+            "/gec/eval/offline/export",
+            axum::routing::post(eval::offline_export),
+        )
+        .nest(
+            "/gec/eval/offline",
+            Router::new()
+                // base64 回传的批注版 .docx 走 JSON body，axum 默认 2MB 会 413
+                .route("/ingest", axum::routing::post(eval::offline_ingest))
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route(
+            "/gec/eval/offline/runs",
+            axum::routing::get(eval::offline_runs),
+        )
+        .route(
+            "/gec/eval/offline/package/:orun_id",
+            axum::routing::get(eval::offline_package),
+        )
         .route("/gec/eval/job/:id", axum::routing::get(eval::job))
         .route("/gec/eval/reports", axum::routing::get(eval::reports))
         .route("/gec/eval/compare", axum::routing::get(eval::compare))
         .route("/gec/eval/report/:id", axum::routing::get(eval::report))
         .route("/gec/eval/layers", axum::routing::get(eval::layers))
+        // ── 站点巡检（site-patrol 数据文件；登记/发起走写守卫，巡检本体由
+        // 后台 spawn CLI 执行；视图只出元数据，不产正文）──
+        .nest(
+            "/patrol",
+            Router::new()
+                .route(
+                    "/sites",
+                    axum::routing::get(patrol::sites).post(patrol::add_site),
+                )
+                .route("/run", axum::routing::post(patrol::run))
+                .route("/jobs", axum::routing::get(patrol::jobs_view))
+                .route("/job/:id", axum::routing::get(patrol::job))
+                .route("/job/:id/cancel", axum::routing::post(patrol::job_cancel))
+                .route("/state", axum::routing::get(patrol::state))
+                .route("/page-issues", axum::routing::get(patrol::page_issues))
+                .route("/reports", axum::routing::get(patrol::reports))
+                .route("/report", axum::routing::get(patrol::report)),
+        )
+        // 外部校对端点管理（EVAL_PROVIDERS.md 第二批；写面走 guard_settings_write，
+        // 评审身份未入白名单 ⇒ 默认 403）
+        .route("/gec/providers", axum::routing::get(providers::list))
+        .route(
+            "/gec/providers/endpoints",
+            axum::routing::post(providers::upsert_endpoint),
+        )
+        .route(
+            "/gec/providers/probe",
+            axum::routing::post(providers::probe),
+        )
+        // provider 臂实调（第三批）：生产熔断/缓存门 + 离线 403 / 未上线 409 / 熔断 503
+        .route("/gec/providers/call", axum::routing::post(providers::call))
+        // 生产外部审校渠道（第五批，画布 provider-workflow）：设置读写 + 后台渐进合并执行
+        .route(
+            "/gec/providers/channel",
+            axum::routing::get(provider_channel::get_settings)
+                .put(provider_channel::put_settings)
+                .post(provider_channel::run),
+        )
+        .route(
+            "/gec/providers/endpoints/:id/enabled",
+            axum::routing::post(providers::set_enabled),
+        )
+        .route(
+            "/gec/providers/endpoints/:id",
+            axum::routing::delete(providers::delete_endpoint),
+        )
         .route("/gec/deps", axum::routing::get(deps::list))
         .route("/gec/deps/start", axum::routing::post(deps::start))
         .route("/gec/deps/recheck", axum::routing::post(deps::recheck))
-        // §7 可观测性：两路告警 + 按天聚合看板（数据源 request_summary 账本）
+        // §7 可观测性：两路告警 + 按天聚合看板（request_summary 账本）+ source 归因（反馈日志）
         .route(
             "/gec/observability/alerts",
             axum::routing::get(observability::alerts),
@@ -180,6 +247,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/gec/observability/summary",
             axum::routing::get(observability::summary),
+        )
+        .route(
+            "/gec/observability/sources",
+            axum::routing::get(observability::sources),
         )
         .route(
             "/gec/eval/contributions",

@@ -9,6 +9,7 @@ import RulesPanel from './components/RulesPanel.vue'
 import CustomWords from './components/CustomWords.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import EvolutionCenter from './components/EvolutionCenter.vue'
+import EvaluationCenter from './components/EvaluationCenter.vue'
 import LayerContributions from './components/LayerContributions.vue'
 import PipelineStatus from './components/PipelineStatus.vue'
 import StageProgress from './components/StageProgress.vue'
@@ -16,7 +17,9 @@ import MediaWorkspace from './components/MediaWorkspace.vue'
 import DocJobsPanel from './components/DocJobsPanel.vue'
 import LearningPanel from './components/LearningPanel.vue'
 import OnboardingDialog from './components/OnboardingDialog.vue'
+import ChannelConfirmDialog from './components/ChannelConfirmDialog.vue'
 import AccessPanel from './components/AccessPanel.vue'
+import PatrolPanel from './components/PatrolPanel.vue'
 import TokenGate from './components/TokenGate.vue'
 import InviteGate from './components/InviteGate.vue'
 import WorkbenchView from './views/WorkbenchView.vue'
@@ -32,11 +35,11 @@ import type { LSidebarSection } from './ui/types'
  * 双壳应用骨架(v2):
  * - 工作台壳(学习者/编校者):一体式工具栏(深度分段 + 语言 + 服务状态 chip)+
  *   校样画布与右侧实用面板;文档/载体审校与练习复用同一工具栏。
- * - 运营台壳(平台运营者):侧栏分区(规则/知识/进化/质量透明 + 服务与接入)。
+ * - 运营台壳(平台运营者):侧栏分区(规则/知识/进化/测评/质量透明 + 服务与接入)。
  * 门控(lib/caps 能力位 + 身份)统一收拢到 consoleItemVisible()/viewAllowed()。
- * 说明:learning 扩展默认开;载体审校 = 编校扩展;规则/知识/进化 = 运营扩展
+ * 说明:learning 扩展默认开;载体审校 = 编校扩展;规则/知识/进化/测评 = 运营扩展
  * (web 形态需 token 解锁);各层贡献在网关形态全员可见;接入=所有人(MCP 配置);
- * 设置页在网关形态只对超管出现。桌面端 ⌘1-7 由原生菜单转发 menu:view:*。 */
+ * 设置页在网关形态只对超管出现。桌面端 ⌘1-8 由原生菜单转发 menu:view:*。 */
 
 const store = useGecStore()
 
@@ -60,7 +63,8 @@ const inConsole = computed(() => shellOf(activeView.value) === 'console')
 
 /** 运营台侧栏条目与可达性的单一判定(壳/侧栏/深链/菜单共用) */
 function consoleItemVisible(v: AppView): boolean {
-  if (v === 'rules' || v === 'knowledge' || v === 'evolution') return store.caps.ops
+  if (v === 'rules' || v === 'knowledge' || v === 'evolution' || v === 'eval' || v === 'patrol')
+    return store.caps.ops
   if (v === 'layers') return identity.value.gateway || store.caps.ops
   if (v === 'access') return !isTauri
   if (v === 'settings') return canConfigure.value
@@ -472,7 +476,7 @@ if (isTauri) api.setWindowTheme(isDark.value)
         <template v-else-if="lockedViewHint === 'learning'">
           「练习与复习」是学习扩展:错题沉淀 → 间隔复习 → 掌握度回顾。
         </template>
-        <template v-else>「规则管理 / 知识维护 / 进化中心」属于平台运营功能,面向平台维护者。</template>
+        <template v-else>「规则管理 / 知识维护 / 进化中心 / 测评中心」属于平台运营功能,面向平台维护者。</template>
         <span class="l-spacer"></span>
         <LButton
           v-if="lockedViewHint === 'media' || lockedViewHint === 'learning'"
@@ -515,6 +519,8 @@ if (isTauri) api.setWindowTheme(isDark.value)
           <LSection title="学习知识" desc="向量召回层的改错对与采纳资产"><LearnedKnowledgePanel /></LSection>
         </template>
         <EvolutionCenter v-else-if="activeView === 'evolution'" />
+        <EvaluationCenter v-else-if="activeView === 'eval'" />
+        <PatrolPanel v-else-if="activeView === 'patrol'" />
         <LayerContributions v-else-if="activeView === 'layers'" />
         <AccessPanel v-else-if="activeView === 'access'" />
         <SettingsPanel v-else-if="activeView === 'settings'" />
@@ -525,6 +531,8 @@ if (isTauri) api.setWindowTheme(isDark.value)
   </div>
 
   <OnboardingDialog v-if="showOnboarding && showApp" :visible="true" @done="finishOnboarding" />
+  <!-- P01 按批实调授权（可见性绑 store.channel.confirmDocKey，组件内部派生） -->
+  <ChannelConfirmDialog v-if="showApp" />
 </template>
 
 <style scoped>

@@ -25,6 +25,7 @@ media-core = { workspace = true }
 media-flow = { workspace = true }
 document-parse = { workspace = true }
 langfixer-llm = { workspace = true }
+gec-providers = { workspace = true }
 async-trait = { workspace = true }
 lexicon-store = { workspace = true }
 axum = { workspace = true }

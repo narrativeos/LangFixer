@@ -63,6 +63,11 @@
      `latest.json` 并 **替换**同名旧清单（其余同名资产跳过，不重复上传）。
    - GitHub 的 publish 任务用 `gh release` 下载-合并-上传，已有 mac 资产
      原样保留。
+   - **发布说明正文**：两源的 release 正文自动带上
+     `docs/RELEASE_NOTES_SNIPPET.md`（未签名安装包被 Gatekeeper / SmartScreen
+     拦截的说明与放行步骤，与官网下载区 #install-help 同一口径）。靠模板首行
+     的 `lf-first-run-note` 标记去重：空正文直接写入，已有正文（如手写更新日志）
+     追加其后，重跑不重复；AtomGit 补正文失败时仅告警，不中断产物发布。
    - **顺序**：各源 mac 资产先上传（步骤 5）、CI 合并清单收尾。若标签
      推送时 CI 先跑完而 mac 资产还没就位（清单当时缺 darwin 键），mac
      资产传完后再重跑一次 release.yml 即可重算覆盖。

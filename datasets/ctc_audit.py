@@ -13,11 +13,11 @@
   MCSCSet test/valid 100%（⚠️ 已污染 → 不可作 CEC 的 MCSC 基准）、sighan14/15 train 96–98%；
 - 未利用（重叠 ≈0%）：CTC2021/train_large_v2（217,617 对，OCR/形近合成噪声 → 只适合字级
   判别侧车，不入 L3 句级池；其「喂 n-gram 干净侧」备选已实测否定，见下）、
-  midu2022（final/prelim_*）、CTC2021/val*、
-  sighan13/14 test、CCTC/train、MCSCSet/train（157k）、yacsc/YACSC（13–39% 已污染，作评测
-  须过滤）、NLPCC2023/grammar/HSK（61% 已覆盖，增量约 6.1 万对）；
+  CTC2021/val*、sighan13/14 test、MCSCSet/train（157k）、yacsc/YACSC（13–39% 已污染，作评测
+  须过滤）；
 - 已接入评测：cscd-ns/test、NLPCC2023/spell、CCTC/test、yacsc sighan_revised 13/14/15、
-  midu2022/preliminary_val、CTC2021/val_revised（见 `prepare_ctc.py`）。
+  midu2022/preliminary_val、midu2022/final（gold `miduf`）、CTC2021/val_revised（见 `prepare_ctc.py`）；
+  CCTC/train 与 NLPCC2023/grammar/HSK 有错句侧已并入 L3 池构建（`prepare_l3_pool.py`，2026-11-30）。
 - **已评估、明确不接入（决策锁定，详见 `EVOLUTION.md` §13）**：
   midu2022 **初赛 100 万伪数据**（外部下载 `preliminary_train.jsonl.gz`；注意与本仓库
   `midu2022/prelim_train` = `preliminary_extend_train.jsonl`（1,000 条人工修正）不是同一份）
@@ -43,7 +43,7 @@ DS = os.path.join(REPO, 'datasets')
 GOLD_FILES = ('cscd_gold.json', 'nacgec_gold.json', 'mucgec_gold.json',
               'cscdns_gold.json', 'nlpcc23_gold.json', 'cctc_gold.json',
               'sig13_gold.json', 'sig14_gold.json', 'midu_gold.json',
-              'ctc21_gold.json', 'jfleg_gold.json')
+              'miduf_gold.json', 'ctc21_gold.json', 'jfleg_gold.json')
 
 POOL_FILES = ('train.txt', 'train_CGED.txt', 'train_FCGEC.txt', 'train.para')
 

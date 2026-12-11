@@ -7,12 +7,13 @@ import { useErrorFeedback } from '../composables/useErrorFeedback'
 import { api } from '../api/client'
 import {
   CAT_LABELS,
-  SOURCE_LABELS,
   SOURCE_TIPS,
   confBand,
   consensusText,
   instanceContext,
+  isExternalSource,
   isVerdictOnly,
+  sourceLabel,
 } from '../lib/errorDisplay'
 import {
   buildMergedGroups,
@@ -57,6 +58,34 @@ watch(
     store.typeFilter = ''
   },
 )
+
+/** 外部审校渠道横幅（第五批 provider-workflow R02/E1–E3）：本地结果先行，
+ *  渠道只在后台补充；任何渠道侧问题只降级不改动本地结论 */
+const channelBanner = computed(() => {
+  const st = store.channel.status
+  if (st === 'off') return null
+  if (st === 'running') {
+    return { icon: '⏳', tone: 'warn', text: '外部审校进行中（本地结果可先处理，回包后自动并入）' }
+  }
+  if (st === 'blocked') {
+    return {
+      icon: '⚠',
+      tone: 'warn',
+      text: `外部渠道不可用：${store.channel.note || '未说明原因'}（本地结果不受影响）`,
+    }
+  }
+  const last = store.channel.last
+  if (!last) return null
+  const gapWarn = last.gaps.length > 0 || last.breaker_open
+  const head = `外部审校完成：实调 ${last.sent} 句 · 独报 ${last.provider_only}（不进自动替换）· 共识 ${last.consensus}`
+  return gapWarn
+    ? {
+        icon: '⚠',
+        tone: 'warn',
+        text: `${head}；${last.gaps.length} 句未外部审校，已标注缺口${last.breaker_open ? '；熔断期 LLM 结果照常' : ''}`,
+      }
+    : { icon: '✓', tone: 'ok', text: head }
+})
 
 // 置信度等级 → 标签色调（把握大=ok / 中等=warn / 其余中性；红色只留给真错误）
 function confTone(e: ErrorItem) {
@@ -233,6 +262,16 @@ function onCardKeydown(g: MergedGroup, ev: KeyboardEvent) {
     <span class="abstain-icon">⚠</span>
     <span>部分句子本地拿不准，已由 AI 自动复核</span>
   </div>
+  <!-- 外部审校渠道横幅（R02 渐进合并 / E1–E3 降级）：本地结果先行，渠道只做补充 -->
+  <div
+    v-if="channelBanner"
+    class="abstain-banner"
+    :class="{ 'abstain-banner--ok': channelBanner.tone === 'ok' }"
+    role="status"
+  >
+    <span class="abstain-icon">{{ channelBanner.icon }}</span>
+    <span>{{ channelBanner.text }}</span>
+  </div>
   <LEmpty
     v-if="store.errors.length === 0"
     :text="
@@ -385,9 +424,13 @@ function onCardKeydown(g: MergedGroup, ev: KeyboardEvent) {
         <LTag
           v-if="g.first.e.source"
           tone="neutral"
-          :title="SOURCE_TIPS[g.first.e.source] ?? `该错误由 ${SOURCE_LABELS[g.first.e.source] ?? g.first.e.source} 检出`"
+          :title="
+            isExternalSource(g.first.e.source)
+              ? '外部端点命中的建议（provider 身份）；仅供参考，永不自动替换'
+              : (SOURCE_TIPS[g.first.e.source] ?? `该错误由 ${sourceLabel(g.first.e.source)} 检出`)
+          "
         >
-          {{ SOURCE_LABELS[g.first.e.source] ?? g.first.e.source }}
+          {{ sourceLabel(g.first.e.source) }}
         </LTag>
         <LTag
           v-if="g.first.e.also_found_by?.length"
@@ -824,6 +867,12 @@ function onCardKeydown(g: MergedGroup, ev: KeyboardEvent) {
 }
 .abstain-icon {
   font-size: var(--fs-lg);
+}
+/* 渠道已并入且无缺口：绿色变体（同尺寸，只换语义色） */
+.abstain-banner--ok {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+  color: var(--text-2);
 }
 .adopt-rule-card,
 .adopt-knowledge-card,

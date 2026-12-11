@@ -9,7 +9,7 @@
 > | `mucgec/`、`mucgec_gold.json` | [MuCGEC](https://github.com/HillZhang1999/MuCGEC) | Apache-2.0 | **yes**（保留上游声明 + 执行其 `filter_sentences.txt` 去污染） |
 > | `cscd/`、`cscd_gold.json` | [twnlp/csc_data](https://huggingface.co/datasets/twnlp/csc_data)（CSCD + SIGHAN-2015/EC-Med/EC-LAW） | 研究用途（上游未明确授予商业再分发） | 需授权 |
 > | `nacgec/`、`nacgec_gold.json` | [twnlp/cgc_data](https://huggingface.co/datasets/twnlp/cgc_data)（NaCGEC） | 研究用途 | 需授权 |
-> | `*_gold.json`（cscdns / nlpcc23 / cctc / sig13 / sig14 / midu / ctc21） | [CTCDataset](https://github.com/kedarting/CTCDataset) 合集转换 | 各子集许可不一，研究用途 | **no** |
+> | `*_gold.json`（cscdns / nlpcc23 / cctc / sig13 / sig14 / midu / miduf / ctc21） | [CTCDataset](https://github.com/kedarting/CTCDataset) 合集转换 | 各子集许可不一，研究用途 | **no** |
 > | `cec_dat_data/` | [ChineseErrorCorrector](https://github.com/TW-NLP/ChineseErrorCorrector) | MIT | yes |
 > | `lang8_hsk`（HF 镜像） | Lang-8 学员作文 / HSK 谱系 | 卡标 MIT | **待核**（见下） |
 > | `media_gold.json` | **自产**：多模态审校验收金集（专家正误表抽取，非第三方语料） | Apache-2.0（随本仓库）；**原图不入库** | yes |
@@ -106,7 +106,7 @@ CEC（TW-NLP/ChineseErrorCorrector，ACL 2026）的评测基准已本地化（`c
 | `cec_common.py` | 共享工具：HF 下载（hf-mirror 镜像优先，`HF_ENDPOINT` 可覆盖）、字级切分行还原、OpenCC 繁→简判定、gold 编辑生成（与 `make_gold_zh.py` 同构） |
 | `prepare_cscd.py` | 下载 `twnlp/csc_data` 4 个测试文件 → `cscd/`，生成 `cscd_gold.json`（2600 句）：`cscd`（CSCD 500 句，拼写主基准）+ `sig15`（SIGHAN-2015，1100 句）+ `med`（EC-Med，500 句）+ `law`（EC-LAW，500 句）三个泛化性测试集 |
 | `prepare_nacgec.py` | 下载 `twnlp/cgc_data/nacgec_all_type.json` → `nacgec/`，生成 `nacgec_gold.json`（6369 句，多参考去重编辑 + `error_type` 语法错误类型标签） |
-| `prepare_ctc.py` | 转换本地 `~/github/CTCDataset` 未污染评测集 → `cscdns_gold.json`（原生微博 5000）/ `nlpcc23_gold.json`（NLPCC2023 task8 1000）/ `cctc_gold.json`（CCTC 跨句 2309）/ `sig13_gold.json`（SIGHAN-2013 修订版 1000）/ `sig14_gold.json`（SIGHAN-2014 修订版 1062）/ `midu_gold.json`（蜜度 2022 初赛验证 1010）/ `ctc21_gold.json`（CTC2021 校对验证 969）；schema 同 cscd_gold；全部源句已入去污染块表。默认还把 `cscd_gold.json` 的 **sig15 split 换成 yacsc 校对版**（补漏标 67 句、编辑 644→792；`--keep-sig15` 跳过）。前三个 gold 保持 difflib 历史口径，新集走 `cec_common.diff_edits`（cat_rule 完整，需 `./.venv/bin/python`） |
+| `prepare_ctc.py` | 转换本地 `~/github/CTCDataset` 未污染评测集 → `cscdns_gold.json`（原生微博 5000）/ `nlpcc23_gold.json`（NLPCC2023 task8 1000）/ `cctc_gold.json`（CCTC 跨句 2309）/ `sig13_gold.json`（SIGHAN-2013 修订版 1000）/ `sig14_gold.json`（SIGHAN-2014 修订版 1062）/ `midu_gold.json`（蜜度 2022 初赛验证 1010）/ `miduf_gold.json`（蜜度 2022 决赛 2906）/ `ctc21_gold.json`（CTC2021 校对验证 969）；schema 同 cscd_gold；全部源句已入去污染块表。默认还把 `cscd_gold.json` 的 **sig15 split 换成 yacsc 校对版**（补漏标 67 句、编辑 644→792；`--keep-sig15` 跳过）。前三个 gold 保持 difflib 历史口径，新集走 `cec_common.diff_edits`（cat_rule 完整，需 `./.venv/bin/python`） |
 | `score_f05.py` | **Fβ 计分器**（ChERRANT 字级口径）：`--gold`/`--pred` 同 gold 格式、按 `src` 对齐；编辑级 P/R/Fβ（`--beta 0.5` = NaCGEC 口径，`--beta 1` = CSCD Correction F1）+ 句级门控 F1（ELECTRA 门控口径）；`--selftest` 合成数据自检 |
 | `ctc_audit.py` | **CTCDataset 利用率审计**：逐子集与 `l3_pool_raw`（src∪ref）/ 全部 gold 源句做句子级重叠，输出 {去重句数, 有错率, 中位句长, pool%, gold%, 干净句数} → 判定「已污染 / 已用 / 未利用」。结论快照写在脚本 docstring，接入新集前先跑它 |
 | `gold_error_dist.py` | **错误分布对照器**：各 gold 的编辑类型（S/D/I）+ 单字替换同音占比，并可对任意候选语料 `{source,target}` 跑同口径 diff → 判定「错误生成机制是否与真实流量同源」。真实流量基准 cscdns S 99.4% / 同音 80.9%；已否定的伪数据 S 44.7% / 同音 24.5%。接入新语料进训练池或扩混淆字词表前先跑它（EVOLUTION §13） |
@@ -117,8 +117,9 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
 ### CTCDataset 原生评测集（2026-10-19 接入，`prepare_ctc.py` + `ctc_audit.py`）
 
 `~/github/CTCDataset`（开源中文纠错数据集合集，统一 `{source,target,label}` jsonl）经
-`ctc_audit.py` 逐子集重叠审计后接入 **7 个零污染评测集**（与 `l3_pool_raw` 及既有 gold
-重叠 0%），全部已注册进测评中心（`eval_server.BENCHMARKS` + web-ui「进化中心」）：
+`ctc_audit.py` 逐子集重叠审计后接入 **8 个零污染评测集**（与 `l3_pool_raw` 及既有 gold
+重叠 0%），全部已注册进测评中心（`eval_server.BENCHMARKS` + web-ui「测评中心」
+`EvaluationCenter.vue`）：
 
 | 基准 id | split | 句数 | 含错 | 编辑 | β | 定位 |
 |---|---|---|---|---|---|---|
@@ -128,6 +129,7 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
 | `sig14` | sig14 | 1,062 | 56.7% | 863 | 1.0 | SIGHAN-2014（yacsc 修订版） |
 | `cctc` | cctc | 2,309 | 52.4% | 1,301 | 0.5 | CCTC 跨句母语者纠错（语境评测用） |
 | `midu` | midu | 1,010 | 50.0% | 550 | 0.5 | 蜜度 2022 初赛验证（真实场景长文 50/50） |
+| `miduf` | miduf | 2,906 | 82.6% | 2,589 | 0.5 | 蜜度 2022 决赛（真实场景长文，密错高召难度盘） |
 | `ctc21` | ctc21 | 969 | 45.6% | 538 | 0.5 | CTC2021 校对验证集（真实场景长文） |
 
 **sig15 gold 修订**：`cscd_gold.json` 的 sig15 split 原样来自 twnlp `test_sig_15.txt`，
@@ -143,10 +145,13 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
   **MCSCSet test/valid 100%**（⚠️ 若将来要报 CEC 的 MCSC 基准，已被自家 n-gram 表/L3 池污染）；
 - **仍未利用（重叠 ≈0%）**：`CTC2021/train_large_v2`（217,617 对，抽样为 OCR/形近合成噪声
   ——`郡钩→这`、`煤恒→没有`——只适合喂字级判别侧车 `finetune_char_ctc.py` 与 n-gram
-  干净侧，**不入 L3 句级池**）、`midu2022/final`（2,907，83% 有错）、`CTC2021/val`、
-  `CCTC/train`（2,150 母语跨句对）、`MCSCSet/train`（157k，用前须与 test/valid 隔离）、
-  `NLPCC2023/grammar/HSK`（61% 已覆盖，增量约 6.1 万对）、`yacsc/YACSC`（13.4/38.6% 已污染，
+  干净侧，**不入 L3 句级池**）、`CTC2021/val`、
+  `MCSCSet/train`（157k，用前须与 test/valid 隔离）、`yacsc/YACSC`（13.4/38.6% 已污染，
   作评测须按块表过滤）；
+- **已接入训练池侧（2026-11-30，`prepare_l3_pool.py` CTC 增量源）**：`midu2022/final`
+  零污染→升为评测 gold `miduf`（源句同步入块表）；`CCTC/train`（+1,065 对）与
+  `NLPCC2023/grammar/HSK` 有错句侧（+1,054 对，有错侧 99% 已在池）已并入池构建；
+  HSK 的 6.08 万 label=0 干净句**不另入池**（§13 #1/#2：干净侧只移工作点，不改善判别比）。
 - 已接入评测的 gold 源句全部在 `prepare_l3_pool.load_blocklist()`（`prepare_adopted.py`
   同源副本同步）→ 永不进 n-gram 表与训练池。**块表变更后 n-gram 表/池需重建才生效。**
 - **已评估、明确不接入（锁定，详见 `EVOLUTION.md` §13）**：
@@ -159,7 +164,7 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
   通用推论（同样适用于任何外部干净语料）：**扩 n-gram 表只移动「成本↔漏检」工作点，
   不改善判别比**——验收口径必须是「等漏检下的放行率」，不是灰区率。
 
-### 测评中心（进化中心 P0，`eval_server.py`）
+### 测评中心（顶层导航 P0，`eval_server.py`）
 
 按需基准评测服务（闭环「检测 → 反思 → 训练 → 测试」的测试环节，总纲见
 仓库根 `EVOLUTION.md`）：
@@ -177,8 +182,8 @@ Rust 侧评测：`gec-zh/tests/cscd_eval.rs`（`cargo test -p gec-zh --test cscd
   （cec3/cec4/generic/custom）跑同一基准
 - **漏斗**（`mode: funnel`）：自然级联 → LLM 触达率 + 级联前缀累计解决率
 - **互斥**：全局设置是共享状态 → 同一时间仅一个 run 任务（409）
-- **消费端**：api-server `/gec/eval/*` 代理（`routes/eval.rs`）+ web-ui「进化中心」
-  面板（`EvolutionCenter.vue`）+ 桌面端 4 个 Tauri 命令镜像
+- **消费端**：api-server `/gec/eval/*` 代理（`routes/eval.rs`）+ web-ui「测评中心」
+  面板（`EvaluationCenter.vue`，2026-12 从进化中心拆出为顶层导航）+ 桌面端 4 个 Tauri 命令镜像
 - **自检**：`python3 eval_server.py --selftest`（合成数据验证计分/归因/漏斗）
 
 ### 规则层基线（2026-10，220 条 confusables 词表）

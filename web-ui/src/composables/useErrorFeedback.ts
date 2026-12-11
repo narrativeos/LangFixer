@@ -10,6 +10,7 @@ import { computed, reactive, ref, watch, type ComputedRef } from 'vue'
 import { toast } from '../ui/toast'
 import { useGecStore } from '../stores/gec'
 import { api } from '../api/client'
+import { isExternalSource } from '../lib/errorDisplay'
 import { applyCorrections } from '../lib/correct'
 import type { MergedItem } from '../lib/errorGroups'
 import type {
@@ -383,6 +384,7 @@ export function useErrorFeedback(visible: ComputedRef<MergedItem[]>) {
 
   /** 批量采纳：分类级（作用域 = 当前 visible 全部实例）/ 同类合并级（作用域 = 组内全部实例）
    *  跳过已落定反馈的实例；无 correction 且非 anomaly 的实例服务端会拒（采纳需修正文本），预筛跳过；
+   *  外部建议（provider 命中）永不进自动替换，同样预筛跳过（R02 契约）；
    *  确认用 toast 行动位（弹窗配额外）；顺序执行（避免并发打规则蒸馏），单条失败不中断；结束 toast 汇总 */
   function batchAdopt(items: MergedItem[], scope: string) {
     if (batch.scope) return
@@ -392,13 +394,13 @@ export function useErrorFeedback(visible: ComputedRef<MergedItem[]>) {
       return
     }
     const adoptable = pending.filter(
-      ({ e }) => !!e.correction || e.error_type === 'anomaly',
+      ({ e }) => (!!e.correction || e.error_type === 'anomaly') && !isExternalSource(e.source),
     )
     const skipped = pending.length - adoptable.length
     const alreadyDone = items.length - pending.length
     const detail =
       alreadyDone > 0 || skipped > 0
-        ? `（共 ${items.length} 条，跳过 ${alreadyDone + skipped} 条：已反馈 ${alreadyDone}、无修正文本 ${skipped}）`
+        ? `（共 ${items.length} 条，跳过 ${alreadyDone + skipped} 条：已反馈 ${alreadyDone}、不自动替换 ${skipped}）`
         : ''
     toast(
       `将采纳 ${scope} 的 ${adoptable.length} 处错误${detail}，确认继续？`,

@@ -1,0 +1,107 @@
+{
+ "gguf": "/mnt/data/services/Strata/models/qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q8_0.gguf",
+ "tensor": {
+  "name": "per_layer_token_embd.weight",
+  "dims": [
+   128,
+   160003086
+  ],
+  "type": 8,
+  "data_start": 4096
+ },
+ "A_constants_vs_gguf_meta": {
+  "multipliers_match": true,
+  "gguf_mults": [
+   23703573157769,
+   20109073645365,
+   8052911324071
+  ],
+  "derived_mults": [
+   23703573157769,
+   20109073645365,
+   8052911324071
+  ],
+  "head_vocab_sizes_match": true,
+  "head_offsets_match": true,
+  "total_rows_match": true,
+  "tensor_rows": 160003086,
+  "quant": "Q8_0(ggml type 8,34B/块:fp16 标度+32×int8)"
+ },
+ "B_sample_rows": {
+  "n_grams": 256,
+  "out_of_range": 0,
+  "head_coverage_min": 256,
+  "head_coverage_max": 256,
+  "head_coverage": [
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256,
+   256
+  ]
+ },
+ "C_prefix_pair": {
+  "pairs": 48,
+  "pairs_evaluated": 24,
+  "bigram_rows_decodable": 48,
+  "trigram_rows_distinguishable": 24,
+  "note": "共享 2-gram 前缀 → 2-gram 头行号一致(真表字节相同),3-gram 头行号互异"
+ },
+ "D_row_vectors": {
+  "n_sampled": 512,
+  "norm_min": 2.2939957898930223,
+  "norm_max": 3.664151179549794,
+  "norm_mean": 2.8041944906496563,
+  "scale_min": 0.0023059844970703125,
+  "scale_max": 0.00891876220703125,
+  "all_scales_positive": true,
+  "boundary": {
+   "row0": {
+    "norm": 3.053473011290307,
+    "scale_range": [
+     0.00390625,
+     0.00495147705078125
+    ],
+    "finite": true
+   },
+   "row_last": {
+    "norm": 2.821050518972559,
+    "scale_range": [
+     0.004398345947265625,
+     0.004520416259765625
+    ],
+    "finite": true
+   }
+  },
+  "sample_first8_values": [
+   0.07012939453125,
+   -0.39739990234375,
+   0.0058441162109375,
+   0.2396087646484375,
+   0.1577911376953125,
+   0.2279205322265625,
+   -0.16363525390625,
+   0.596099853515625
+  ]
+ },
+ "E_before_after": {
+  "comparisons": 4096,
+  "exact_row_matches": 0,
+  "old_row_lands_in_new_head_range": 256,
+  "abs_row_distance_mean": 74936838.24072266,
+  "abs_row_distance_min": 9509,
+  "abs_row_distance_max": 151083327,
+  "note": "旧派生 8 头×1,250,048 均分 vs 真表 16 头×独立质数;行号空间完全不同"
+ }
+}

@@ -1,10 +1,10 @@
 /**
  * format.ts 单元测试（vitest）
  *
- * 覆盖：时间相对格式化、JSON 轻量高亮（转义 + 着色）。
+ * 覆盖：时间相对格式化、指标格式化（pct / fmtNum）、JSON 轻量高亮（转义 + 着色）。
  */
 import { describe, expect, it } from 'vitest'
-import { formatWhen, highlightJson, randomSessionId } from './format'
+import { fmtNum, formatWhen, highlightJson, pct, randomSessionId } from './format'
 
 describe('formatWhen', () => {
   const now = Date.parse('2026-10-11T12:00:00Z')
@@ -34,6 +34,31 @@ describe('randomSessionId', () => {
     // 恒定返回 0 → 全 0；返回 0.99 → 全 f
     expect(randomSessionId(() => 0)).toBe('s_00000000')
     expect(randomSessionId(() => 0.99)).toBe('s_ffffffff')
+  })
+})
+
+describe('pct', () => {
+  it('空值 → 破折号', () => {
+    expect(pct()).toBe('—')
+    expect(pct(undefined)).toBe('—')
+  })
+
+  it('一位小数 + %', () => {
+    expect(pct(0.857)).toBe('85.7%')
+    expect(pct(0)).toBe('0.0%')
+    expect(pct(1)).toBe('100.0%')
+  })
+})
+
+describe('fmtNum', () => {
+  it('空值 → 破折号（null / undefined）', () => {
+    expect(fmtNum(null)).toBe('—')
+    expect(fmtNum(undefined)).toBe('—')
+  })
+
+  it('默认 3 位 / 可指定位数', () => {
+    expect(fmtNum(0.8571)).toBe('0.857')
+    expect(fmtNum(0.857142, 6)).toBe('0.857142')
   })
 })
 

@@ -1,14 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, nextTick } from 'vue'
-import type { Ref } from 'vue'
+import { computed, ref, watch, onMounted, nextTick, type Ref } from 'vue'
 import { errMsg } from '../lib/err'
-import { identity } from '../lib/auth'
-import { markOpsUserChoice } from '../lib/caps'
 import { modeLabel } from '../lib/labels'
 import {
   LButton,
   LCheckbox,
-  LDot,
   LEmpty,
   LInput,
   LSection,
@@ -18,13 +14,24 @@ import {
   LTable,
   LTag,
 } from '../ui'
-import { toast } from '../ui/toast'
 import { api, isTauri } from '../api/client'
 import { useGecStore } from '../stores/gec'
-import type { LColumn } from '../ui'
-import type { AppSettings, DepStatus, L3FlywheelStatus, ModelView, SettingsTestResult, SettingsTestTarget } from '../types'
+import type { AppSettings, FluencySettings, ModelView } from '../types'
+import { useOpsCaps } from '../composables/useOpsCaps'
+import { useProfile } from '../composables/useProfile'
+import { useProviderChannels } from '../composables/useProviderChannels'
+import { useDepsPanel } from '../composables/useDepsPanel'
+import { useFlywheel } from '../composables/useFlywheel'
+import { useSettingsProbe } from '../composables/useSettingsProbe'
+import { useServiceOverview } from '../composables/useServiceOverview'
+import SettingsCaps from './settings/SettingsCaps.vue'
+import SettingsProfile from './settings/SettingsProfile.vue'
+import SettingsDeps from './settings/SettingsDeps.vue'
+import SettingsChannels from './settings/SettingsChannels.vue'
+import SettingsFlywheel from './settings/SettingsFlywheel.vue'
 
 const store = useGecStore()
+
 
 // ── 锚点直达（PipelineStatus 点击 → 本卡片滚动定位 + 短暂高亮） ──
 watch(
@@ -47,140 +54,6 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const savedMsg = ref('')
-
-// ── 工作场景与角色（能力位门控，见 lib/caps.ts） ──
-// 核心工作区共享；学习 / 编校 / 运营三个扩展按需开关。
-// ops 在 web 形态解锁需 token 验证（POST /gec/ops/unlock，服务端防线是 token 鉴权端点）；
-// 桌面端本地单用户直接解锁。
-const showOpsToken = ref(false)
-const opsToken = ref('')
-const opsUnlocking = ref(false)
-const opsUnlockError = ref('')
-const showOpsKey = ref(false)
-
-function onCapToggle(key: 'learning' | 'proofreading' | 'ops', value: boolean) {
-  if (key !== 'ops') {
-    store.setCap(key, value)
-    return
-  }
-  // 用户拨过开关即记录意图，后续不再自动置位
-  markOpsUserChoice()
-  if (!value) {
-    store.setCap('ops', false)
-    showOpsToken.value = false
-    return
-  }
-  // 桌面端本地单用户直接置位；web 形态超管写端点已受服务端鉴权，同样免 token 过场
-  if (isTauri || identity.value.admin) {
-    store.setCap('ops', true)
-    return
-  }
-  // web 形态非超管：先展示内联 token 验证表单，验证通过才真正开启
-  showOpsToken.value = true
-}
-
-async function unlockOps() {
-  opsUnlocking.value = true
-  opsUnlockError.value = ''
-  try {
-    await api.opsUnlock(opsToken.value || undefined)
-    store.setCap('ops', true)
-    showOpsToken.value = false
-    opsToken.value = ''
-    toast('已解锁平台运营功能', 'ok')
-  } catch (e) {
-    opsUnlockError.value = errMsg(e)
-  } finally {
-    opsUnlocking.value = false
-  }
-}
-
-// ── 我的档案（学习者画像：母语 + 自评 CEFR → 注入 LLM 讲解 prompt / 缺省档位） ──
-const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
-const NATIVE_OPTIONS = ['中文', 'English', '日本語', '한국어', 'français', 'español', 'Deutsch']
-const profileNative = ref('')
-const profileCefr = ref('')
-const profileSaving = ref(false)
-const profileError = ref('')
-
-const cefrOptions = [
-  { value: '', label: '未评估（讲解默认从最基础的档位开始）' },
-  ...CEFR_LEVELS.map((c) => ({ value: c, label: c })),
-]
-
-/** 画像挂在会话上：无会话 ID 时本地生成（PUT profile / get_session 两端都会自动建档） */
-function ensureSessionId(): string {
-  return store.ensureSessionId()
-}
-
-async function loadProfile() {
-  if (!store.sessionId) return
-  try {
-    const rec = await api.getSession(store.sessionId, store.lang)
-    profileNative.value = rec.meta.native_language ?? ''
-    profileCefr.value = rec.meta.cefr ?? ''
-  } catch {
-    // REST 形态会话不存在（404）：按空档案处理，保存时自动建档
-  }
-}
-void loadProfile()
-
-// ── 删除当前会话（C4）：级联移除会话与错题；复习进度（全局记忆）保留 ──
-// 弹窗配额只留给 发布 / 删资源包 / 回滚：这里用行内两步确认。
-const sessionDeleting = ref(false)
-const pendingDeleteCount = ref<number | null>(null)
-
-async function askDeleteCurrentSession() {
-  const id = store.sessionId
-  if (!id) return
-  sessionDeleting.value = true
-  try {
-    const mistakes = await api.listSessionMistakes(id)
-    pendingDeleteCount.value = mistakes.length
-  } catch (e) {
-    profileError.value = errMsg(e)
-  } finally {
-    sessionDeleting.value = false
-  }
-}
-
-async function confirmDeleteCurrentSession() {
-  const id = store.sessionId
-  if (!id) return
-  pendingDeleteCount.value = null
-  sessionDeleting.value = true
-  try {
-    await api.deleteSession(id)
-    store.sessionId = ''
-    profileNative.value = ''
-    profileCefr.value = ''
-    toast('当前会话已删除；复习进度已保留', 'ok')
-  } catch (e) {
-    profileError.value = errMsg(e)
-  } finally {
-    sessionDeleting.value = false
-  }
-}
-
-async function saveProfile() {
-  profileSaving.value = true
-  profileError.value = ''
-  try {
-    const id = ensureSessionId()
-    const rec = await api.updateSessionProfile(id, {
-      lang: store.lang,
-      native_language: profileNative.value || undefined,
-      cefr: profileCefr.value || undefined,
-    })
-    profileNative.value = rec.meta.native_language ?? profileNative.value
-    profileCefr.value = rec.meta.cefr ?? profileCefr.value
-    toast('档案已保存：AI 讲解会自动贴合你的水平', 'ok')
-  } catch (e) {
-    profileError.value = errMsg(e)
-  } finally {
-    profileSaving.value = false
-  }
-}
 
 const hanlpEndpoint = ref('')
 /** 离线模式（GEC_OFFLINE）：检测器仅用本地规则，跳过远端 NLP 服务 */
@@ -255,6 +128,11 @@ const mediaWorkdir = ref('')
 const llmModes = ref<AppSettings['llm_modes'] | null>(null)
 /** 当前 LLM 是否已配置（api_key 非空） */
 const llmEnabled = ref(false)
+/** ⑤ 流畅性复核通道（只读；生产默认开，开关 / 边际经环境变量调整；旧服务端可能缺失 → null） */
+const fluencyView = ref<FluencySettings | null>(null)
+/** ⑤ 生效态：通道开 且 主判臂已配置（引擎门控 = 两者同时成立才挂 ⑤）；
+ *  服务端未上报 fluency 时按缺省开呈现（与生产默认一致） */
+const fluencyActive = computed(() => (fluencyView.value?.enabled ?? true) && llmEnabled.value)
 
 // ── 控件选项（值与提交契约保持原样；label 用词出自 lib/labels） ──
 const mediaModeOptions: { value: string; label: string }[] = [
@@ -271,10 +149,6 @@ const mediaLevelOptions: { value: number; label: string }[] = [
   { value: 1, label: modeLabel(1) },
   { value: 2, label: modeLabel(2) },
   { value: 3, label: modeLabel(3) },
-]
-const flywheelLangOptions: { value: string; label: string }[] = [
-  { value: 'zh', label: '中文' },
-  { value: 'en', label: '英文' },
 ]
 const modelOptions = computed(() => models.value.map((m) => ({ value: m.id, label: m.name })))
 
@@ -293,6 +167,11 @@ const l3TimeoutNum = numRef(l3Timeout)
 const l3ThresholdNum = numRef(l3Threshold)
 const decisionTimeoutNum = numRef(decisionTimeout)
 const decisionThresholdNum = numRef(decisionThreshold)
+
+
+// ── 独立段已下沉为子组件（./settings/，自带 composable 与加载时机）：
+// 能力位 / 学习档案 / 依赖服务 / 外部审校渠道 / 训练飞轮 ──
+
 
 async function load() {
   loading.value = true
@@ -320,6 +199,7 @@ async function load() {
     tablesDir.value = s.tables_dir
     lexiconsDir.value = s.lexicons_dir
     llmEnabled.value = s.llm.enabled
+    fluencyView.value = s.fluency ?? null
     llmModes.value = s.llm_modes
     if (s.decision) {
       decisionEndpoint.value = s.decision.endpoint
@@ -497,11 +377,26 @@ async function save(): Promise<boolean> {
   }
 }
 
-onMounted(() => {
-  // Web 端 / 桌面端均加载设置：桌面端走 Tauri 命令（设置文件 > 环境变量 > 内置默认）
-  load()
-  void refreshDeps()
+
+// ── 设置测试 + 服务总览（只读投影 / 探测依赖核心表单：测试前先自动保存，所见即所测）──
+const { TEST_LABELS, testing, testResults, runTest } = useSettingsProbe({
+  isDirty: formIsDirty,
+  save,
 })
+const { serviceColumns, stateTone, serviceOverview } = useServiceOverview({
+  testResults,
+  offlineMode,
+  hanlpEndpoint,
+  decisionEnabled,
+  decisionEndpoint,
+  l3Enabled,
+  l3Endpoint,
+  llmEnabled,
+  embeddingEndpoint,
+  tablesDir,
+  lexiconsDir,
+})
+
 
 // ── 「启用决策层」开关：切换即自动保存（即时生效 + 持久化），状态条 ② 随之同步 ──
 // （zh v2 trackb 门控达标后重新接入产品路径、默认开启，EVOLUTION.md #11.19 补五）
@@ -592,275 +487,16 @@ watch(l3Enabled, async (v, old) => {
   }
 })
 
-// ── 依赖服务（服务端启动自检 + 监督器主动拉起；GET/POST /gec/deps）──
-// 拉不起来的不能静默：逐项展示原因，并提供「拉起服务」/「其他机器地址」两条补救路径
-const depsBusy = ref<Record<string, boolean>>({})
-const depsMsg = ref<Record<string, string>>({})
-const depsAlt = ref<Record<string, string>>({})
-const depsRecheck = ref(false)
 
-const DEP_STATE_TEXT: Record<DepStatus['state'], string> = {
-  ok: '就绪',
-  starting: '拉起中…',
-  failed: '不可用',
-  skipped: '已跳过（资源不足）',
-  off: '未启用 / 未配置',
-  pending: '未探测',
-}
-const DEP_STATE_TONE: Record<DepStatus['state'], 'ok' | 'warn' | 'danger' | 'neutral'> = {
-  ok: 'ok',
-  starting: 'warn',
-  failed: 'danger',
-  skipped: 'warn',
-  off: 'neutral',
-  pending: 'neutral',
-}
-const DEP_DOT_TONE: Record<DepStatus['state'], 'ok' | 'warn' | 'danger' | 'muted'> = {
-  ok: 'ok',
-  starting: 'warn',
-  failed: 'danger',
-  skipped: 'warn',
-  off: 'muted',
-  pending: 'muted',
-}
 
-async function refreshDeps() {
-  await store.loadDeps()
-}
 
-async function recheckDeps() {
-  depsRecheck.value = true
-  try {
-    await api.recheckDeps()
-  } catch (e) {
-    toast(`重新探测失败：${errMsg(e)}`, 'warn')
-  } finally {
-    await refreshDeps()
-    depsRecheck.value = false
-  }
-}
 
-async function startDep(d: DepStatus) {
-  depsBusy.value[d.id] = true
-  depsMsg.value[d.id] = '正在拉起（侧车模型加载可能需要 1–2 分钟）…'
-  try {
-    const item = await api.startDep(d.id)
-    depsMsg.value[d.id] = item.state === 'ok' ? '已就绪' : item.reason || '拉起未完成'
-  } catch (e) {
-    depsMsg.value[d.id] = `拉起失败：${errMsg(e)}`
-  } finally {
-    await refreshDeps()
-    depsBusy.value[d.id] = false
-  }
-}
-
-/** 拉不起来时的另一条路：该服务部署在其他机器 → 保存新地址（设置侧会自动重探） */
-async function saveDepEndpoint(d: DepStatus) {
-  const v = (depsAlt.value[d.id] || '').trim()
-  if (!v) return
-  depsBusy.value[d.id] = true
-  depsMsg.value[d.id] = '地址已保存，正在探测…'
-  try {
-    await api.updateSettings(
-      d.id === 'decision' ? { decision: { endpoint: v } } : { l3: { endpoint: v } },
-    )
-    // 服务端保存后会后台自动重探该项，稍候读快照
-    await new Promise((r) => setTimeout(r, 1500))
-  } catch (e) {
-    depsMsg.value[d.id] = `保存失败：${errMsg(e)}`
-  } finally {
-    await refreshDeps()
-    depsBusy.value[d.id] = false
-  }
-}
-
-// ── L3 训练飞轮（三期闭环）：确认样本积累 → 重训练提醒 → 重训练 → 热切换 ──
-const flywheelLang = ref('zh')
-const flywheelStatus = ref<L3FlywheelStatus | null>(null)
-const flywheelLoading = ref(false)
-const retraining = ref(false)
-const retrainMsg = ref('')
-let retrainTimer: ReturnType<typeof setTimeout> | null = null
-
-/** 加载飞轮状态（feature-model 不可达时降级展示本地样本数） */
-async function loadFlywheelStatus() {
-  if (!l3Enabled.value) {
-    flywheelStatus.value = null
-    return
-  }
-  flywheelLoading.value = true
-  try {
-    flywheelStatus.value = await api.l3Status(flywheelLang.value)
-  } catch {
-    flywheelStatus.value = null
-  } finally {
-    flywheelLoading.value = false
-  }
-}
-
-/** 触发重训练：合并确认样本 → 重训练 → dev 评测 → F1 未退化则热切换 */
-async function doRetrain() {
-  retraining.value = true
-  retrainMsg.value = ''
-  try {
-    const res = await api.l3Retrain(flywheelLang.value)
-    if (res.swapped) {
-      const before = res.before_f1 != null ? res.before_f1.toFixed(3) : '—'
-      const after = res.after_f1 != null ? res.after_f1.toFixed(3) : '—'
-      retrainMsg.value = `模型已重训练并热切换（dev F1 ${before} → ${after}；合并 ${res.samples?.confirmed ?? 0} 条确认样本）`
-      toast(retrainMsg.value, 'ok')
-    } else {
-      retrainMsg.value = `重训练完成但未切换模型：${res.reason ?? '无法评测'}（保留旧模型）`
-      toast(retrainMsg.value, 'warn')
-    }
-    await loadFlywheelStatus()
-  } catch (e) {
-    retrainMsg.value = `重训练失败：${errMsg(e)}`
-    toast(retrainMsg.value, 'danger')
-  } finally {
-    retraining.value = false
-    if (retrainTimer) clearTimeout(retrainTimer)
-    retrainTimer = setTimeout(() => {
-      retrainMsg.value = ''
-    }, 20000)
-  }
-}
-
-// 特征模型启用时自动加载飞轮状态
-watch(l3Enabled, (v) => {
-  if (v) void loadFlywheelStatus()
-})
 onMounted(() => {
-  void loadFlywheelStatus()
+  // Web 端 / 桌面端均加载设置：桌面端走 Tauri 命令（设置文件 > 环境变量 > 内置默认）；
+  // 依赖服务 / 审校渠道 / 训练飞轮的加载已各自在 composable 内 onMounted
+  load()
 })
 
-// ── 设置测试：各项配置的连通性 / 可用性测试（探测本身只读；表单有未保存修改时先自动保存） ──
-
-/** 测试目标 → 展示名称（「测试全部」逐项结果用） */
-const TEST_LABELS: Record<string, string> = {
-  hanlp: '文本处理服务',
-  llm: 'AI 复查',
-  decision: '快速定案',
-  l3: '快速定案',
-  embedding: '知识查询',
-  tables_dir: '决策表目录',
-  lexicons_dir: '词表目录',
-  all: '全部项目',
-}
-
-const testing = ref<Partial<Record<SettingsTestTarget, boolean>>>({})
-const testResults = ref<Partial<Record<SettingsTestTarget, SettingsTestResult>>>({})
-
-// ── 服务总览（T2-3）：每行一个服务（类型 / 当前状态 / 最近测试结论），配置前先看全景 ──
-
-interface OverviewRow {
-  name: string
-  kind: '进程内' | '外部服务' | '本地目录'
-  state: string
-  stateType: 'success' | 'info' | 'warning'
-  test: SettingsTestResult | null
-}
-
-const serviceColumns: LColumn<OverviewRow>[] = [
-  { key: 'name', label: '服务', width: '150px' },
-  { key: 'kind', label: '类型', width: '90px' },
-  { key: 'state', label: '状态', width: '170px' },
-  { key: 'test', label: '最近测试' },
-]
-const stateTone = (t: OverviewRow['stateType']) =>
-  t === 'success' ? ('ok' as const) : t === 'warning' ? ('warn' as const) : ('neutral' as const)
-
-const serviceOverview = computed<OverviewRow[]>(() => {
-  const t = testResults.value
-  const row = (
-    name: string,
-    kind: OverviewRow['kind'],
-    state: string,
-    stateType: OverviewRow['stateType'],
-    target?: SettingsTestTarget,
-  ): OverviewRow => ({ name, kind, state, stateType, test: target ? (t[target] ?? null) : null })
-  return [
-    row('本地检查', '进程内', '始终可用', 'success'),
-    row(
-      '文本处理服务（HanLP）',
-      '外部服务',
-      offlineMode.value ? '离线模式（仅本地）' : hanlpEndpoint.value.trim() ? '已配置' : '未配置',
-      offlineMode.value ? 'info' : hanlpEndpoint.value.trim() ? 'success' : 'warning',
-      'hanlp',
-    ),
-    // 决策模型：zh v2 达标后重新列示（默认开启，#11.19 补五）
-    row(
-      '决策模型',
-      '外部服务',
-      decisionEnabled.value
-        ? decisionEndpoint.value.trim()
-          ? '已启用'
-          : '已启用（未填地址）'
-        : '未启用',
-      decisionEnabled.value ? 'success' : 'info',
-      'decision',
-    ),
-    row(
-      '快速定案（特征模型）',
-      '外部服务',
-      l3Enabled.value
-        ? l3Endpoint.value.trim()
-          ? '已启用'
-          : '已启用（未填地址）'
-        : '未启用',
-      l3Enabled.value ? 'success' : 'info',
-      'l3',
-    ),
-    row('AI 复查（LLM）', '外部服务', llmEnabled.value ? '已配置' : '未配置', llmEnabled.value ? 'success' : 'warning', 'llm'),
-    row(
-      '知识查询（向量检索）',
-      '外部服务',
-      embeddingEndpoint.value.trim() ? '已配置' : '未配置（知识查询停用）',
-      embeddingEndpoint.value.trim() ? 'success' : 'info',
-      'embedding',
-    ),
-    row(
-      '数据目录（表 / 词表）',
-      '本地目录',
-      tablesDir.value.trim() && lexiconsDir.value.trim() ? '已配置' : '未配置',
-      tablesDir.value.trim() && lexiconsDir.value.trim() ? 'success' : 'warning',
-      'tables_dir',
-    ),
-  ]
-})
-
-/** 对指定配置项发起一次真实探测（服务可达 + 响应符合预期）
- *
- *  测试探测的是服务端**已保存**的设置；若表单有未保存修改，
- *  先自动保存再测试（所见即所测），避免「表单已填但测试报未配置」的误解。
- */
-async function runTest(target: SettingsTestTarget) {
-  if (formIsDirty()) {
-    const ok = await save()
-    if (!ok) {
-      testResults.value[target] = {
-        target,
-        ok: false,
-        message: '设置未保存（自动保存失败），未发起测试；请修正错误后重试',
-        latency_ms: 0,
-      }
-      return
-    }
-  }
-  testing.value[target] = true
-  try {
-    testResults.value[target] = await api.testSetting(target)
-  } catch (e) {
-    testResults.value[target] = {
-      target,
-      ok: false,
-      message: `测试请求失败：${errMsg(e)}`,
-      latency_ms: 0,
-    }
-  } finally {
-    testing.value[target] = false
-  }
-}
 
 function setMediaLevel(v: string | number) {
   mediaLevel.value = Number(v)
@@ -871,119 +507,16 @@ function setMediaApplyMode(v: string | number) {
 function setLlmModelId(v: string | number) {
   llmModelId.value = String(v)
 }
-function setProfileCefr(v: string | number) {
-  profileCefr.value = String(v)
-}
+
 </script>
 
 <template>
   <div class="settings-wrap">
     <!-- 工作场景与角色（能力位）：核心工作区共享，三个扩展按需开启 -->
-    <LSection id="set-caps" class="settings-card" title="工作场景与角色" desc="检测工作区对所有人共享；以下扩展按需开启">
-      <div class="cap-row">
-        <div>
-          <b>语言学习</b>
-          <div class="sub">「练习与复习」入口、学习者档案（按母语与语言水平个性化讲解）</div>
-        </div>
-        <LSwitch :model-value="store.caps.learning" aria-label="语言学习" @update:model-value="(v: boolean) => onCapToggle('learning', v)" />
-      </div>
-      <div class="cap-row">
-        <div>
-          <b>编校工作</b>
-          <div class="sub">载体审校工作区：图片文字提取 → 检测 → 落点画框 → 回写 / 正误表导出</div>
-        </div>
-        <LSwitch :model-value="store.caps.proofreading" aria-label="编校工作" @update:model-value="(v: boolean) => onCapToggle('proofreading', v)" />
-      </div>
-      <div class="cap-row">
-        <div>
-          <b>平台运营</b>
-          <div class="sub">规则管理、知识维护、进化中心，以及检测能力的高级设置（面向平台维护者）</div>
-        </div>
-        <LSwitch :model-value="store.caps.ops" aria-label="平台运营" @update:model-value="(v: boolean) => onCapToggle('ops', v)" />
-      </div>
-      <div v-if="showOpsToken" class="ops-unlock">
-        <input
-          v-model="opsToken"
-          class="l-input"
-          :type="showOpsKey ? 'text' : 'password'"
-          placeholder="运营 token（服务端 GEC_TABLES_UPDATE_TOKEN）"
-        />
-        <LButton variant="ghost" size="sm" @click="showOpsKey = !showOpsKey">{{ showOpsKey ? '隐藏' : '显示' }}</LButton>
-        <LButton variant="primary" :loading="opsUnlocking" @click="unlockOps">验证并解锁</LButton>
-        <span v-if="opsUnlockError" class="apply-err">{{ opsUnlockError }}</span>
-      </div>
-      <!-- 解锁后的账号管理串联：运营 token 与超管密钥是两套凭证，试用账号不在本卡管 -->
-      <div v-if="store.caps.ops && !isTauri && identity.gateway" class="ops-account">
-        <span class="sub">
-          {{
-            identity.admin
-              ? '试用账号管理在「接入」页的密钥分发：每行「建账号」生成登录用户名与一次性临时口令（首登催改），“重置口令”作废旧口令与在途会话。本卡解锁的运营 token 只管规则 / 知识 / 进化等写端点——账号写端点归超管密钥。'
-              : '本卡解锁的运营 token 只管规则 / 知识 / 进化等写端点；试用账号（用户名 + 口令）需用超管密钥登录后，在「接入」页密钥分发每行的「账号」列创建或重置。'
-          }}
-        </span>
-        <LButton size="sm" variant="ghost" @click="store.requestNav('access')">
-          去接入页
-        </LButton>
-      </div>
-      <p class="desc">
-        能力位是本机偏好（仅保存在此设备）。超管身份下平台运营自动开启（写端点本身受服务端鉴权保护）；
-        其余情形 web 形态解锁需 token 验证，未解锁时相关写端点仍受服务端 token 保护。
-      </p>
-    </LSection>
+    <SettingsCaps />
 
     <!-- 我的档案（学习者画像）：母语 + 自评 CEFR → LLM 讲解自动个性化 -->
-    <LSection id="set-profile" class="settings-card" title="我的档案" desc="讲解时会自动考虑你的母语和语言水平：深度与示例自动贴合">
-      <div class="field">
-        <span class="field__label">母语</span>
-        <div class="field__ctl">
-          <input
-            v-model="profileNative"
-            class="l-input w-280"
-            list="set-native-options"
-            placeholder="如：中文（留空 = 不注入）"
-          />
-          <datalist id="set-native-options">
-            <option v-for="n in NATIVE_OPTIONS" :key="n" :value="n" />
-          </datalist>
-        </div>
-      </div>
-      <div class="field">
-        <span class="field__label">语言水平</span>
-        <div class="field__ctl">
-          <LSelect
-            class="w-280"
-            aria-label="语言水平"
-            :model-value="profileCefr"
-            :options="cefrOptions"
-            @update:model-value="setProfileCefr"
-          />
-        </div>
-      </div>
-      <div class="actions">
-        <LButton variant="primary" :loading="profileSaving" @click="saveProfile">保存档案</LButton>
-        <!-- 删除会话：行内两步确认（弹窗配额只留给 发布 / 删资源包 / 回滚） -->
-        <template v-if="pendingDeleteCount === null">
-          <LButton
-            variant="danger"
-            :loading="sessionDeleting"
-            :disabled="!store.sessionId"
-            @click="askDeleteCurrentSession"
-          >
-            删除当前会话
-          </LButton>
-        </template>
-        <span v-else class="confirm-inline">
-          将移除该会话的 {{ pendingDeleteCount }} 条错题；你的复习进度会保留。
-          <LButton variant="danger" size="sm" @click="confirmDeleteCurrentSession">删除会话</LButton>
-          <LButton size="sm" @click="pendingDeleteCount = null">取消</LButton>
-        </span>
-        <span v-if="profileError" class="apply-err">{{ profileError }}</span>
-        <span v-else class="hint">
-          档案挂在当前会话（{{ store.sessionId || '保存时自动生成' }}）；
-          讲解未指定档位时，自动采用档案里的语言水平
-        </span>
-      </div>
-    </LSection>
+    <SettingsProfile />
 
     <!-- 桌面端：进程内运行（默认离线）；下方表单所有项均可修改（即时生效 + 持久化到本地设置文件） -->
     <LSection v-if="isTauri" class="settings-card" title="桌面端运行方式" desc="检测引擎 / 决策表 / 用户档案均在进程内运行（默认离线）">
@@ -1020,36 +553,7 @@ function setProfileCefr(v: string | number) {
 
     <!-- 依赖服务（启动自检 + 监督器）：拉不起来的不能静默——逐项展示原因，
          补救两条路：本机可拉起的「拉起服务」；在其他机器部署的填新地址重测 -->
-    <LSection v-if="store.caps.ops && store.deps.length" id="set-deps" class="settings-card"
-      title="依赖服务" desc="服务启动后按资源自动拉起；未能就绪的服务逐项说明原因，等待处理（不会静默缺位）">
-      <template #actions>
-        <LButton variant="ghost" size="sm" :loading="depsRecheck" @click="recheckDeps">全部重新探测</LButton>
-      </template>
-      <div v-for="d in store.deps" :key="d.id" class="dep-row">
-        <div class="dep-row__main">
-          <LDot :tone="DEP_DOT_TONE[d.state]" />
-          <span class="dep-row__label">{{ d.label }}</span>
-          <LTag :tone="DEP_STATE_TONE[d.state]">{{ DEP_STATE_TEXT[d.state] }}</LTag>
-          <LTag v-if="d.auto" tone="accent">自动拉起</LTag>
-          <span class="sub">{{ d.endpoint || '未配置' }}</span>
-        </div>
-        <!-- 决策模型 ok 态也展示探测结果（含门控判据，审计 F7）；其余项 ok 态保持安静 -->
-        <p v-if="(d.reason || d.hint) && (d.state !== 'ok' || d.id === 'decision')" class="hint">{{ d.reason || d.hint }}</p>
-        <p v-if="depsMsg[d.id]" class="sub">{{ depsMsg[d.id] }}</p>
-        <div v-if="d.managed && (d.state === 'failed' || d.state === 'skipped')" class="actions actions--mt">
-          <LButton size="sm" :disabled="depsBusy[d.id]" @click="startDep(d)">拉起服务</LButton>
-          <span class="hint">本机资源不足或上次拉起失败；若这台机器实在放不下，可部署到其他机器后填地址</span>
-        </div>
-        <div v-if="(d.id === 'decision' || d.id === 'l3') && (d.state === 'failed' || d.state === 'skipped')" class="dep-alt">
-          <LInput v-model="depsAlt[d.id]" :placeholder="`该服务部署在其他机器？填地址（如 http://192.168.1.x:${d.id === 'decision' ? '4804' : '4806'}）`" />
-          <LButton size="sm" :disabled="!((depsAlt[d.id] || '').trim()) || depsBusy[d.id]" @click="saveDepEndpoint(d)">保存其他地址并重测</LButton>
-        </div>
-      </div>
-      <div class="hint">
-        状态来自服务端监督器快照；拉起失败或资源不足时会保留原因供排查（日志见服务端 log/supervisor/）。
-        如果某个服务你计划部署在其他机器上，请填写对应地址——不要让功能静默缺位。
-      </div>
-    </LSection>
+    <SettingsDeps />
 
     <LSection id="set-nlp" class="settings-card" title="文本处理服务（HanLP）" desc="中文 / 英文检测共用的分词与词性标注服务">
       <div class="field">
@@ -1286,6 +790,9 @@ function setProfileCefr(v: string | number) {
       </div>
     </LSection>
 
+    <!-- 外部审校渠道（第五批）：本地级联仍是第一优先，渠道只后台补充并标注缺口 -->
+    <SettingsChannels />
+
     <LSection id="set-llm" class="settings-card" title="AI 复查（LLM）" desc="OpenAI 兼容接口，用于智能复核与讲解 / 练习生成">
       <template #actions>
         <LTag :tone="llmEnabled ? 'ok' : 'neutral'">{{ llmEnabled ? '已配置' : '未配置' }}</LTag>
@@ -1354,6 +861,17 @@ function setProfileCefr(v: string | number) {
           <div class="field__ctl">
             <LSwitch v-model="llmThinking" aria-label="思考模式" />
             <span class="hint">关闭（缺省）时检测请求显式关闭服务端思考，思考模型单次请求从分钟级降到秒级；think 块即契约的 COT 模型（cec3/cec4）不受影响</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">流畅性复核 ⑤</span>
+          <div class="field__ctl">
+            <LTag :tone="fluencyActive ? 'ok' : 'neutral'">{{ fluencyActive ? '已启用' : '未生效' }}</LTag>
+            <span class="hint">
+              生产默认开：已配置 AI 复查时，带修正 / 带候选的错误做 fluency 剔错复核与候选排序，灰区送 AI 定向复查。
+              定案边际 <code>{{ fluencyView?.margin ?? 1.0 }}</code> nat，打分端点未单配时回落主判臂（`{{ fluencyView?.endpoint || '—' }}` / `{{ fluencyView?.model || '—' }}`）。
+              开关与边际经环境变量 `GEC_FLUENCY_ENABLED` / `GEC_FLUENCY_MARGIN` 调整，重启生效；未生效 = AI 复查未配置或通道已关。
+            </span>
           </div>
         </div>
         <div class="field">
@@ -1498,74 +1016,7 @@ function setProfileCefr(v: string | number) {
     </LSection>
 
     <!-- L3 训练飞轮（三期闭环）：确认样本积累 → 重训练提醒 → 重训练 → 热切换 -->
-    <LSection v-if="l3Enabled && store.caps.ops" class="settings-card" title="快速定案 · 训练飞轮" desc="你确认采纳的纠错会持续汇入训练集，模型随使用变强">
-      <template #actions>
-        <LTag v-if="flywheelStatus?.retrain_ready" tone="warn">建议重训练</LTag>
-        <LTag v-else tone="neutral">积累中</LTag>
-      </template>
-      <template v-if="flywheelStatus">
-        <div class="field">
-          <span class="field__label">语言</span>
-          <div class="field__ctl">
-            <LSegmented v-model="flywheelLang" :options="flywheelLangOptions" @update:model-value="loadFlywheelStatus()" />
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">确认样本</span>
-          <div class="field__ctl">
-            <b>{{ flywheelStatus.samples }}</b> 条
-            <span class="sub">（你采纳的纠错 = 正面样本；AI 复查确认没问题的句子 = 反面样本；按文本去重，上限 5000）</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">当前模型</span>
-          <div class="field__ctl">
-            <template v-if="flywheelStatus.service_available">
-              {{ flywheelStatus.model || '—' }}
-              <span v-if="flywheelStatus.f1 != null" class="sub">（dev F1 {{ flywheelStatus.f1.toFixed(3) }}）</span>
-            </template>
-            <span v-else class="apply-err">feature-model 服务不可达（仅本地样本统计可用）</span>
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">上次重训练</span>
-          <div class="field__ctl">
-            {{ flywheelStatus.last_retrain_at ?? '从未' }}
-          </div>
-        </div>
-        <div class="field">
-          <span class="field__label">重训练</span>
-          <div class="field__ctl">
-            <LButton
-              variant="primary"
-              :loading="retraining"
-              :disabled="!flywheelStatus.service_available"
-              @click="doRetrain"
-            >
-              重训练并热切换
-            </LButton>
-            <span class="sub">
-              合并确认样本 → 重训练 → dev 集评测；F1 显著退化（&gt; 0.02）时保留旧模型
-            </span>
-          </div>
-        </div>
-        <div v-if="retrainMsg" class="field">
-          <span class="field__label"></span>
-          <div class="field__ctl">
-            <span :class="retrainMsg.startsWith('重训练失败') ? 'apply-err' : 'apply-ok'">{{ retrainMsg }}</span>
-          </div>
-        </div>
-      </template>
-      <div v-else class="hint hint--row">
-        <span v-if="flywheelLoading" class="spin" aria-hidden="true"></span>
-        飞轮状态不可用（feature-model 服务未启动或加载失败）
-      </div>
-      <div class="hint">
-        采集来源：① 你在检测页「采纳」的 AI 检出的错误（正面样本，自动汇入）；
-        ② 检测没发现错误（含 AI 复查确认没问题）时的原句自动汇入（反面样本）。
-        提醒条件：上次重训练后新增 ≥ 10 条（从未训练过则累计 ≥ 30）且距上次重训练 ≥ 7 天。
-      </div>
-    </LSection>
+    <SettingsFlywheel :l3-enabled="l3Enabled" />
 
     <!-- 高级（运营）：目录配置 -->
     <LSection v-if="store.caps.ops" id="set-dirs" class="settings-card" title="数据目录" desc="决策表 / 规则词表目录（保存后即时重载）">
@@ -1676,8 +1127,9 @@ function setProfileCefr(v: string | number) {
   </div>
 </template>
 
-<style scoped>
-.ops-account {
+<style>
+
+.settings-wrap .ops-account {
   display: flex;
   gap: var(--space-2);
   align-items: flex-start;
@@ -1688,18 +1140,22 @@ function setProfileCefr(v: string | number) {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-.ops-account .sub {
+.settings-wrap .ops-account .sub {
   flex: 1;
   min-width: 0;
 }
-.settings-wrap { display: flex; flex-direction: column; gap: var(--space-3); max-width: 760px; }
-.settings-wrap .l-section { margin-bottom: 0; }
+/* 设置内容多列栅格：阅读列宽 680px，按可用宽度自动分列（最多 4 列）；
+   卡片原子（break-inside: avoid）不跨列切割；窄屏自动回落单列。
+   列间/卡间用 margin，不用 gap（columns 不认 flex gap）。 */
+.settings-wrap { display: block; columns: 680px 4; column-gap: var(--space-7); }
+.settings-wrap > * { break-inside: avoid; margin-bottom: var(--space-7); }
+.settings-wrap > .l-section { margin-bottom: var(--space-7); }
 /* 锚点直达高亮（PipelineStatus 点击 → 对应卡片滚动定位后短暂高亮） */
-.settings-card.anchor-flash {
+.settings-wrap .settings-card.anchor-flash {
   box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow-sm);
   transition: box-shadow 0.3s ease;
 }
-.field {
+.settings-wrap .field {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr);
   column-gap: var(--space-3);
@@ -1707,17 +1163,17 @@ function setProfileCefr(v: string | number) {
   padding: var(--space-1) 0;
   font-size: var(--fs-ui);
 }
-.field__label { color: var(--text-2); }
-.field__ctl { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.settings-wrap .field__label { color: var(--text-2); }
+.settings-wrap .field__ctl { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
 /* ③ LLM 两臂配置分组（主判 / 影子）：视觉独立，自动双判开关居两者之间 */
-.arm-group {
+.settings-wrap .arm-group {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-3) 0;
   margin: var(--space-2) 0;
   background: var(--surface-2);
 }
-.arm-group__title {
+.settings-wrap .arm-group__title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
@@ -1725,24 +1181,24 @@ function setProfileCefr(v: string | number) {
   color: var(--text);
   padding-top: var(--space-1);
 }
-.arm-group--off { opacity: 0.55; }
-.field__ctl--checks { gap: var(--space-4); }
-.field__ctl--wrap { flex-direction: column; align-items: flex-start; }
-.w-120 { width: calc(var(--space-7) * 2 + var(--space-2)); }
-.w-200 { width: calc(var(--space-7) * 4 + var(--space-2)); }
-.w-240 { width: calc(var(--space-7) * 5); }
-.w-280 { width: calc(var(--space-7) * 5 + var(--space-7)); }
-.w-420 { width: 100%; max-width: calc(var(--space-7) * 8 + var(--space-3)); }
-.desc { font-size: var(--fs-ui); color: var(--text-2); line-height: var(--lh-body); }
-.hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-body); margin-top: var(--space-1); }
-.hint--block { margin-top: 0; }
-.hint--row { display: flex; align-items: center; gap: var(--space-2); }
-.sub { color: var(--muted); font-size: var(--fs-sm); }
-.actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.actions--mt { margin-top: var(--space-2); }
-.saved { color: var(--ok); font-size: var(--fs-ui); }
-.loading { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-ui); }
-.banner {
+.settings-wrap .arm-group--off { opacity: 0.55; }
+.settings-wrap .field__ctl--checks { gap: var(--space-4); }
+.settings-wrap .field__ctl--wrap { flex-direction: column; align-items: flex-start; }
+.settings-wrap .w-120 { width: calc(var(--space-7) * 2 + var(--space-2)); }
+.settings-wrap .w-200 { width: calc(var(--space-7) * 4 + var(--space-2)); }
+.settings-wrap .w-240 { width: calc(var(--space-7) * 5); }
+.settings-wrap .w-280 { width: calc(var(--space-7) * 5 + var(--space-7)); }
+.settings-wrap .w-420 { width: 100%; max-width: calc(var(--space-7) * 8 + var(--space-3)); }
+.settings-wrap .desc { font-size: var(--fs-ui); color: var(--text-2); line-height: var(--lh-body); }
+.settings-wrap .hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-body); margin-top: var(--space-1); }
+.settings-wrap .hint--block { margin-top: 0; }
+.settings-wrap .hint--row { display: flex; align-items: center; gap: var(--space-2); }
+.settings-wrap .sub { color: var(--muted); font-size: var(--fs-sm); }
+.settings-wrap .actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.settings-wrap .actions--mt { margin-top: var(--space-2); }
+.settings-wrap .saved { color: var(--ok); font-size: var(--fs-ui); }
+.settings-wrap .loading { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-ui); }
+.settings-wrap .banner {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -1756,30 +1212,36 @@ function setProfileCefr(v: string | number) {
   border-radius: var(--radius-sm);
 }
 /* 结果行状态色：红色只用于「未通过 / 失败」 */
-.apply-ok { color: var(--ok); font-size: var(--fs-ui); }
-.apply-err { color: var(--danger); font-size: var(--fs-ui); }
+.settings-wrap .apply-ok { color: var(--ok); font-size: var(--fs-ui); }
+.settings-wrap .apply-err { color: var(--danger); font-size: var(--fs-ui); }
 /* 「测试全部」逐项结果行 */
-.test-line { font-size: var(--fs-ui); line-height: 1.9; }
+.settings-wrap .test-line { font-size: var(--fs-ui); line-height: 1.9; }
 /* 「工作场景与角色」能力位行 */
-.cap-row {
+.settings-wrap .cap-row {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
   padding: var(--space-2) 0; border-bottom: 1px dashed var(--border);
 }
-.cap-row:last-of-type { border-bottom: none; }
-.ops-unlock { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.ops-unlock .l-input { max-width: 320px; flex: 1; min-width: 0; }
-.confirm-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
+.settings-wrap .cap-row:last-of-type { border-bottom: none; }
+.settings-wrap .ops-unlock { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-wrap .ops-unlock .l-input { max-width: 320px; flex: 1; min-width: 0; }
+.settings-wrap .confirm-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
 /* 依赖服务状态行（监督器快照） */
-.dep-row { padding: var(--space-2) 0; border-bottom: 1px dashed var(--border); }
-.dep-row:last-of-type { border-bottom: none; }
-.dep-row__main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
-.dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
-.spin {
+.settings-wrap .dep-row { padding: var(--space-2) 0; border-bottom: 1px dashed var(--border); }
+.settings-wrap .dep-row:last-of-type { border-bottom: none; }
+.settings-wrap .dep-row__main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.settings-wrap .dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
+.settings-wrap .dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-wrap .dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
+.settings-wrap .channel-ep-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.settings-wrap .spin {
   width: var(--space-3); height: var(--space-3); flex: none; display: inline-block;
   border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor; border-radius: 50%;
   animation: l-spin 0.7s linear infinite;
 }
+
 </style>

@@ -13,10 +13,12 @@ import { api, isTauri } from '../api/client'
 import type {
   AnalyzedError,
   AppSettings,
+  ChannelRunResponse,
   DecisionTableMeta,
   DepStatus,
   DetectTimings,
   LayerReport,
+  ProviderChannelSettings,
   QualityReport,
   ErrorItem,
   ExplainResponse,
@@ -27,6 +29,8 @@ import type {
 /** 分阶段进度条：Web 端轮询定时器 + 在飞标记（模块级，不响应式） */
 let progressTimer: number | undefined
 let progressPolling = false
+/** P01 实调授权账（按批 = 本文档；会话内存态，与测评侧发起页同纪律） */
+const channelApprovedDocs = new Set<string>()
 /** 轮询发起序号：后发结果覆盖先发（响应乱序时陈旧快照不得落库） */
 let pollSeq = 0
 
@@ -106,6 +110,19 @@ export const useGecStore = defineStore('gec', {
     /** 本次检测结果质量自描述（partial/degraded 时 ResultsPanel 展示徽标；
      *  缓存/历史回放与旧服务端为 null；仅 full 的结果会进后端缓存/历史） */
     quality: null as QualityReport | null,
+    /** 生产外部审校渠道（第五批，画布 provider-workflow：C01 开关 / P01 授权 / R01–R02 渐进合并 / E1–E3 降级） */
+    channel: {
+      /** 渠道设置段（懒加载；null = 未拉到，旧服务端无此路由时保持 null） */
+      settings: null as ProviderChannelSettings | null,
+      /** 渠道 chip 态：off 关 / running 后台外呼中 / done 已并入 / blocked 降级（E1/E3） */
+      status: 'off' as 'off' | 'running' | 'done' | 'blocked',
+      /** P01：待确认实调的文档键（空串 = 无） */
+      confirmDocKey: '',
+      /** 最近一轮渠道结果（R02 横幅：实调句数/独报/共识/缺口/熔断） */
+      last: null as ChannelRunResponse | null,
+      /** blocked 原因文案（本地结果不受影响） */
+      note: '',
+    },
     tables: [] as DecisionTableMeta[],
     activeLang: 'zh',
     tableDraft: '',
@@ -160,11 +177,12 @@ export const useGecStore = defineStore('gec', {
     /** 检测历史自动刷新：detect / detectLlm / analyze 成功后递增（HistoryPanel 监听此值） */
     historyNonce: 0,
     /** 反思流程导航请求：「到规则面板查看 / 重训练」建议触发（App.vue 监听并切换视图） */
-    navView: null as 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'access' | null,
+    navView: null as 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'eval' | 'access' | null,
     navNonce: 0,
-    /** 进化中心 tab 级导航：反思「执行建议」成功后跳到「训练」tab 查看作业结果
-     *  （App.vue 不感知；EvolutionCenter 监听 navTabNonce 切换 activeTab） */
-    navTab: null as 'eval' | 'reflect' | 'train' | 'contribution' | null,
+    /** 进化中心 tab 级导航：反思「执行建议」成功后跳到「训练」tab 查看作业结果；
+     *  测评中心「厂商评测」→ 进化中心「端点管理」也走这里
+     *  （App.vue 不感知；EvolutionCenter 监听 navTabNonce 切换 activeTab，消费后清空） */
+    navTab: null as 'reflect' | 'train' | 'contribution' | 'providers' | null,
     navTabNonce: 0,
     /** 本次检测各阶段计时（detect / detectLlm / analyze 成功后保存；
      *  ResultsPanel 据此渲染「本次管线」摘要：哪些层实际跑了 / 各层耗时） */
@@ -340,6 +358,10 @@ export const useGecStore = defineStore('gec', {
       this.resultLang = ''
       this.verdictRecheck = {}
       this.recheckAll = { running: false, done: 0, total: 0 }
+      this.channel.status = 'off'
+      this.channel.last = null
+      this.channel.note = ''
+      this.channel.confirmDocKey = ''
       this.resetLlm()
     },
     /** 「待复查」句级条目的 LLM 复查（ErrorList 卡片按钮）：对该句字节区间做
@@ -560,6 +582,7 @@ export const useGecStore = defineStore('gec', {
         this.detectCompleted = true
         this.resultsVersion += 1
         this.historyNonce += 1
+        void this.maybeRunChannel()
       } catch (e) {
         if (!isCancelError(e) && !detectController?.signal.aborted) this.errorMsg = errMsg(e)
       } finally {
@@ -588,6 +611,7 @@ export const useGecStore = defineStore('gec', {
         this.detectCompleted = true
         this.resultsVersion += 1
         this.historyNonce += 1
+        void this.maybeRunChannel()
       } catch (e) {
         if (!isCancelError(e) && !detectController?.signal.aborted) this.errorMsg = errMsg(e)
       } finally {
@@ -601,6 +625,66 @@ export const useGecStore = defineStore('gec', {
         this.sessionId = `s_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
       }
       return this.sessionId
+    },
+    // ─── 生产外部审校渠道（第五批；本地级联保持第一优先，渠道只后台补充） ───
+    /** 检测成功后钩子：渠道开启时后台发起；首屏只等本地（时延零变化） */
+    async maybeRunChannel() {
+      if (isTauri || !this.text.trim()) return
+      if (!this.channel.settings) {
+        try {
+          this.channel.settings = await api.providersChannelGet()
+        } catch {
+          return // 旧服务端无渠道路由：静默，本地链路零影响
+        }
+      }
+      const cs = this.channel.settings
+      if (!cs.enabled || cs.endpoints.length === 0) {
+        this.channel.status = 'off'
+        return
+      }
+      // 批 = 本文档：首次实调需 P01 显式授权，同批后续不再拦
+      const key = `${this.lang}|${this.text.length}|${this.text.slice(0, 64)}|${this.text.slice(-32)}`
+      if (!channelApprovedDocs.has(key)) {
+        this.channel.confirmDocKey = key
+        return
+      }
+      await this.runChannelPass()
+    },
+    /** P01 确认：授权本批并发起 */
+    async confirmChannel() {
+      const key = this.channel.confirmDocKey
+      this.channel.confirmDocKey = ''
+      channelApprovedDocs.add(key)
+      await this.runChannelPass()
+    },
+    /** P01 取消：本批不外呼 */
+    cancelChannel() {
+      this.channel.confirmDocKey = ''
+      this.channel.status = 'off'
+    },
+    /** R01/R02：已出本地结果后的一轮后台外呼 + 服务端融合；任何渠道侧问题只降级（E1–E5） */
+    async runChannelPass() {
+      if (this.channel.status === 'running' || !this.text.trim()) return
+      this.channel.status = 'running'
+      this.channel.note = ''
+      try {
+        const res = await api.providersChannelRun({
+          lang: this.lang,
+          text: this.text,
+          local_errors: this.errors,
+        })
+        // 外部回包期间用户已改文本/发起新检测：丢弃本次融合
+        if (this.resultsStale) return
+        this.channel.last = res
+        this.errors = res.merged
+        this.channel.status = 'done'
+        this.resultsVersion += 1
+      } catch (e) {
+        // E1/E3/E5：渠道侧问题不改本地结论，横幅点名原因
+        this.channel.last = null
+        this.channel.status = 'blocked'
+        this.channel.note = errMsg(e)
+      }
     },
     async analyze(sessionId?: string) {
       this.beginDetect('analyze')
@@ -703,7 +787,7 @@ export const useGecStore = defineStore('gec', {
         /* 徽章取数失败不影响主流程 */
       }
     },
-    requestNav(view: 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'access', anchor?: string) {
+    requestNav(view: 'workspace' | 'rules' | 'knowledge' | 'settings' | 'evolution' | 'eval' | 'access', anchor?: string) {
       this.navView = view
       this.settingsAnchor = anchor ?? ''
       this.navNonce += 1
@@ -713,8 +797,8 @@ export const useGecStore = defineStore('gec', {
       this.caps = { ...this.caps, [key]: value }
       saveCaps(this.caps)
     },
-    /** 进化中心 tab 级导航：请求切换到指定 tab（测评 / 反思 / 训练 / 贡献与轮次） */
-    requestNavTab(tab: 'eval' | 'reflect' | 'train' | 'contribution') {
+    /** 进化中心 tab 级导航：请求切换到指定 tab（反思 / 训练 / 贡献与轮次 / 端点管理） */
+    requestNavTab(tab: 'reflect' | 'train' | 'contribution' | 'providers') {
       this.navTab = tab
       this.navTabNonce += 1
     },

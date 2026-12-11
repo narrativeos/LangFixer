@@ -112,6 +112,11 @@ function syncMirror() {
   // 宽＝ textarea 内容宽（clientWidth 已排滚动条），镜像换行才会一致
   inner.style.boxSizing = 'border-box'
   inner.style.width = `${ta.clientWidth}px`
+  // backdrop inset:0 贴的是包装层 padding-box 原点，而文字画在 content-box
+  // 原点（纸面 padding 在包装层上，textarea 自身 padding 为 0）；把镜像层
+  // 钉回 textarea 在包装层内的偏移，色块才不会整体左上漂移。
+  inner.style.left = `${ta.offsetLeft}px`
+  inner.style.top = `${ta.offsetTop}px`
 }
 
 function syncScroll() {
@@ -199,7 +204,7 @@ watch(segments, () => nextTick(syncScroll))
       </span>
     </div>
 
-    <div class="l-editor-mirror">
+    <div class="l-editor-mirror l-doc-sheet">
       <div ref="backdropRef" class="l-editor-backdrop" aria-hidden="true">
         <div ref="innerRef" class="l-editor-mirror-inner">
           <template v-for="(seg, i) in segments" :key="i">
@@ -344,7 +349,11 @@ watch(segments, () => nextTick(syncScroll))
   color: var(--muted);
   cursor: default;
 }
-/* 画布即正文:无边框、留白即容器;行长在 .l-canvas-text 内已限 76ch */
+/* 画布即文稿：纸面（.l-doc-sheet）在包装层上；textarea 必须保持透明，
+   背后的镜像底纹色块才能透出，因此背景/内衬/纸边都在包装层，textarea 零内衬 */
+.l-editor-mirror:focus-within {
+  border-color: var(--border-strong);
+}
 /* 镜像底纹层：绝对定位在 textarea 后面，文字透明只出半透明色块；
    尺寸/字体由脚本从 textarea 计算样式复制，保证逐行对齐 */
 .l-editor-mirror {
@@ -379,11 +388,9 @@ watch(segments, () => nextTick(syncScroll))
 .l-editor-area {
   display: block;
   width: 100%;
-  max-width: 76ch;
-  min-height: 40vh;
-  padding: var(--space-4) var(--space-2);
+  min-height: calc(40vh - var(--doc-pad-y) * 2);
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   resize: vertical;
@@ -414,7 +421,6 @@ html.desktop .l-editor-area {
 }
 .editor-warn {
   margin: 0;
-  max-width: 76ch;
   padding: var(--space-2) var(--space-3);
   background: var(--warn-soft);
   border: 1px solid var(--warn-line);

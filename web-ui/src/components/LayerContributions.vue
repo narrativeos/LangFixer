@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api/client'
 import { errMsg } from '../lib/err'
+import { pct } from '../lib/format'
 import { useGecStore } from '../stores/gec'
 import type { EvalLayerStats, EvalReport } from '../types'
 import { LButton, LCheckbox, LEmpty, LProgress, LSection, LSelect, LTable, LTag } from '../ui'
@@ -41,9 +42,6 @@ const LAYER_ABLATION_KEY: Record<string, 'decision' | 'knowledge' | 'l3'> = {
   feature: 'l3',
 }
 
-function pct(x: number | null | undefined): string {
-  return x == null ? '—' : `${(x * 100).toFixed(1)}%`
-}
 function pp(x: number): string {
   const v = x * 100
   return `${v > 0 ? '+' : ''}${v.toFixed(1)}pp`

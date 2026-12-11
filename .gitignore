@@ -35,6 +35,8 @@ models/*.gguf
 # 测评中心报告（进化中心 P0；按需生成，体积大）；基线文件除外（CI 回归门依赖）
 datasets/eval_reports/*
 !datasets/eval_reports/baseline_rules.json
+# 测评中心运行时台账（批次冒烟锁 / 冒烟通过标记 / 离线任务包台账，本机状态不入库）
+datasets/.eval_*.json
 
 # Python
 __pycache__/
@@ -70,6 +72,9 @@ decision-model/vendor/
 # 本机 dev 实例的密钥 / 隔离库 / 日志（setup.sh local 产出，绝不入库）
 .dev/
 
+# 本机 cargo 共享 target 目录配置（含绝对路径，CI/Linux 不可用；orca.yaml setup 从主检出复制）
+.cargo/config.toml
+
 # 本机构建开关（清空 beforeBuildCommand 用；仓库内无人引用，勿入库）
 desktop-app/no-prebuild.json
 
@@ -82,3 +87,11 @@ backups/
 
 # logo 设计过程稿（本地会话产物，非仓库产物）
 design/
+
+# site-patrol 导出正文（盲测原料，交 cec-corpus 用，绝不入库）
+patrol/export/
+# 面板巡检任务表落盘与串行锁（运行态，不入库）
+patrol/jobs.json
+patrol/jobs.json.tmp
+patrol/.run.lock
+*.tmp

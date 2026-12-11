@@ -260,9 +260,17 @@ async fn run_pipeline(core: &Arc<Core>, spec: PipelineSpecLite<'_>) -> Result<Pi
                 .get(lang)
                 .cloned()
                 .ok_or_else(|| format!("语言 {lang} 无检测器"))?;
+            // ⑤ fluency 通道（生产默认，2026-12-12 定案，与 api-server detect 路由同口径）：
+            // level 1 不触发 ③，但 ⑤ 开启且 LLM 已配置时挂引擎——剔错复核 / 候选
+            // fluency 排序 / 灰区复查路由都在引擎内门控；LLM 未配置 → None（旧行为）
+            let llm = if gec_core::fluency::enabled() {
+                core.llm_detect_engine(lang)
+            } else {
+                None
+            };
             (
                 engine
-                    .detect_level_traced(text, 1, false, None, sink)
+                    .detect_level_traced(text, 1, false, llm.as_deref(), sink)
                     .await
                     .map_err(|e| e.to_string())?,
                 false,

@@ -188,6 +188,20 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir" --clobber || true
           cp -p packages/* "$dir/"
           python3 scripts/make_latest_json.py github "$TAG" "$dir"
+          # 正文补「首次安装被系统拦截」提示：靠模板里的 lf-first-run-note 标记去重，
+          # 空正文直接写入，已有正文（如手写更新日志）追加在后面，重跑不重复。
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body | grep -qF 'lf-first-run-note'; then
+            body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)"
+            if [ -n "$body" ]; then
+              { printf '%s\n\n' "$body"; cat docs/RELEASE_NOTES_SNIPPET.md; } >/tmp/release-notes.md
+            else
+              cat docs/RELEASE_NOTES_SNIPPET.md >/tmp/release-notes.md
+            fi
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file /tmp/release-notes.md
+            echo "==> 发布说明已补充首次安装提示"
+          else
+            echo "==> 发布说明已含首次安装提示，跳过"
+          fi
           # 只上传新产物与重算后的 latest.json，已有 mac 资产原样保留
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" packages/* "$dir/latest.json" --clobber
 

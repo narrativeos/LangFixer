@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 static CTX_TX: Mutex<Option<oneshot::Sender<String>>> = Mutex::new(None);
 
 /// 构建并设置应用菜单栏。id 约定：
-/// - `menu:view:<view>` 顶层视图切换（⌘1–⌘7，前端按能力位门控）
+/// - `menu:view:<view>` 顶层视图切换（⌘1–⌘8，前端按能力位门控）
 /// - `menu:settings` ⌘, / `menu:import` ⌘O / `menu:export` ⇧⌘E / `menu:undo-apply` ⌥⌘Z
 /// - `menu:toggle-theme` ⌥⌘T / `menu:onboarding` 使用引导 / `menu:check-update` 检查更新
 pub fn build<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
@@ -48,7 +48,8 @@ pub fn build<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let v_rules = item("menu:view:rules", "规则管理", Some("CmdOrCtrl+4"))?;
     let v_knowledge = item("menu:view:knowledge", "知识维护", Some("CmdOrCtrl+5"))?;
     let v_evolution = item("menu:view:evolution", "进化中心", Some("CmdOrCtrl+6"))?;
-    let v_settings = item("menu:view:settings", "设置", Some("CmdOrCtrl+7"))?;
+    let v_eval = item("menu:view:eval", "测评中心", Some("CmdOrCtrl+7"))?;
+    let v_settings = item("menu:view:settings", "设置", Some("CmdOrCtrl+8"))?;
     let theme = item(
         "menu:toggle-theme",
         "切换浅色 / 深色主题",
@@ -99,6 +100,7 @@ pub fn build<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         .item(&v_rules)
         .item(&v_knowledge)
         .item(&v_evolution)
+        .item(&v_eval)
         .item(&v_settings)
         .separator()
         .item(&theme)

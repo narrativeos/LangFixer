@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * 门禁页：验证通过前产品界面不渲染（App.vue 用它替换整个界面）。
- * 两种凭证：单机登录门的内建 admin 账号密码（主），与管理员分发的
- * `?token=` 直链 / 访问密钥（评审令牌与超管密钥）；无注册、无找回密码。
+ * 三种凭证：单机登录门的内建 admin 账号密码（主），管理员分发的
+ * `?token=` 直链 / 访问密钥（评审令牌与超管密钥），以及网关形态的
+ * `?invite=` 邀请码（InviteGate 激活即注册）；无找回密码。
  */
 import { computed, ref } from 'vue'
 import { LButton, LInput } from '../ui'
@@ -131,7 +132,7 @@ function reset() {
             v-model="usernameInput"
             autofocus
             :disabled="busy"
-            :placeholder="identity.gateway ? '用户名（管理员创建）' : 'admin'"
+            :placeholder="identity.gateway ? '用户名（管理员创建或邀请激活自设）' : 'admin'"
           />
           <label class="gate-label" for="gate-pass">密码</label>
           <LInput
@@ -150,7 +151,9 @@ function reset() {
             改用访问密钥
           </LButton>
           <ul class="gate-hint">
-            <li>首次使用见部署文档的默认密码；登录后请尽快修改。</li>
+            <li v-if="identity.gateway">
+              新用户：打开管理员发的邀请激活链接（<code>?invite=…</code>），自设用户名密码即可激活登录。
+            </li>
             <li>收到的是 <code>?token=…</code> 链接？打开就会自动进入，不用手输。</li>
           </ul>
         </template>
@@ -183,9 +186,11 @@ function reset() {
             改用账号密码登录
           </LButton>
           <ul class="gate-hint">
-            <li>无需注册：密钥由管理员签发，直接粘贴即可。</li>
+            <li v-if="identity.gateway">
+              没有密钥？用管理员发的邀请激活链接（<code>?invite=…</code>）打开，自设用户名密码即可激活登录。
+            </li>
             <li>收到的是 <code>?token=…</code> 链接？打开就会自动进入，不用手输。</li>
-            <li>密钥只保存在本次标签页，关闭浏览器即失效。</li>
+            <li>密钥只保存在本次标签页，关掉标签页即失效。</li>
           </ul>
         </template>
       </template>

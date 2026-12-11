@@ -3,7 +3,7 @@
  *
  * - learning     学习扩展：练习与复习、学习者画像入口
  * - proofreading 编校扩展：载体审校工作区、正误表导出
- * - ops          平台运营扩展：规则管理 / 知识维护 / 进化中心 / 高级设置
+ * - ops          平台运营扩展：规则管理 / 知识维护 / 进化中心 / 测评中心 / 高级设置
  *
  * 能力位是**本地偏好**（localStorage），不是身份认证：
  * ops 位在 web 形态的解锁需 `POST /gec/ops/unlock` token 验证，
@@ -71,6 +71,25 @@ export function hasOpsUserChoice(): boolean {
   }
 }
 
+/** 非超管的 token 解锁是会话级的（sessionStorage）：换标签页/关窗即失效，
+ * 不把运营台留在设备级偏好里——caps.ops 是 localStorage，超管开过之后
+ * 同浏览器切普通账号会泄漏可见性；服务端只挡写不挡看，可见性得在前端钉住。 */
+const OPS_SESSION_KEY = 'langfixer.ops.session.v1'
+export function markOpsSessionUnlocked(): void {
+  try {
+    sessionStorage.setItem(OPS_SESSION_KEY, '1')
+  } catch {
+    /* 忽略 */
+  }
+}
+export function hasOpsSessionUnlocked(): boolean {
+  try {
+    return sessionStorage.getItem(OPS_SESSION_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 /** 顶层视图（App.vue 与能力门控共用） */
 export type AppView =
   | 'workspace'
@@ -81,14 +100,17 @@ export type AppView =
   | 'knowledge'
   | 'access'
   | 'evolution'
+  | 'eval'
   | 'layers'
+  | 'patrol'
   | 'settings'
 
 /** 视图依赖的能力位（null = 共享核心视图，始终可见） */
 export function viewCapKey(v: AppView): keyof Caps | null {
   if (v === 'learning') return 'learning'
   if (v === 'media') return 'proofreading'
-  if (v === 'rules' || v === 'knowledge' || v === 'evolution') return 'ops'
+  if (v === 'rules' || v === 'knowledge' || v === 'evolution' || v === 'eval' || v === 'patrol')
+    return 'ops'
   // layers（各层贡献度报告）是只读质量透明面：评审密钥可达，故属核心视图
   return null
 }

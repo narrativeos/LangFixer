@@ -1,5 +1,5 @@
 /**
- * 展示辅助：时间格式化 / JSON 轻量高亮（纯函数，可单测）
+ * 展示辅助：时间格式化 / 指标格式化 / JSON 轻量高亮（纯函数，可单测）
  */
 
 /** ISO 时间戳 → 人读（优先相对时间；较旧时回退绝对日期时间） */
@@ -25,6 +25,16 @@ export function randomSessionId(rng: () => number = Math.random): string {
   let out = ''
   for (let i = 0; i < 8; i++) out += hex[Math.floor(rng() * 16)]
   return `s_${out}`
+}
+
+/** 百分比：空值 → 破折号，否则一位小数 + %（测评指标共用；`== null` 同时拦 null / undefined） */
+export function pct(v?: number | null): string {
+  return v == null ? '—' : `${(v * 100).toFixed(1)}%`
+}
+
+/** 定长数字：空值 → 破折号（测评指标默认 3 位） */
+export function fmtNum(v: number | null | undefined, digits = 3): string {
+  return v == null ? '—' : v.toFixed(digits)
 }
 
 /** JSON 轻量语法高亮（输出 HTML，配合 v-html；先转义再着色） */

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LangFixer —— 会教你为什么做错的语法检查器</title>
-<meta name="description" content="LangFixer 是开源的语法纠错与语法教学工具。指出中 / 英 / 日文本里的错误,还讲这个错为什么会犯,并给出知识点讲解和分级练习。桌面端完全离线,服务器可自部署。Apache-2.0 开源。">
-<meta property="og:title" content="LangFixer —— 会教你为什么做错的语法检查器">
-<meta property="og:description" content="除了指出中 / 英 / 日文本里的错误,它还讲这个错为什么会犯,并给出知识点讲解和分级练习——目标不是「改对这一句」,而是「消灭这一类错」。">
+<title>LangFixer —— 会教你为什么做错的开源语法检查器</title>
+<meta name="description" content="LangFixer 是开源的语法纠错与语法教学工具。指出中 / 英 / 日文本里的错误，还讲这个错为什么会犯，并给出知识点讲解和分级练习；支持已授权站群的站点巡检。桌面端完全离线，服务器可自部署。Apache-2.0 开源。">
+<meta property="og:title" content="LangFixer —— 会教你为什么做错的开源语法检查器">
+<meta property="og:description" content="除了指出中 / 英 / 日文本里的错误，它还讲这个错为什么会犯，并给出知识点讲解和分级练习——目标不是「改对这一句」，而是「消灭这一类错」。">
 <meta property="og:type" content="website">
 <link rel="alternate" hreflang="zh-CN" href="https://langfixer.jiulu.ltd/">
 <link rel="alternate" hreflang="en" href="https://langfixer.jiulu.ltd/en.html">
@@ -15,16 +15,15 @@
   --ink:#0b0d10;
   --ink-2:#3d434c;
   --ink-3:#6b7280;
-  --accent:#4f46e5;
-  --accent-ink:#4338ca;
-  --accent-soft:rgba(79,70,229,.09);
+  --accent:#4338ca;
+  --accent-ink:#3730a3;
+  --accent-soft:rgba(55,48,163,.07);
   --bg:#ffffff;
-  --surface:#f5f6fc;
-  --hairline:#e5e7f0;
-  --radius:18px;
+  --surface:#f6f7fa;
+  --hairline:#e3e5ec;
+  --radius:12px;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
 body{
   margin:0;
   font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Noto Sans",sans-serif;
@@ -34,7 +33,10 @@ body{
 }
 a{color:var(--accent-ink);text-decoration:none}
 a:hover{text-decoration:underline}
-h1,h2,h3{letter-spacing:-.02em;line-height:1.15;margin:0}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.skip-link{position:absolute;left:-9999px;top:0;z-index:100;background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;font-weight:650}
+.skip-link:focus{left:12px;top:12px;text-decoration:none;color:#fff}
+h1,h2,h3,h4{font-family:ui-serif,"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,serif;letter-spacing:0;line-height:1.3;margin:0;font-weight:700}
 p{margin:0}
 .wrap{max-width:1120px;margin:0 auto;padding:0 24px}
 
@@ -68,18 +70,17 @@ h1 em{font-style:normal;color:var(--accent)}
 /* strip */
 .strip{border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);margin-top:76px;background:var(--surface)}
 .strip-in{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:18px 24px;color:var(--ink-3);font-size:14px;font-weight:550}
-.pill{border:1px solid var(--hairline);background:#fff;border-radius:999px;padding:4px 14px;font-weight:650;color:var(--ink);font-size:13px;letter-spacing:.02em}
+.pill{border:1px solid var(--hairline);background:#fff;border-radius:5px;padding:4px 14px;font-weight:650;color:var(--ink);font-size:13px;letter-spacing:.02em}
 
 /* sections */
 section{padding:96px 0}
-.eyebrow{font-weight:700;font-size:14px;letter-spacing:.06em;color:var(--accent-ink)}
-h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:760px}
+.eyebrow{font-weight:700;font-size:13px;letter-spacing:.18em;color:var(--accent-ink)}
+h2{margin-top:12px;font-size:clamp(25px,3.4vw,38px);max-width:780px}
 .lede{margin-top:14px;max-width:720px;color:var(--ink-2);font-size:18px}
 
 .grid{margin-top:48px;display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
-.card{border:1px solid var(--hairline);border-radius:var(--radius);padding:26px;background:#fff}
-.card .emoji{font-size:26px;display:block;margin-bottom:14px}
-.card h3{font-size:17px;font-weight:700}
+.card{border:1px solid var(--hairline);border-radius:var(--radius);padding:28px;background:#fff}
+.card h3{font-size:17.5px}
 .card p{margin-top:8px;color:var(--ink-2);font-size:15px}
 
 /* dark band */
@@ -113,7 +114,6 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:76
 .dl-switch button[aria-pressed="true"]{background:var(--ink);color:#fff}
 .dl-switch button:hover:not([aria-pressed="true"]){color:var(--ink);text-decoration:underline}
 .dl-hint{margin-top:24px;max-width:880px;display:flex;gap:12px;align-items:flex-start;border:1px solid #c7d2fe;background:var(--accent-soft);border-radius:14px;padding:16px 20px;font-size:15px;color:var(--ink-2)}
-.dl-hint .ico{font-size:18px;line-height:1.5}
 .dl-hint b{color:var(--accent-ink)}
 .guard{margin-top:32px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--surface);padding:28px}
 .guard h3{font-size:19px}
@@ -122,7 +122,7 @@ h2{margin-top:12px;font-size:clamp(26px,3.6vw,40px);font-weight:750;max-width:76
 .g-grid h4{margin:0 0 8px;font-size:16px}
 .g-grid ol{margin:0;padding-left:20px;color:var(--ink-2);font-size:14.5px}
 .g-grid li{margin-top:8px}
-.guard code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
+.guard code,section code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
 @media (max-width:900px){.g-grid{grid-template-columns:1fr}}
 
 /* footer */
@@ -135,6 +135,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 .f-legal p{margin-top:10px}
 
 @media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
   .reveal{opacity:0;transform:translateY(14px);transition:opacity .5s ease,transform .5s ease}
   .reveal.on{opacity:1;transform:none}
 }
@@ -146,16 +147,34 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   .grid,.dl-grid{grid-template-columns:1fr}
   section{padding:64px 0}
 }
+.ledger-bars{display:grid;gap:10px;margin-top:28px}
+.lb{display:grid;grid-template-columns:118px 1fr 72px;align-items:center;gap:12px;font-size:14px}
+.lb-n{color:var(--ink-2);font-weight:600}
+.lb-b{height:10px;background:var(--surface);border:1px solid var(--hairline);border-radius:999px;overflow:hidden}
+.lb-b i{display:block;height:100%;background:var(--ink);border-radius:999px}
+.lb-v{text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums}
 </style>
+<script>
+// 邀请链接兜底：官网带 ?invite= 打开时跳到 /app/（InviteGate 只在 app 里挂载），
+// 整个 search 原样带过去，保留邀请码原值，救活已发出去的旧链接
+(function(){
+  var s=window.location.search;
+  if(/[?&]invite=/.test(s))window.location.replace('/app/'+s);
+})();
+</script>
 </head>
 <body>
 
+<a class="skip-link" href="#main">跳到主要内容</a>
 <nav>
   <div class="wrap nav-in">
     <a class="logo" href="/" aria-label="LangFixer 首页">Lang<b>Fixer</b></a>
     <div class="nav-links">
       <a href="#features">特性</a>
       <a href="#positioning">产品定位</a>
+      <a href="#open-source">开源</a>
+      <a href="#server">服务端</a>
+      <a href="#patrol">网站巡检</a>
       <a href="/app/">在线体验</a>
       <a class="dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">下载</a>
       <a href="https://github.com/narrativeos/LangFixer">GitHub</a>
@@ -165,16 +184,17 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   </div>
 </nav>
 
+<main id="main">
 <header class="hero">
   <div class="wrap">
     <p class="kicker">免费开源<span class="dot">·</span>Apache-2.0<span class="dot">·</span>macOS · Windows · 自部署</p>
-    <h1>会教你<em>为什么做错</em>的<br>语法检查器。</h1>
-    <p class="sub">除了指出中 / 英 / 日文本里的错误,它还讲这个错为什么会犯,并给出知识点讲解和分级练习——目标不是「改对这一句」,而是「消灭这一类错」。</p>
+    <h1>会教你<em>为什么做错</em>的开源<br>语法检查器。</h1>
+    <p class="sub">在指出中、英、日文本中的错误之外，说明每一处差错的成因，并给出知识点讲解与分级练习——目标不止于改对一句，而是消除这一类错误。</p>
     <div class="cta">
       <a class="btn btn-dark" href="/app/">打开在线版</a>
       <a class="btn btn-ghost dl-src" href="https://atomgit.com/futuremeng/LangFixer/releases">下载桌面版</a>
     </div>
-    <p class="meta">桌面端 <b>完全离线</b>运行 · 文本默认不出域 · 采纳的反馈沉为训练数据,<b>越用越准</b></p>
+    <p class="meta">桌面端 <b>完全离线</b>运行 · 文本默认不出域 · 采纳的反馈沉为训练数据，<b>越用越准</b></p>
   </div>
 </header>
 
@@ -183,7 +203,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     把纠错做成教学
     <span class="pill">中文</span><span class="pill">英文</span><span class="pill">日文</span>
     <span class="pill">ZEN 决策表归因</span><span class="pill">CEFR A1–C2 分级</span>
-    <span class="pill">FSRS 间隔复习</span><span class="pill">Tauri 2 离线桌面</span><span class="pill">Docker 自部署</span>
+    <span class="pill">FSRS 间隔复习</span><span class="pill">站群定时巡检</span><span class="pill">Tauri 2 离线桌面</span><span class="pill">Docker 自部署</span><span class="pill">Apache-2.0 可商用</span>
   </div>
 </div>
 
@@ -191,47 +211,39 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   <div class="wrap">
     <p class="eyebrow">特性一览</p>
     <h2>从「改对这一句」到「消灭这一类错」。</h2>
-    <p class="lede">检测之后,还回答「这个错为什么会犯」和「该怎么补」;你采纳的反馈沉为训练数据,能力的增长来自领域数据的沉淀。</p>
+    <p class="lede">检测之后，还回答「这个错为什么会犯」和「该怎么补」；你采纳的反馈沉为训练数据，能力的增长来自领域数据的沉淀。</p>
     <div class="grid">
       <div class="card reveal">
-        <span class="emoji">🔍</span>
         <h3>检测</h3>
-        <p>中 / 英 / 日三语,规则层完全离线可用——外部分词服务不可达时自动降级为本地词典 / 规则;词表外置 JSON,不重编译即可扩充,另有领域术语库防误纠。</p>
+        <p>中 / 英 / 日三语，规则层完全离线可用——外部分词服务不可达时自动降级为本地词典 / 规则；词表外置 JSON，不重编译即可扩充，另有领域术语库防误纠。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🧭</span>
         <h3>归因</h3>
-        <p>ZEN 决策表(GoRules JDM 标准)输出归因标签 + 韦纳三维(内外源 × 稳定性 × 可控性)+ CEFR A1–C2 难度分级 + 补救措施,全程决策可追踪。</p>
+        <p>ZEN 决策表（GoRules JDM 标准）输出归因标签 + 韦纳三维（内外源 × 稳定性 × 可控性）+ CEFR A1–C2 难度分级 + 补救措施，全程决策可追踪。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">📚</span>
         <h3>知识库</h3>
         <p>知识源导入 → 挖掘知识点 → 派生决策表规则 → 人工确认发布——一本书的端到端自学习已产品化。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🎓</span>
         <h3>教学</h3>
-        <p>LLM 个性化讲解(提示词按语言 × CEFR 分级)+ 错题本与 FSRS 复习,构成学习闭环。</p>
+        <p>LLM 个性化讲解（提示词按语言 × CEFR 分级）+ 错题本与 FSRS 复习，构成学习闭环。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🔄</span>
         <h3>训练飞轮</h3>
-        <p>确认采纳汇入训练样本,积累到阈值重训练 + dev 评测、F1 不退化即热切换——特征模型随使用变强,LLM 长尾持续收缩。</p>
+        <p>确认采纳汇入训练样本，积累到阈值重训练 + dev 评测、F1 不退化即热切换——特征模型随使用变强，LLM 长尾持续收缩。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🖼</span>
         <h3>载体审校</h3>
-        <p>图片 / PDF / Word 直接审校,在原件上叠加标注、永不改原件,可重演专家正误表并导出——编校 / 出版 / 内容平台可用在自己的稿流程。</p>
+        <p>图片 / PDF / Word 直接审校，在原件上叠加标注、永不改动原件，可重演专家正误表并导出，适用于编校、出版与内容平台的自有稿件流程。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🖥</span>
         <h3>离线桌面</h3>
-        <p>Tauri 2 桌面端完全离线运行;Axum API 服务(Docker 化)+ Vue 3 Web,桌面与服务器共享同一套核心引擎。</p>
+        <p>Tauri 2 桌面端完全离线运行；Axum API 服务（Docker 化）+ Vue 3 Web，桌面与服务器共享同一套核心引擎。</p>
       </div>
       <div class="card reveal">
-        <span class="emoji">🔐</span>
         <h3>本地私域</h3>
-        <p>个人装在自己机器上完全离线用;团队与机构自部署在内部网络,词表、术语与知识规则按自己的领域持续定制,文本默认不出域。</p>
+        <p>个人装在自己机器上完全离线用；团队与机构自部署在内部网络，词表、术语与知识规则按自己的领域持续定制，文本默认不出域。</p>
       </div>
     </div>
   </div>
@@ -240,16 +252,16 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 <section id="positioning" class="dark">
   <div class="wrap">
     <p class="eyebrow">产品定位</p>
-    <h2>用业界通用术语概括,是两个词。</h2>
-    <p class="lede">能力的增长来自领域数据的沉淀,而非模型规模堆砌。</p>
+    <h2>用业界通用术语概括，是两个词。</h2>
+    <p class="lede">能力的增长来自领域数据的沉淀，而非模型规模堆砌。</p>
     <div class="grid">
       <div class="card reveal">
         <h3>自学习飞轮</h3>
-        <p>检测 → 反馈 → 反思 → 训练 → 测评的完整回路:采纳确认自动汇入训练样本,积累到阈值重训练,dev 评测门槛不退化即热切换。「越用越准」是架构属性,而非宣传语。</p>
+        <p>检测 → 反馈 → 反思 → 训练 → 测评的完整回路：采纳确认自动汇入训练样本，积累到阈值重训练，dev 评测门槛不退化即热切换。「越用越准」是架构属性，而非宣传语。</p>
       </div>
       <div class="card reveal">
         <h3>本地私域</h3>
-        <p>桌面端完全离线,服务器形态自部署;规则层与特征模型跑在自己的机器上,文本只在显式配置了 LLM 端点时才外送复查。网关形态的日志与保留策略以「不记录用户文本」为红线。</p>
+        <p>桌面端完全离线，服务器形态自部署；规则层与特征模型跑在自己的机器上，文本只在显式配置了 LLM 端点时才外送复查。公网在线版只是小流量体验入口，提交的文本会有记录；日志与保留策略真正握在自己手里的，是自部署形态。</p>
       </div>
     </div>
   </div>
@@ -262,33 +274,118 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     <div class="honesty reveal" style="margin-top:36px">
       <h3>我们不宣称全量召回。</h3>
       <ul>
-        <li>本地规则层对<b>中文载体审校金集召回 0%</b>——能力边界以各语言词表实际覆盖与测评中心实测报告为准,详见仓库内 MULTIMODAL.md。</li>
-        <li>日文检测处于<b>早期阶段</b>;英文检测最成熟;中文覆盖词典规则类目(同音/形近错别字、的地得、标点排版、时间格式混用等)。</li>
-        <li>LLM 复查与讲解需<b>自行配置端点且有成本</b>;不配置不影响离线规则层能力。</li>
-        <li>它<b>不是风格编辑器</b>,不改写内容——只纠错,不润色。</li>
+        <li>本地规则层对<b>中文载体审校金集召回 0%</b>——能力边界以各语言词表实际覆盖与测评中心实测报告为准，详见仓库内 MULTIMODAL.md。</li>
+        <li>日文检测处于<b>早期阶段</b>；英文检测最成熟；中文覆盖词典规则类目（同音/形近错别字、的地得、标点排版、时间格式混用等）。</li>
+        <li>LLM 复查与讲解需<b>自行配置端点且有成本</b>；不配置不影响离线规则层能力。</li>
+        <li>它<b>不是风格编辑器</b>，不改写内容——只纠错，不润色。</li>
       </ul>
-      <h3>但做不到是起点,不是终点。</h3>
+      <h3>但做不到是起点，不是终点。</h3>
       <ul>
-        <li>框架当下有很多做不到,重点是<b>本地让你自己积累</b>:每一次采纳与纠正都汇入你的私域样本,积累到阈值即重训练——框架做不到的,你在自己的语料里慢慢自己做到。</li>
-        <li>同时<b>公共数据集逐步迭代升级</b>,基础模型逐渐变好;今天是边界,明天就不是了。</li>
+        <li>框架当下有很多做不到，重点是<b>本地让你自己积累</b>：每一次采纳与纠正都汇入你的私域样本，积累到阈值即重训练——框架做不到的，你在自己的语料里慢慢自己做到。</li>
+        <li>同时<b>公共数据集逐步迭代升级</b>，基础模型逐渐变好；今天是边界，明天就不是了。</li>
       </ul>
     </div>
+  </div>
+</section>
+
+<section id="open-source" class="dark">
+  <div class="wrap">
+    <p class="eyebrow">免费开源 · Apache-2.0</p>
+    <h2>开源底座：把它铺在第三方校对之前。</h2>
+    <p class="lede">LangFixer 以 Apache-2.0 发布：许可费为零，商用、修改、二次分发均不受限制，服务可整栈部署进自有机房。这一许可同时确立了一种架构位置——将其作为开源校对<b>中间件</b>部署于第一层，方正、觅度等第三方校对服务置于其后，作为可插拔、可替换的第二层。</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>第一层免费，第二层按笔花</h3>
+        <p>错别字、标点排版、时间格式这类高频机械错误，由本地规则层零成本先行拦下；真正拿不准的灰区文本才交给云端臂——云端臂（按签约计费的第三方 API、自配端点的 LLM）是有成本的，贵的那一层只该用在该用的地方。</p>
+      </div>
+      <div class="card reveal">
+        <h3>云端发现，本地学会</h3>
+        <p>只有第三方或 LLM 臂命中、且被用户反复采纳的错误，会沉淀为本地词表与规则候选——下次同类错误直接在第一层拦截。自学习飞轮同样作用于云依赖：用得越久，该花的调用越少。</p>
+      </div>
+      <div class="card reveal">
+        <h3>厂商随时可换，底座留在手里</h3>
+        <p>第三方校对在 LangFixer 中是插拔式的「臂」：测评中心以公开金集对比召回、误报、延迟与每万字成本，再决定换臂或减臂。厂商改价、停服、换模型均不影响底座——规则层、评测与私域数据始终由您自己掌握。</p>
+      </div>
+    </div>
+    <p class="lede">坦诚相告：本地规则层不宣称全量检测——中间件不是取代第二层，而是让第二层专接第一层漏下的；接住之后，再沉淀进第一层。成本只落在必要的调用上，能力沉淀在自有数据中。</p>
+  </div>
+</section>
+
+<section id="ledger">
+  <div class="wrap">
+    <p class="eyebrow">公开台账 · 每月更新</p>
+    <h2>真实语料里，错误长什么样。</h2>
+    <p class="lede">我们持续采集公开中文文本用于校对能力评测。这份台账由<b>本地规则快筛</b>生成——它只回答「疑似错误落在哪些类型」，是估计口径，不是人工金标准；所有数字均为多来源聚合，<b>不含任何原文</b>。未达到发布门槛的月份，本页只显示「编制中」。</p>
+    <div class="grid" id="ledger-stats">
+      <div class="card reveal"><h3 id="ld-pages">—</h3><p>已收录页面</p></div>
+      <div class="card reveal"><h3 id="ld-chars">—</h3><p>已收录字数</p></div>
+      <div class="card reveal"><h3 id="ld-sent">—</h3><p>已扫描句子</p></div>
+      <div class="card reveal"><h3 id="ld-rate">—</h3><p>句级候选率</p></div>
+    </div>
+    <div id="ledger-types" class="ledger-bars reveal"></div>
+    <p class="meta" id="ledger-note">台账编制中——聚合数字达到发布门槛后自动出现。</p>
+  </div>
+</section>
+
+<section id="server">
+  <div class="wrap">
+    <p class="eyebrow">服务端形态</p>
+    <h2>一套服务进机房，全单位统一调用。</h2>
+    <p class="lede">除桌面版外，LangFixer 提供完整的服务端形态：在单位内网服务器上自部署，即得到「API + 网页 + 管理面」三项能力——成员无需安装任何软件，浏览器即开即用；业务系统统一走同一套引擎调用，与桌面端共享同一个核心。</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>统一调用</h3>
+        <p>一行 HTTP API（<code>POST /gec/detect</code>）即可集成业务系统，<code>POST /mcp</code> 可接入智能体；成员用网页版处理日常稿件。同一个引擎跑中·英·日纠错，全单位口径一致，不再有散装的版本与词表。</p>
+      </div>
+      <div class="card reveal">
+        <h3>统一管理</h3>
+        <p>管理面发账号与调用令牌、按令牌配日配额与用量统计、鉴权门留调用级日志；文本与密钥都留在内网，日志保留期按行规可调——集中部署的同时，合规边界也集中管起来。</p>
+      </div>
+      <div class="card reveal">
+        <h3>一处定制，全员生效</h3>
+        <p>词表外置 JSON 不重编译即可扩充，术语库、决策表与知识规则按本机构行规定制——配置一次，对 API、网页、桌面端同时生效；全员采纳的反馈汇入机构自己的样本，沉成自己的资产，而非某家的训练集。</p>
+      </div>
+    </div>
+    <p class="lede">部署上 systemd 或 Docker 皆可（<code>./setup.sh server</code>），服务与源码落 <code>/srv/langfixer</code>，入口只由反向代理持 HTTPS。具体步骤与鉴权、数据保留红线见仓库 README 与 <a href="https://github.com/narrativeos/LangFixer/blob/main/docs/GATEWAY_AUTH.md">GATEWAY_AUTH.md</a>。</p>
+  </div>
+</section>
+
+<section id="patrol">
+  <div class="wrap">
+    <p class="eyebrow">网站巡检</p>
+    <h2>纠错不止于稿件：已上线的内容，同样需要例行核查。</h2>
+    <p class="lede">报社、期刊社、出版社与上市公司的网站和客户端长期在线，差错直接面向公众与投资者，却往往缺少例行质检；上市公司官网与披露载体的文字质量，本身也是信息披露印象的一部分。站点巡检面向<b>已登记的授权站群</b>：按周期遍历公开页面，以与服务端同一套规则引擎逐页扫描，产出可核对、可复检的差错台账。</p>
+    <div class="grid">
+      <div class="card reveal">
+        <h3>授权与边界</h3>
+        <p>仅巡检登记表内且已授权的域名；抓取自带标识 UA、限速串行、仅走 http(s)，重定向跳出本站域的页面不计入内容。结果只登记 URL、内容指纹与差错摘要，<b>不留存页面正文</b>；台账与报告均在内网管理台呈现。</p>
+      </div>
+      <div class="card reveal">
+        <h3>增量与差分</h3>
+        <p>页面内容未变即沿用上次结论，例行巡检只有增量成本。每轮报告输出<b>新增、遗留、已修复、回归</b>四类差分；页面改版或下线单独标注，不误判为修复，历史结论逐轮可对账。</p>
+      </div>
+      <div class="card reveal">
+        <h3>整改闭环</h3>
+        <p>巡检发现 → 逐页处理建议 → 站点方整改 → 复检自动核实 → 复发即回归告警。管理台可随时发起、终止任务并保留任务历史，亦可按设定周期自动巡检，无需人工值守。</p>
+      </div>
+    </div>
+    <p class="lede">站点登记、授权与数据口径详见仓库内 <a href="https://github.com/narrativeos/LangFixer/blob/main/docs/SITE_PATROL.md">SITE_PATROL.md</a>。</p>
   </div>
 </section>
 
 <section id="download">
   <div class="wrap">
     <p class="eyebrow">获取 LangFixer</p>
-    <h2>浏览器打开即用,或装一个完全离线的桌面端。</h2>
+    <h2>浏览器即开即用，或安装完全离线的桌面端。</h2>
     <div class="dl-switch" role="group" aria-label="选择下载源">
       <span class="lbl">桌面端下载源</span>
-      <button type="button" data-src="atomgit" aria-pressed="true">AtomGit(国内更快)</button>
+      <button type="button" data-src="atomgit" aria-pressed="true">AtomGit（国内更快）</button>
       <button type="button" data-src="github" aria-pressed="false">GitHub</button>
     </div>
     <div class="dl-grid">
       <div class="dl reveal">
         <h3>在线版</h3>
-        <p class="os">浏览器打开,无需安装</p>
+        <p class="os">浏览器打开，无需安装 · 体验通道：提交内容会记录</p>
         <ul>
           <li><a class="dl-a" href="/app/">打开在线版 →</a></li>
         </ul>
@@ -308,38 +405,38 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
         </ul>
       </div>
     </div>
-    <p class="dl-hint"><span class="ico">🔁</span><span>当前从 <b id="dlSrcName">AtomGit</b> 下载,<span id="dlSrcTip">国内镜像直连更快,安装包与 GitHub Release 完全相同。想要 GitHub 原始地址,点上方的「GitHub」切换即可,选择会被记住。</span></span></p>
+    <p class="dl-hint"><span>当前从 <b id="dlSrcName">AtomGit</b> 下载，<span id="dlSrcTip">国内镜像直连更快，安装包与 GitHub Release 完全相同。如需 GitHub 原始地址，点上方的「GitHub」切换即可，选择会被记住。</span></span></p>
     <div class="guard reveal" id="install-help">
-      <h3>🛡 首次下载或打开被系统拦截?正常现象,按下面放行。</h3>
-      <p class="g-why">桌面端安装包暂未购买付费的代码签名与公证——macOS 包为 ad-hoc 签名、未走 Apple 公证,Windows 包没有 Authenticode 证书。所以首次下载与打开时,<b>macOS Gatekeeper</b> 与 <b>Windows SmartScreen</b> 都会弹出拦截提示,这不代表文件有问题:软件完全开源、离线运行,构建在 CI 公开可复现;每个安装包都附 <code>.sig</code> 签名文件,应用内自动更新安装前会先校验它。</p>
+      <h3>首次下载或打开被系统拦截，属正常现象，按下列步骤放行。</h3>
+      <p class="g-why">桌面端安装包暂未购买付费的代码签名与公证——macOS 包为 ad-hoc 签名、未走 Apple 公证，Windows 包没有 Authenticode 证书。所以首次下载与打开时，<b>macOS Gatekeeper</b> 与 <b>Windows SmartScreen</b> 都会弹出拦截提示，这不代表文件有问题：软件完全开源、离线运行，构建在 CI 公开可复现；每个安装包都附 <code>.sig</code> 签名文件，应用内自动更新安装前会先校验它。</p>
       <div class="g-grid">
         <div>
-          <h4>macOS(dmg)</h4>
+          <h4>macOS（dmg）</h4>
           <ol>
-            <li>打开 <code>.dmg</code>,把 <b>LangFixer.app</b> 拖进「应用程序」文件夹。</li>
-            <li>首次打开:在「应用程序」里<b>右键(或按住 Control 点击)→ 打开</b>,对话框里再点「打开」;此后双击即可正常启动。也可走 系统设置 → 隐私与安全性 底部的「仍要打开」。</li>
-            <li>若提示「LangFixer 已损坏,无法打开」——这是浏览器附加的隔离属性在拦,<b>并非文件真的损坏</b>。终端执行 <code>xattr -dr com.apple.quarantine /Applications/LangFixer.app</code> 后再打开即可。</li>
+            <li>打开 <code>.dmg</code>，把 <b>LangFixer.app</b> 拖进「应用程序」文件夹。</li>
+            <li>首次打开：在「应用程序」里<b>右键（或按住 Control 点击）→ 打开</b>，对话框里再点「打开」；此后双击即可正常启动。也可走 系统设置 → 隐私与安全性 底部的「仍要打开」。</li>
+            <li>若提示「LangFixer 已损坏，无法打开」——这是浏览器附加的隔离属性在拦，<b>并非文件真的损坏</b>。终端执行 <code>xattr -dr com.apple.quarantine /Applications/LangFixer.app</code> 后再打开即可。</li>
           </ol>
         </div>
         <div>
-          <h4>Windows(setup.exe / msi)</h4>
+          <h4>Windows（setup.exe / msi）</h4>
           <ol>
-            <li>浏览器下载时若提示「通常不会下载」之类警告,选择「保留 / 仍要保存」。</li>
-            <li>运行时弹出蓝色 SmartScreen 栏「Windows 已保护你的电脑」:点左下角「<b>更多信息</b>」→「<b>仍要运行</b>」。</li>
-            <li>公司管控的电脑若被 IT 策略禁止运行未签名程序,不会出现上述按钮,需要走公司的软件白名单流程。</li>
+            <li>浏览器下载时若提示「通常不会下载」之类警告，选择「保留 / 仍要保存」。</li>
+            <li>运行时弹出蓝色 SmartScreen 栏「Windows 已保护你的电脑」：点左下角「<b>更多信息</b>」→「<b>仍要运行</b>」。</li>
+            <li>公司管控的电脑若被 IT 策略禁止运行未签名程序，不会出现上述按钮，需要走公司的软件白名单流程。</li>
           </ol>
         </div>
       </div>
     </div>
-    <p class="dl-note">团队与机构自部署见仓库 README(Axum API + Docker)。</p>
+    <p class="dl-note">团队与机构请用服务端形态集中部署——见上文<a href="#server">「一套服务进机房」</a>与仓库 README（Axum API + Docker）。</p>
   </div>
 </section>
 
 <section id="works-with">
   <div class="wrap">
     <p class="eyebrow">搭配使用</p>
-    <h2>写好,再全文过一遍校对——与 OneDesk 搭配。</h2>
-    <p class="lede">OneDesk 是开源的 Office 套件——文档、表格、幻灯片,落在真实文件上。在 OneDesk 里起草与编辑,再把全文交给 LangFixer 跑一遍中·英·日纠错;两个项目相互独立,校对在 LangFixer 侧进行。</p>
+    <h2>与 OneDesk 搭配：起草编辑之后，全文再过一遍校对。</h2>
+    <p class="lede">OneDesk 是开源的 Office 套件——文档、表格、幻灯片，落在真实文件上。在 OneDesk 里起草与编辑，再把全文交给 LangFixer 跑一遍中·英·日纠错；两个项目相互独立，校对在 LangFixer 侧进行。</p>
     <div class="dl reveal" style="margin-top:32px;max-width:420px">
       <h3>OneDesk</h3>
       <p class="os">开源 Office 套件 · 文档/表格/幻灯片</p>
@@ -349,6 +446,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
     </div>
   </div>
 </section>
+</main>
 
 <footer>
   <div class="wrap">
@@ -364,7 +462,7 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
       </div>
     </div>
     <div class="f-legal">
-      <p>LangFixer 以 Apache-2.0 许可开源。桌面端完全离线运行;评测网关以「不记录用户文本」为红线——在线版不存储、不记录你提交的文本。</p>
+      <p>LangFixer 以 Apache-2.0 许可开源。桌面端完全离线运行，文本不出域。请注意：公网在线版仅供少量用户体验，<b>你提交的文本会被记录</b>——敏感或涉密文本请使用桌面端或自部署。</p>
     </div>
   </div>
 </footer>
@@ -376,12 +474,41 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
   for(const el of els)io.observe(el);
 }
 {
+  // 公开台账：只读发布闸产出的聚合 JSON，数据不过闸即整页降级为「编制中」。
+  const NAMES={spelling:'错别字/拼写',grammar:'语法',collocation:'搭配',punctuation:'标点',anomaly:'异常表达',numeral:'数字',quantity_unit:'量与单位',serial_no:'序号',extra_char:'多字',missing_char:'缺字',pos_error:'词性误用',missing_component:'成分残缺',redundant_component:'成分冗余',blend:'句式杂揉',conjunction:'关联词',reference:'指代/引用',logic:'逻辑',semantic_dup:'语义重复'};
+  const fallback=()=>{for(const id of ['ledger-stats','ledger-types'])document.getElementById(id).style.display='none';};
+  fetch('data/corpus-stats.json',{cache:'no-store'})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.json();})
+    .then(d=>{
+      const t=d.totals;
+      document.getElementById('ld-pages').textContent=t.pages.toLocaleString();
+      document.getElementById('ld-chars').textContent=t.chars.toLocaleString();
+      document.getElementById('ld-sent').textContent=t.sentences.toLocaleString();
+      document.getElementById('ld-rate').textContent=t.sentences?(t.candidates/t.sentences*100).toFixed(1)+'%':'—';
+      const box=document.getElementById('ledger-types');
+      const entries=Object.entries(d.types).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+      if(!entries.length){fallback();return;}
+      const max=entries[0][1];
+      for(const [k,v] of entries){
+        const row=document.createElement('div');row.className='lb';
+        const n=document.createElement('span');n.className='lb-n';n.textContent=NAMES[k]||k;
+        const bar=document.createElement('span');bar.className='lb-b';
+        const i=document.createElement('i');i.style.width=(v/max*100).toFixed(1)+'%';bar.appendChild(i);
+        const val=document.createElement('span');val.className='lb-v';val.textContent=v.toLocaleString();
+        row.append(n,bar,val);box.appendChild(row);
+      }
+      document.getElementById('ledger-note').textContent=
+        `发布月份 ${d.published} · 句子按时代分布：早年 ${d.eras.old.toLocaleString()} / 近年 ${d.eras.mid.toLocaleString()} / 近期 ${d.eras.new.toLocaleString()}`;
+    })
+    .catch(fallback);
+}
+{
   // 下载源切换:默认 AtomGit 国内镜像,可切 GitHub;选择记在 localStorage。
   const KEY='langfixer-dl-source';
   const URLS={atomgit:'https://atomgit.com/futuremeng/LangFixer/releases',github:'https://github.com/narrativeos/LangFixer/releases/latest'};
   const TIPS={
-    atomgit:'国内镜像直连更快,安装包与 GitHub Release 完全相同。想要 GitHub 原始地址,点上方的「GitHub」切换即可,选择会被记住。',
-    github:'GitHub 原始 Releases 地址。国内网络建议切回「AtomGit」,直连更快——两个源的安装包完全相同。'
+    atomgit:'国内镜像直连更快，安装包与 GitHub Release 完全相同。想要 GitHub 原始地址，点上方的「GitHub」切换即可，选择会被记住。',
+    github:'GitHub 原始 Releases 地址。国内网络建议切回「AtomGit」，直连更快——两个源的安装包完全相同。'
   };
   let src='atomgit';
   try{if(localStorage.getItem(KEY)==='github')src='github';}catch(e){}

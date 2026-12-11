@@ -1,5 +1,5 @@
 //! 免注册登录面：一枚令牌（评审或超管）换一枚短时效会话 cookie，
-//! 无注册、无找回密码、无用户资料。产品界面在验证通过前不展示（前端门禁页）。
+//! 无找回密码、无用户资料；注册只有邀请码激活一条路。产品界面在验证通过前不展示（前端门禁页）。
 
 use std::sync::Arc;
 
@@ -199,7 +199,7 @@ async fn init_admin(
     if cfg.admin_initialized() {
         return Ok(conflict(
             "already_initialized",
-            "管理员账号已初始化，请直接登录；忘记口令用服务器上的 env 密钥重置",
+            "管理员账号已初始化，请直接登录；忘记口令在服务器 env 设 LANGFIXER_ADMIN_PASSWORD 后重启即可",
         ));
     }
     if let Some(u) = body.username.as_deref().map(str::trim)
@@ -458,7 +458,7 @@ async fn whoami(
     Json(body)
 }
 
-/// 试用者自服务：给当前密钥身份设置（首次）或更换用户名口令，无注册流程。
+/// 试用者自服务：给当前密钥身份设置（首次）或更换用户名口令。
 /// 用户名是同一枚密钥身份的**口令别名**：配额、历史、MCP 仍按密钥归属，
 /// 吊销密钥后用户名登录一并失效。超管不走这里（用 `/auth/password`）。
 async fn set_credentials(
