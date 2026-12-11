@@ -31,11 +31,25 @@ python3 tools/distill-fluency/collect.py --workers 4
 python3 tools/distill-fluency/augment.py --workers 4
 # ③ 口径定稿:全部行隔离句归因(教师自身分解口径;--redo-multi 可切修正语境)
 python3 tools/distill-fluency/collect.py --redo-isolated --workers 4
-# ④ 建表
+# ④ 建表(默认 fluency_edits_v2.bin;count 加权收缩 K=1 定稿,--ngram-base 留位)
 python3 tools/distill-fluency/build_table.py
 # ⑤ 验证(全离线:教师标签用 A/B 缓存 + gray380 detail;数字见 REPORT.md)
 python3 tools/distill-fluency/validate.py
 ```
+
+**扩容轮(2026-12-12 夜,遗留 42 ③)**——两新源 gold 同构生成后同法入池:
+
+```bash
+nohup python3 datasets/scrape_govcn.py --docs 4000 \
+    --out tools/distill-fluency/data/govcn_clean.txt --delay 0.3 &
+python3 tools/distill-fluency/expand_gold.py --prod     # 生产检测库 330 真实对
+python3 tools/distill-fluency/expand_gold.py --govcn    # 公文池已知位置注入
+sh tools/distill-fluency/expand_run.sh <截止 epoch>     # 分波打分驱动
+```
+
+govcn gold 逐句独立种子 → 续抓后重生成追加稳定;collect 续跑按 (source,row)
+跳过,任意波次中断安全。教师数据 18,838 → 191,712 行(×10.2),详见 REPORT.md
+扩容节。
 
 产物:`data/teacher_scores.jsonl`(入库,可续跑缓存)、
 `table/fluency_edits_v1.bin`(LFTAB01 二进制,入库)。
@@ -67,7 +81,11 @@ python3 tools/distill-fluency/validate.py
 
 ## 扩容路径(40 MB 预算内)
 
-- 教师数据从 1.2 万句对扩到 10 万级(网关吞吐 14 前向/秒,一整夜);
+- ~~教师数据从 1.2 万句对扩到 10 万级~~ ✓ 已扩到 19.2 万行(×10.2,2026-12-12 夜);
+- ~~count 加权聚合(低置信键收缩到全局均值)~~ ✓ 收缩到**深度 0 均值**(K=1 扫描
+  定稿;gray380 符号 79.2→83.6 中贡献 +1.1pp);
 - 键加字频/词频特征(混淆对的「常见度差」是方向先验);
-- count 加权聚合(低置信键收缩到全局均值);
+- 句级 n-gram 底座(`build_table.py --ngram-base` 留位):把教师 logP 蒸到字
+  2/3-gram 表作句级底座——残余 60 对失败里 37 对是全覆盖仍错号(标签质量),
+  这是 40 MB 余量(26.7 MB)的主要去向;
 - en/ja 金集(jfleg 等)同管线入表,⑤ 多语言共用。
