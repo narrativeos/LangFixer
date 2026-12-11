@@ -72,6 +72,9 @@ decision-model/vendor/
 # 本机 dev 实例的密钥 / 隔离库 / 日志（setup.sh local 产出，绝不入库）
 .dev/
 
+# 本机 cargo 共享 target 目录配置（含绝对路径，CI/Linux 不可用；orca.yaml setup 从主检出复制）
+.cargo/config.toml
+
 # 本机构建开关（清空 beforeBuildCommand 用；仓库内无人引用，勿入库）
 desktop-app/no-prebuild.json
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorTypeLabel, layerStatusLabel, modeLabel } from './labels'
+import { errorTypeLabel, layerStatusLabel, modeLabel, plainLayerLabel } from './labels'
 
 describe('errorTypeLabel', () => {
   it('已收录类型返回中文', () => {
@@ -32,5 +32,15 @@ describe('layerStatusLabel', () => {
   })
   it('未知状态回落原文', () => {
     expect(layerStatusLabel('whatever')).toBe('whatever')
+  })
+})
+
+describe('plainLayerLabel', () => {
+  it('⑤ 流畅性复核已收录（检测路径不再泄漏原始键名）', () => {
+    expect(plainLayerLabel('fluency')).toBe('流畅性复核')
+    expect(plainLayerLabel('rule')).toBe('本地检查')
+  })
+  it('未知层回落原文', () => {
+    expect(plainLayerLabel('future_layer')).toBe('future_layer')
   })
 })

@@ -154,6 +154,14 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
 .lb-b i{display:block;height:100%;background:var(--ink);border-radius:999px}
 .lb-v{text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums}
 </style>
+<script>
+// 邀请链接兜底：官网带 ?invite= 打开时跳到 /app/（InviteGate 只在 app 里挂载），
+// 整个 search 原样带过去，保留邀请码原值，救活已发出去的旧链接
+(function(){
+  var s=window.location.search;
+  if(/[?&]invite=/.test(s))window.location.replace('/app/'+s);
+})();
+</script>
 </head>
 <body>
 

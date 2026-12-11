@@ -656,6 +656,137 @@ api-server **直读**报告档案（目录按 `GEC_EVAL_REPORTS_DIR` > `datasets
 层级贡献表 + config 开关 chips + 级联漏斗；作为核心视图对网关形态全员开放，
 单机形态只在运营位显示入口（数据是本地档案，普通用户看到只会是空页）。
 
+### 2026-12-12 · ⑤ 流畅性通道上生产（fluency 独占排序位）
+
+主人批「可以上生产」。fluency 通道（`gec-core/src/fluency.rs`）生产路径**默认启用**；
+A/B 已定案它独占纠错候选排序位（qwen3-rerank 退出该分工，见
+`tools/rerank-vs-fluency/RESULTS.md`：符号命中 89%/89%、阈值 1.0 nat 时 86% 纯查分
+定案、~2.6% 灰区、吞吐 6.9 句对/秒）。
+
+**配置位置与开关**（同 ①–④ 惯例：引擎读 env 开关，生产落地值在
+`deploy/gateway/langfixer.env.example`）：
+
+| 开关 | 缺省 | 语义 |
+|---|---|---|
+| `GEC_FLUENCY_ENABLED` | **开** | ⑤ 门控（`0`/`false` 显式关）；level 1 时 API 层据此决定是否挂 LLM 引擎 |
+| `GEC_FLUENCY_MARGIN` | 1.0 nat | 定案边际（ngram-trial 试验校准定案值）；⑤ 定案/剔错/灰区同一口径 |
+| `GEC_FLUENCY_ENDPOINT/MODEL/API_KEY/TIMEOUT_SECS` | 回落 LLM 主端点 | 打分端点独立配置（可指向另一模型） |
+
+**改动**：
+
+- ⑤ 门控不再依赖 ③ 触发——api-server level 1（生产默认路径）在 ⑤ 开启且
+  LLM 已配置时挂上 LLM 引擎；③ 仍不触发，LLM 只为 ⑤ 打分；
+- ⑤ 从「剔错复核」升级为**复核 + 排序 + 复查路由**：多候选（suggestions）按
+  fluency Δ 降序重排、`correction` 同步最优候选；0 < Δ ≤ 1.0 nat 灰区在 ③ LLM
+  本轮未跑时复用 ③-T 定向复查机器送 LLM 复查（结果层归因仍记 `llm`）；
+- `GEC_FLUENCY_MARGIN` env 此前是死的（引擎硬编码缺省 1.0），现在真正接入 ⑤；
+- 缓存纪律：⑤ 实打分过的运行不进 LRU（网关依赖）；历史复用保留（⑤ 结果
+  非 LLM 来源）；阶段事件补 level 1 的 LLM skipped 对称声明；
+- 字级判别侧生产默认**不动**（`char_ctc_zh_v2` + τ=0.004，§12.4 定案）。
+
+**验收**（2026-12-12，Qwen4-35B 网关）：`tools/fluency-prod/selfcheck.py` ——
+gray380 366 对现跑：符号命中 88.5%（结论卡 89.1，−0.6pp）、纯查分定案 85.5%
+（结论卡 87.2，−1.7pp）、复查 3.0%（结论卡 1.9%），容差 ±3pp 内对齐；CSCDNS 1500 缓存离线：
+89.0% / 86.4% / 2.6% 与结论卡逐位一致。gec-core 336 单测过（新增排序重排与
+灰区 span 两测）；⑤ 级联实弹测试（真网关）2 过。
+
+**遗留**：level 2/3 且 ③ LLM 被高置信定案跳过时 ⑤ 灰区不路由复查（维持保留，
+成本权衡）；复查路由目前只在 ③ 未跑的轮次触发。
+
+### 2026-12-12 · ⑤ 通道 UI 层对接核查（上生产前核查：修 4 处断点 + 1 处既有显示 bug）
+
+主人批「把 LangFixer 的 UI 层面的对接过一遍」。逐条核查配置 / 展示 / 触发 /
+文档四链，报告入库 `docs/UI-FLUENCY-PROD-AUDIT.md`。修复：
+
+- 配置链：`GEC_FLUENCY_ENDPOINT/MODEL/API_KEY/TIMEOUT_SECS` 此前在生产路径
+  是死配置（只有 CLI 的 `FluencyScorer::from_env` 读，生产 ⑤ 恒从 LLM 引擎
+  配置构建）——新增 `with_env_overrides()` 在引擎接线处生效（显式设覆盖，
+  未设回落主判臂，与文档承诺对齐）；`GET /gec/settings` 两端增 `fluency`
+  只读视图，设置页「AI 复查」段增 ⑤ 生效态 / 边际 / 回落端点展示行；
+- 展示链：`STAGE_META` / `PLAIN_LAYER_LABELS` 收录 ⑤（进度节点不再泄漏裸键
+  名 `fluency`）；顺带修 `6f6acca` 带上的既有 bug：⑤ 未定案时旧口径全量过滤
+  会阻塞 ③ 的 running 显示（level 2/3 计划序 ⑤ 在 ③ 后）——③-T / ③ 推进位
+  改按计划序判定，⑤ 增自身推进位；
+- 触发链：桌面端 level 1 此前恒不挂 ⑤（生产前旧行为，与 api-server 分叉）
+  ——改同口径（`fluency::enabled()` 时挂 LLM 引擎，③ / 灰区路由仍在引擎内
+  门控）；
+- 文档链：`docs/DETECT_PIPELINE.md` §5 契约枚举补 `fluency`、§7 增 ⑤ 事件
+  条目；env.example 打分端点注释改准。
+
+验收：gec-core 337 单测过（+1）；`tools/fluency-prod/selfcheck.py` 全量 PASS
+（gray380 89.3/86.3，结论卡容差内；CSCDNS 离线逐位一致）；api-server /
+desktop-app `cargo check` 过；web-ui typecheck 过 + 187 单测过（+6）。
+
+**建议清单**（结构性，未扩工，详见报告）：逐错误 ⑤ 结论标注（wire 扩展）、
+剔错汇总呈现、⑤ 设置卡热改、灰区复查结论呈现位、level 1 超时预算、蒸馏表
+接入后端点语义再核。
+
+### 2026-12-12 · ③ 蒸馏标量表首版：管线入库，CSCDNS 双达标 / gray380 符号命中差 5.8pp
+
+同批任务阶段二：Qwen4-35B 教师的 fluency 判断蒸馏成字级标量表，让生产
+不再强依赖 35B 网关。管线 `tools/distill-fluency/`（collect 逐编辑隔离句
+归因 + augment 合成增补 + build_table + validate 全离线验证；教师侧口径
+零重造），表 `table/fluency_edits_v1.bin`（LFTAB01，2.18 MB / 136k 键，
+40 MB 预算内）。键 = 深度 0..3 上下文 × (op, 原片段, 修正片段) 的
+blake2b-8；值 = 教师 Δ 均值；查表 = 逐编辑求和、词组级 difflib 字级分解兜底。
+
+**验收**（`tools/distill-fluency/REPORT.md`，教师标签全离线）：
+
+| 指标 | CSCDNS 1500 | gray380 366 | 目标 |
+|---|---|---|---|
+| 符号命中率 | 87.0% ✓ | 79.2% ✗（−5.8pp） | ≥85%（教师 89% 留容差） |
+| 纯查分定案率 | 97.7% ✓ | 93.2% ✓ | ≥80% |
+
+**主差距诊断（对照实验）**：教师自身在评测句上逐编辑隔离分解符号命中
+88.5%——分解不是瓶颈；瓶颈是表键跨语境平均：同一编辑在不同句子里 Δ
+不同，密编辑真实句（4–9 编辑）上丢 ~9pp。缺的数据：语境条件化的密编辑句
+教师打分（×10 量级一整夜可补）、count 收缩、句级 n-gram 特征（40 MB 预算
+扩容方向）——路径排序写死在 REPORT.md。建表迭代 8 轮的教训（合成方向、
+回退方向、覆盖瓶颈、词组分解、标签口径）同步固化进管线与 README。
+
+**生产接入**（已完成后置，见下条 2026-12-12 接入条目）：`fluency.rs` 加
+`TableScorer`（Rust blake2 同口径键），⑤ 改「表命中走查分、未命中/灰区回落
+网关」；表 2 MB 级可随桌面端分发。
+
+### 2026-12-12 · ⑤ 蒸馏表接入生产 + 高置信跳过时灰区路由缺口修复（遗留 42 收口）
+
+主人 2026-12-12 批「都派」（遗留条目 42 的两件）。
+
+**① 表接入生产推理**（`gec-core/src/fluency.rs` 新增 `table::TableScorer`）：
+
+- Rust 侧复现建表口径零重造：blake2b digest_size=8 键（`w\0左w字\0op\0原片段\0
+  修正片段\0右w字`，深度 3→0 回退，S→R 归一，截断字节按 `span_char_bounds`
+  同口径丢弃）；LFTAB01 二进制读取（尾部未对齐 = 损坏拒读）；词组级替换
+  落空时字级 difflib 对齐（`get_matching_blocks` 的 Rust 等价实现）拆子编辑
+  递归查表求和——与 `common.predict` 逐条同构；
+- ⑤ 复核改为 `review_errors_with_table`：表命中且 |Δ̂| ≥ margin 的定案带/
+  剔错带**纯查分定案，不再调 35B 网关**；表判不了（编辑全落空）/ 灰区 →
+  照常回落网关打分与 ⑤ 复查路由（路由不拆）；多候选混合时表判得了的免网关、
+  落空的照走网关，合并取最优；定案归因记 `table_settled`（与网关 `settled`
+  分账，日志可分）。
+- 配置惯例同 6f6acca（env 开关 + env.example 样例 + README）：
+  `GEC_FLUENCY_TABLE_ENABLED`（缺省开）、`GEC_FLUENCY_TABLE_PATH`（缺省仓库内
+  `tools/distill-fluency/table/fluency_edits_v1.bin`，`none` 显式关）、
+  `GEC_FLUENCY_TABLE_ONLY`（缺省 0 = 表只做增量定案，灰区照走网关；
+  1 = 定案带纯查分独占）。表读取失败自动退化纯网关，不影响可用性。
+
+**② 高置信跳过时 ⑤ 灰区不路由的缺口**（上一条目「遗留」的收口）：
+
+- 现状：⑤ 复查路由的 LLM 预声明只覆盖 level 1（`fluency_routed_llm_possible`），
+  level 2/3 被 L3 高置信定案跳过 ③ 全文时，灰区 span 虽已产生但路由资格缺失、
+  阶段事件记 skipped——**跳过的只是 LLM 引擎的全文复核，灰区路由照走**才是正解；
+- 修复：新增 `fluency_gray_route_possible`（level ≥ 2、非 force、挂了 L3 即可能
+  跳 ③）并入阶段计划预声明；⑤ 复查路由条件从 `level < 2` 收紧改为
+  `report.gray > 0 && !llm_ran`（全文 ③ 跑过的轮次灰区已被覆盖不重复送，
+  跳过的轮次照送）；未触发的 skipped 补记对称覆盖两形态。
+- 表判不了/灰区的句对现在在任何 level 都能送复查（表侧 `table_missed` 计数
+  进 ⑤ 报告，回落路径与网关灰区同一条路由）。
+
+**验收**（2026-12-12）：gec-core 342 单测过（新增表查分/词组分解/定案免网关/
+落空回落网关 4 测 + level 2 跳 ③ 灰区路由 1 测）；`tools/fluency-prod/selfcheck.py`
+全过（gray380 现跑与结论卡 88.5/85.5 容差内、CSCDNS 离线 89.0/86.4 逐位一致）；
+clippy 干净。
+
 ## 11. 项目 #1 重评：决策模型（vegaml）选型 / 架构作用 / 实际贡献（2026-10-18 测量记录）
 
 **背景**：§7 项目 #1 = 「用测评中心消融工具在 P0.5 后重跑 vegaml vs L3-only，

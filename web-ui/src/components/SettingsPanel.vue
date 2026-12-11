@@ -16,7 +16,7 @@ import {
 } from '../ui'
 import { api, isTauri } from '../api/client'
 import { useGecStore } from '../stores/gec'
-import type { AppSettings, ModelView } from '../types'
+import type { AppSettings, FluencySettings, ModelView } from '../types'
 import { useOpsCaps } from '../composables/useOpsCaps'
 import { useProfile } from '../composables/useProfile'
 import { useProviderChannels } from '../composables/useProviderChannels'
@@ -128,6 +128,11 @@ const mediaWorkdir = ref('')
 const llmModes = ref<AppSettings['llm_modes'] | null>(null)
 /** 当前 LLM 是否已配置（api_key 非空） */
 const llmEnabled = ref(false)
+/** ⑤ 流畅性复核通道（只读；生产默认开，开关 / 边际经环境变量调整；旧服务端可能缺失 → null） */
+const fluencyView = ref<FluencySettings | null>(null)
+/** ⑤ 生效态：通道开 且 主判臂已配置（引擎门控 = 两者同时成立才挂 ⑤）；
+ *  服务端未上报 fluency 时按缺省开呈现（与生产默认一致） */
+const fluencyActive = computed(() => (fluencyView.value?.enabled ?? true) && llmEnabled.value)
 
 // ── 控件选项（值与提交契约保持原样；label 用词出自 lib/labels） ──
 const mediaModeOptions: { value: string; label: string }[] = [
@@ -194,6 +199,7 @@ async function load() {
     tablesDir.value = s.tables_dir
     lexiconsDir.value = s.lexicons_dir
     llmEnabled.value = s.llm.enabled
+    fluencyView.value = s.fluency ?? null
     llmModes.value = s.llm_modes
     if (s.decision) {
       decisionEndpoint.value = s.decision.endpoint
@@ -858,6 +864,17 @@ function setLlmModelId(v: string | number) {
           </div>
         </div>
         <div class="field">
+          <span class="field__label">流畅性复核 ⑤</span>
+          <div class="field__ctl">
+            <LTag :tone="fluencyActive ? 'ok' : 'neutral'">{{ fluencyActive ? '已启用' : '未生效' }}</LTag>
+            <span class="hint">
+              生产默认开：已配置 AI 复查时，带修正 / 带候选的错误做 fluency 剔错复核与候选排序，灰区送 AI 定向复查。
+              定案边际 <code>{{ fluencyView?.margin ?? 1.0 }}</code> nat，打分端点未单配时回落主判臂（`{{ fluencyView?.endpoint || '—' }}` / `{{ fluencyView?.model || '—' }}`）。
+              开关与边际经环境变量 `GEC_FLUENCY_ENABLED` / `GEC_FLUENCY_MARGIN` 调整，重启生效；未生效 = AI 复查未配置或通道已关。
+            </span>
+          </div>
+        </div>
+        <div class="field">
           <span class="field__label">服务测试</span>
           <div class="field__ctl">
             <LButton :loading="testing.llm" @click="runTest('llm')">测试主判臂</LButton>
@@ -1110,8 +1127,9 @@ function setLlmModelId(v: string | number) {
   </div>
 </template>
 
-<style scoped>
-.ops-account {
+<style>
+
+.settings-wrap .ops-account {
   display: flex;
   gap: var(--space-2);
   align-items: flex-start;
@@ -1122,18 +1140,22 @@ function setLlmModelId(v: string | number) {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-.ops-account .sub {
+.settings-wrap .ops-account .sub {
   flex: 1;
   min-width: 0;
 }
-.settings-wrap { display: flex; flex-direction: column; gap: var(--space-3); max-width: 760px; }
-.settings-wrap .l-section { margin-bottom: 0; }
+/* 设置内容多列栅格：阅读列宽 680px，按可用宽度自动分列（最多 4 列）；
+   卡片原子（break-inside: avoid）不跨列切割；窄屏自动回落单列。
+   列间/卡间用 margin，不用 gap（columns 不认 flex gap）。 */
+.settings-wrap { display: block; columns: 680px 4; column-gap: var(--space-7); }
+.settings-wrap > * { break-inside: avoid; margin-bottom: var(--space-7); }
+.settings-wrap > .l-section { margin-bottom: var(--space-7); }
 /* 锚点直达高亮（PipelineStatus 点击 → 对应卡片滚动定位后短暂高亮） */
-.settings-card.anchor-flash {
+.settings-wrap .settings-card.anchor-flash {
   box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow-sm);
   transition: box-shadow 0.3s ease;
 }
-.field {
+.settings-wrap .field {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr);
   column-gap: var(--space-3);
@@ -1141,17 +1163,17 @@ function setLlmModelId(v: string | number) {
   padding: var(--space-1) 0;
   font-size: var(--fs-ui);
 }
-.field__label { color: var(--text-2); }
-.field__ctl { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.settings-wrap .field__label { color: var(--text-2); }
+.settings-wrap .field__ctl { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
 /* ③ LLM 两臂配置分组（主判 / 影子）：视觉独立，自动双判开关居两者之间 */
-.arm-group {
+.settings-wrap .arm-group {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-3) 0;
   margin: var(--space-2) 0;
   background: var(--surface-2);
 }
-.arm-group__title {
+.settings-wrap .arm-group__title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
@@ -1159,24 +1181,24 @@ function setLlmModelId(v: string | number) {
   color: var(--text);
   padding-top: var(--space-1);
 }
-.arm-group--off { opacity: 0.55; }
-.field__ctl--checks { gap: var(--space-4); }
-.field__ctl--wrap { flex-direction: column; align-items: flex-start; }
-.w-120 { width: calc(var(--space-7) * 2 + var(--space-2)); }
-.w-200 { width: calc(var(--space-7) * 4 + var(--space-2)); }
-.w-240 { width: calc(var(--space-7) * 5); }
-.w-280 { width: calc(var(--space-7) * 5 + var(--space-7)); }
-.w-420 { width: 100%; max-width: calc(var(--space-7) * 8 + var(--space-3)); }
-.desc { font-size: var(--fs-ui); color: var(--text-2); line-height: var(--lh-body); }
-.hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-body); margin-top: var(--space-1); }
-.hint--block { margin-top: 0; }
-.hint--row { display: flex; align-items: center; gap: var(--space-2); }
-.sub { color: var(--muted); font-size: var(--fs-sm); }
-.actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.actions--mt { margin-top: var(--space-2); }
-.saved { color: var(--ok); font-size: var(--fs-ui); }
-.loading { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-ui); }
-.banner {
+.settings-wrap .arm-group--off { opacity: 0.55; }
+.settings-wrap .field__ctl--checks { gap: var(--space-4); }
+.settings-wrap .field__ctl--wrap { flex-direction: column; align-items: flex-start; }
+.settings-wrap .w-120 { width: calc(var(--space-7) * 2 + var(--space-2)); }
+.settings-wrap .w-200 { width: calc(var(--space-7) * 4 + var(--space-2)); }
+.settings-wrap .w-240 { width: calc(var(--space-7) * 5); }
+.settings-wrap .w-280 { width: calc(var(--space-7) * 5 + var(--space-7)); }
+.settings-wrap .w-420 { width: 100%; max-width: calc(var(--space-7) * 8 + var(--space-3)); }
+.settings-wrap .desc { font-size: var(--fs-ui); color: var(--text-2); line-height: var(--lh-body); }
+.settings-wrap .hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-body); margin-top: var(--space-1); }
+.settings-wrap .hint--block { margin-top: 0; }
+.settings-wrap .hint--row { display: flex; align-items: center; gap: var(--space-2); }
+.settings-wrap .sub { color: var(--muted); font-size: var(--fs-sm); }
+.settings-wrap .actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.settings-wrap .actions--mt { margin-top: var(--space-2); }
+.settings-wrap .saved { color: var(--ok); font-size: var(--fs-ui); }
+.settings-wrap .loading { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--fs-ui); }
+.settings-wrap .banner {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -1190,35 +1212,36 @@ function setLlmModelId(v: string | number) {
   border-radius: var(--radius-sm);
 }
 /* 结果行状态色：红色只用于「未通过 / 失败」 */
-.apply-ok { color: var(--ok); font-size: var(--fs-ui); }
-.apply-err { color: var(--danger); font-size: var(--fs-ui); }
+.settings-wrap .apply-ok { color: var(--ok); font-size: var(--fs-ui); }
+.settings-wrap .apply-err { color: var(--danger); font-size: var(--fs-ui); }
 /* 「测试全部」逐项结果行 */
-.test-line { font-size: var(--fs-ui); line-height: 1.9; }
+.settings-wrap .test-line { font-size: var(--fs-ui); line-height: 1.9; }
 /* 「工作场景与角色」能力位行 */
-.cap-row {
+.settings-wrap .cap-row {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
   padding: var(--space-2) 0; border-bottom: 1px dashed var(--border);
 }
-.cap-row:last-of-type { border-bottom: none; }
-.ops-unlock { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.ops-unlock .l-input { max-width: 320px; flex: 1; min-width: 0; }
-.confirm-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
+.settings-wrap .cap-row:last-of-type { border-bottom: none; }
+.settings-wrap .ops-unlock { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-wrap .ops-unlock .l-input { max-width: 320px; flex: 1; min-width: 0; }
+.settings-wrap .confirm-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--text-2); }
 /* 依赖服务状态行（监督器快照） */
-.dep-row { padding: var(--space-2) 0; border-bottom: 1px dashed var(--border); }
-.dep-row:last-of-type { border-bottom: none; }
-.dep-row__main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
-.dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
-.dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
-.channel-ep-row {
+.settings-wrap .dep-row { padding: var(--space-2) 0; border-bottom: 1px dashed var(--border); }
+.settings-wrap .dep-row:last-of-type { border-bottom: none; }
+.settings-wrap .dep-row__main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.settings-wrap .dep-row__label { font-size: var(--fs-ui); font-weight: 600; }
+.settings-wrap .dep-alt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-wrap .dep-alt .l-input { max-width: 340px; flex: 1; min-width: 0; }
+.settings-wrap .channel-ep-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-.spin {
+.settings-wrap .spin {
   width: var(--space-3); height: var(--space-3); flex: none; display: inline-block;
   border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor; border-radius: 50%;
   animation: l-spin 0.7s linear infinite;
 }
+
 </style>

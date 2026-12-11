@@ -71,6 +71,25 @@ export function hasOpsUserChoice(): boolean {
   }
 }
 
+/** 非超管的 token 解锁是会话级的（sessionStorage）：换标签页/关窗即失效，
+ * 不把运营台留在设备级偏好里——caps.ops 是 localStorage，超管开过之后
+ * 同浏览器切普通账号会泄漏可见性；服务端只挡写不挡看，可见性得在前端钉住。 */
+const OPS_SESSION_KEY = 'langfixer.ops.session.v1'
+export function markOpsSessionUnlocked(): void {
+  try {
+    sessionStorage.setItem(OPS_SESSION_KEY, '1')
+  } catch {
+    /* 忽略 */
+  }
+}
+export function hasOpsSessionUnlocked(): boolean {
+  try {
+    return sessionStorage.getItem(OPS_SESSION_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 /** 顶层视图（App.vue 与能力门控共用） */
 export type AppView =
   | 'workspace'

@@ -17,6 +17,7 @@ pub mod docchunk;
 pub mod docjob;
 pub mod embedding;
 pub mod engine;
+pub mod fluency;
 pub mod knowledge_recall;
 pub mod l3;
 pub mod language;
@@ -58,6 +59,7 @@ pub use engine::{
     CascadeDetector, CompositeDetector, DetectOutcome, GecEngine, GecEngineKind, LayerReport,
     char_span_to_bytes, compose_detector, merge_errors, targeted_llm_review,
 };
+pub use fluency::{FluencyConfig, FluencyError, FluencyScorer, FluencyVerdict};
 pub use knowledge_recall::{
     KnowledgeRecall, RecallHit, fuzzy_similarity, knowledge_hit_to_error, split_sentences,
 };
