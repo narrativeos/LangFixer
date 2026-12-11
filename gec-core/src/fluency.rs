@@ -20,6 +20,14 @@
 //! - `GEC_FLUENCY_API_KEY`:Bearer 密钥(缺省回落 `LLM_API_KEY`;本地端点可不设)
 //! - `GEC_FLUENCY_TIMEOUT_SECS`:请求超时(缺省 60)
 //! - `GEC_FLUENCY_MARGIN`:定案边际,nat(缺省 1.0,试验校准值)
+//! - `GEC_FLUENCY_TABLE_PATH`:蒸馏标量表路径(LFTAB01;缺省 `$CARGO_MANIFEST_DIR/
+//!   ../tools/distill-fluency/table/fluency_edits_v1.bin`,随仓库分发;`none` 显式关表)
+//! - `GEC_FLUENCY_TABLE_ONLY`:1 = 查表独占——定案/剔错纯查分,灰区/落空仍走 ⑤ 复查路由,
+//!   定案带不再调 35B 网关(缺省 0 = 灰区先查表、表判不了再走网关)
+//!
+//! 蒸馏标量表(2026-12-12 接入,表管线见 `tools/distill-fluency/README.md`):
+//! 教师判断蒸馏成字级编辑上下文表([`TableScorer`]),表命中的定案带纯查分定案、
+//! 不再调 35B 网关;灰区 / 表判不了的仍走 ⑤ 复查路由(路由不拆)。
 
 use std::time::Duration;
 
@@ -36,6 +44,14 @@ pub fn enabled() -> bool {
     std::env::var("GEC_FLUENCY_ENABLED")
         .map(|v| v != "0" && v != "false")
         .unwrap_or(true)
+}
+
+/// 读 `GEC_FLUENCY_ENABLED` 显式关闭判定(值 == "0"/"false" 为关;未设/非法 = 开)。
+/// 表侧开关(`GEC_FLUENCY_TABLE_ONLY` 等)与网关侧共用此解析惯例。
+fn env_flag_off(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| v == "0" || v == "false")
+        .unwrap_or(false)
 }
 
 /// 读 `GEC_FLUENCY_MARGIN` 覆盖值(nat,须 > 0);未设 / 非法 → [`None`]
@@ -98,6 +114,36 @@ impl FluencyConfig {
         );
         Self { endpoint, model, api_key, timeout, margin: env_margin().unwrap_or(DEFAULT_MARGIN) }
     }
+}
+
+/// 表路径缺省:仓库内 `tools/distill-fluency/table/fluency_edits_v1.bin`
+/// (编译期取本 crate 目录,运行时以 `.../gec-core/..` 解析;`none` 显式关表)。
+pub fn default_table_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/distill-fluency/table/fluency_edits_v1.bin")
+}
+
+/// 蒸馏标量表路径:`GEC_FLUENCY_TABLE_PATH`(值 `none` = 显式关表;
+/// 未设 → [`default_table_path`])
+pub fn table_path() -> std::path::PathBuf {
+    match std::env::var("GEC_FLUENCY_TABLE_PATH") {
+        Ok(v) if v.trim() != "none" && !v.trim().is_empty() => std::path::PathBuf::from(v.trim()),
+        _ if std::env::var("GEC_FLUENCY_TABLE_PATH").is_ok() => std::path::PathBuf::new(),
+        _ => default_table_path(),
+    }
+}
+
+/// ⑤ 蒸馏标量表开关:`GEC_FLUENCY_TABLE_ENABLED=0/false` 显式关(惯例同
+/// `GEC_FLUENCY_ENABLED`);缺省**开**(表随仓库分发,读取失败自动退化网关)。
+pub fn table_enabled() -> bool {
+    !env_flag_off("GEC_FLUENCY_TABLE_ENABLED")
+}
+
+/// `GEC_FLUENCY_TABLE_ONLY=1/true` = 表独占定案带(灰区/落空走复查路由,
+/// 不再调打分网关);缺省 0 = 表只做增量定案,灰区照走网关定案/复查。
+pub fn table_only() -> bool {
+    std::env::var("GEC_FLUENCY_TABLE_ONLY")
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(false)
 }
 
 /// 打分失败(网络 / 协议 / 空 prompt)
@@ -275,6 +321,361 @@ impl FluencyScorer {
     }
 }
 
+/// 蒸馏标量表(编辑实例上下文,LFTAB01 二进制;格式与查表口径见
+/// `tools/distill-fluency/README.md` 与 `common.py`,口径零重造):
+/// - 键 = blake2b-8 过 `w\0左 w 字\0op\0原片段\0修正片段\0右 w 字`,
+///   w ∈ {3,2,1,0}(查表深→浅回退;w=0 是无上下文的「字对规则」层);
+///   偏移安全换算与 `common.span_char_bounds` 同口径(截断字节按字符丢弃);
+///   op 的 S→R 归一;
+/// - 值 = 教师 Δ 均值;句对 Δ̂ = Σ 编辑 Δ̂ᵢ;词组级替换全部落空时 difflib 式
+///   字级对齐后逐子编辑递归查表求和(同 `common.char_diffs` / `predict`);
+/// - 编辑全部落空 → 该编辑贡献 0(未知不定案)。
+pub mod table {
+    use blake2::{Blake2b, Digest};
+    use digest::typenum::U8;
+    use std::collections::HashMap;
+
+    /// 上下文窗口最大深度(与 `common.MAX_DEPTH` 对齐)
+    pub const MAX_DEPTH: usize = 3;
+
+    /// LFTAB01 二进制表:v1,magic 8B `"LFTAB01\0"` | u32 n_entries | u32 max_depth |
+    /// n × { u64 key(LE) | f32 mean_delta(LE) | u32 count(LE) } 按 key 升序。
+    /// 读侧只取 key → mean(count 供建表侧加权/淘汰,消费不参与)
+    #[derive(Debug, Clone)]
+    pub struct TableScorer {
+        entries: HashMap<u64, f32>,
+    }
+
+    impl TableScorer {
+        /// 读 LFTAB01 表;magic 不对 / 尾部未对齐(表损坏)→ [`None`]
+        pub fn load(path: &std::path::Path) -> Option<Self> {
+            let blob = std::fs::read(path).ok()?;
+            if blob.len() < 16 || &blob[..8] != b"LFTAB01\0" {
+                return None;
+            }
+            let n = u32::from_le_bytes(blob[8..12].try_into().ok()?) as usize;
+            let mut entries = HashMap::with_capacity(n.min(1 << 21));
+            let mut off = 16usize;
+            for _ in 0..n {
+                if off + 16 > blob.len() {
+                    return None;
+                }
+                let key = u64::from_le_bytes(blob[off..off + 8].try_into().unwrap());
+                let mean = f32::from_le_bytes(blob[off + 8..off + 12].try_into().unwrap());
+                entries.insert(key, mean);
+                off += 16; // + 4 字节 count(读侧不用)
+            }
+            if off != blob.len() {
+                return None; // 尾部未对齐 = 表损坏(与 common.read_table 同口径)
+            }
+            Some(Self { entries })
+        }
+
+        pub fn len(&self) -> usize {
+            self.entries.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.entries.is_empty()
+        }
+
+        /// 全局查表(建表侧/单测用)
+        pub fn lookup(&self, key: u64) -> Option<f32> {
+            self.entries.get(&key).copied()
+        }
+
+        /// 单编辑查表:`src` 原句(utf-8 字节)、`span` 句内字节偏移、
+        /// op 原始值("S" 归一为 "R")、`src_text`/`ref_text` 为片段文本。
+        /// 深度 3→0 回退;词组级替换全部落空 → 字级分解后逐子编辑递归查表
+        /// 求和(同 `common.predict`);全部落空 → [`None`](未知不定案)。
+        /// `span` 处片段对不上 `src_text` → [`None`]
+        pub fn predict_edit(
+            &self,
+            src: &[u8],
+            span: (usize, usize),
+            op_raw: &str,
+            src_text: &str,
+            ref_text: &str,
+        ) -> Option<f64> {
+            let a = span.0.min(src.len());
+            let b = span.1.clamp(a, src.len());
+            if std::str::from_utf8(&src[a..b]).ok() != Some(src_text) {
+                return None; // 偏移口径对不上(src 校验失败)
+            }
+            for key in edit_keys(src, a, b, op_raw, src_text, ref_text) {
+                if let Some(&mean) = self.entries.get(&key) {
+                    return Some(mean as f64);
+                }
+            }
+            // 词组级分解兜底:字级对齐退化为原编辑(不等长整体 / 单子同文)时
+            // 与直接命中同构,不重复查同一键(同 common.predict 条件)
+            let subs = char_diffs(src_text, ref_text);
+            let degenerate = subs.is_empty()
+                || (subs.len() == 1 && subs[0].src == src_text && subs[0].ref_txt == ref_text);
+            if degenerate {
+                return None;
+            }
+            // 子编辑在句内的字节 span:编辑起点字符偏移 + 子编辑字符偏移
+            let base = char_index(src, a);
+            let mut total = 0.0;
+            for s in subs {
+                let cs = base + s.src_pos;
+                let sb = byte_index(src, cs);
+                let eb = byte_index(src, cs + s.src.chars().count());
+                if let Some(d) = self.predict_edit(src, (sb, eb), "R", &s.src, &s.ref_txt) {
+                    total += d;
+                }
+            }
+            Some(total)
+        }
+    }
+
+    /// 编辑的 w=MAX_DEPTH..0 键(查表深→浅回退);canonical 以 \0 分隔
+    /// (同 `common.edit_keys`:blake2b digest_size=8,取 LE u64)
+    fn edit_keys<'a>(
+        src: &'a [u8],
+        a: usize,
+        b: usize,
+        op_raw: &'a str,
+        src_text: &'a str,
+        ref_text: &'a str,
+    ) -> impl Iterator<Item = u64> + 'a {
+        let op = if op_raw == "S" { "R" } else { op_raw }; // cscd 的 S 表替换 → R 统一口径
+        let ca = char_index(src, a);
+        let cb = char_index(src, b);
+        (0..=MAX_DEPTH).map(move |w| {
+            let left = byte_range(src, ca.saturating_sub(w), ca);
+            let right = byte_range(src, cb, cb + w);
+            let mut canonical = String::with_capacity(left.len() + right.len() + src_text.len() + ref_text.len() + 32);
+            canonical.push_str(&w.to_string());
+            canonical.push('\0');
+            canonical.push_str(&String::from_utf8_lossy(left));
+            canonical.push('\0');
+            canonical.push_str(op);
+            canonical.push('\0');
+            canonical.push_str(src_text);
+            canonical.push('\0');
+            canonical.push_str(ref_text);
+            canonical.push('\0');
+            canonical.push_str(&String::from_utf8_lossy(right));
+            let digest = Blake2b::<U8>::digest(canonical.as_bytes());
+            u64::from_le_bytes(digest[..8].try_into().expect("8 字节摘要"))
+        })
+    }
+
+    /// 字节偏移 → 字符下标(不越界;截断在码点中间时按 `common.span_char_bounds`
+    /// 的 utf-8 ignore 口径丢弃残字节)
+    fn char_index(data: &[u8], byte_pos: usize) -> usize {
+        let end = byte_pos.min(data.len());
+        let head = &data[..end];
+        // 完整字符数:统计非续字节(0b10xxxxxx 之外的字节)
+        head.iter().filter(|&&b| b & 0xC0 != 0x80).count()
+    }
+
+    /// 字符下标 → 字节偏移(下标 ≥ 字符数时取尾)
+    fn byte_index(data: &[u8], char_pos: usize) -> usize {
+        if char_pos == 0 {
+            return 0;
+        }
+        let mut n = 0usize;
+        for (i, &b) in data.iter().enumerate() {
+            if b & 0xC0 != 0x80 {
+                n += 1;
+                // n 是 1-based 计数;char_pos 0-based → 第 char_pos+1 个非续字节
+                if n == char_pos + 1 {
+                    return i;
+                }
+            }
+        }
+        data.len()
+    }
+
+    /// 字符下标区间 → 字节区间(右端截断安全)
+    fn byte_range(data: &[u8], c0: usize, c1: usize) -> &[u8] {
+        let s = byte_index(data, c0);
+        let e = byte_index(data, c1).max(s);
+        &data[s..e]
+    }
+
+    /// 字级编辑分解(对外封装;同 `common.char_diffs` 口径)。
+    /// 返回 (原片段文本, 修正片段文本, 在 src_text 内的字符偏移)
+    pub fn char_diffs_public(a: &str, b: &str) -> Vec<(String, String, usize)> {
+        char_diffs(a, b)
+            .into_iter()
+            .map(|s| (s.src, s.ref_txt, s.src_pos))
+            .collect()
+    }
+
+    /// 字级编辑分解项(子编辑在 `src_text` 内的**字符**偏移)
+    pub struct SubEdit {
+        pub src_pos: usize,
+        pub src: String,
+        pub ref_txt: String,
+    }
+
+    /// 词组级替换 → 字级编辑序列(difflib SequenceMatcher 的 Rust 等价实现;
+    /// 等长 1 字 replace 拆单字替换可命中字级表,其余保留整体编辑递归查表——
+    /// 同 `common.char_diffs` 的口径,autojunk 关闭)
+    fn char_diffs(a: &str, b: &str) -> Vec<SubEdit> {
+        if a == b {
+            return Vec::new();
+        }
+        let ac: Vec<char> = a.chars().collect();
+        let bc: Vec<char> = b.chars().collect();
+        let ops = sequence_opcodes(&ac, &bc);
+        let mut out = Vec::new();
+        let mut pos = 0usize; // ac 内字符下标
+        for (tag, i1, i2, j1, j2) in ops {
+            match tag {
+                Op::Equal => pos += i2 - i1,
+                Op::Replace if i2 - i1 == 1 && j2 - j1 == 1 => {
+                    out.push(SubEdit { src_pos: pos, src: String::from(ac[i1]), ref_txt: String::from(bc[j1]) });
+                    pos += 1;
+                }
+                Op::Delete => {
+                    out.push(SubEdit { src_pos: pos, src: ac[i1..i2].iter().collect(), ref_txt: String::new() });
+                    pos += i2 - i1;
+                }
+                Op::Insert => {
+                    out.push(SubEdit { src_pos: pos, src: String::new(), ref_txt: bc[j1..j2].iter().collect() });
+                }
+                // 不等长 replace / 其余:整体单子编辑(字级对齐不可靠)
+                _ => {
+                    out.push(SubEdit {
+                        src_pos: pos,
+                        src: ac[i1..i2].iter().collect(),
+                        ref_txt: bc[j1..j2].iter().collect(),
+                    });
+                    pos += i2 - i1;
+                }
+            }
+        }
+        out
+    }
+
+    /// difflib 对齐块类型(归类后的 opcode)
+    #[derive(Debug, PartialEq, Clone, Copy)]
+    enum Op {
+        Equal,
+        Replace,
+        Delete,
+        Insert,
+    }
+
+    fn sequence_opcodes(ac: &[char], bc: &[char]) -> Vec<(Op, usize, usize, usize, usize)> {
+        let blocks = matching_blocks(ac, bc);
+        // 归一:块间 gap 归类为 Replace / Delete / Insert / Equal
+        let mut ops = Vec::new();
+        let mut ai = 0usize;
+        let mut bj = 0usize;
+        for (i, j, n) in blocks.into_iter().chain(vec![(ac.len(), bc.len(), 0)]) {
+            let (di, dj) = (i - ai, j - bj);
+            if di > 0 && dj > 0 {
+                ops.push((Op::Replace, ai, i, bj, j));
+            } else if di > 0 {
+                ops.push((Op::Delete, ai, i, bj, bj));
+            } else if dj > 0 {
+                ops.push((Op::Insert, ai, ai, bj, j));
+            }
+            if n > 0 {
+                ops.push((Op::Equal, i, i + n, j, j + n));
+            }
+            ai = i + n;
+            bj = j + n;
+        }
+        ops
+    }
+
+    /// 字符下标 → 字节偏移(下标 ≥ 字符数时取尾)
+    pub fn byte_index_pub(data: &[u8], char_pos: usize) -> usize {
+        byte_index(data, char_pos)
+    }
+
+    /// 字节偏移 → 字符下标(对外封装)
+    pub fn char_index_pub(data: &[u8], byte_pos: usize) -> usize {
+        char_index(data, byte_pos)
+    }
+
+    /// difflib `get_matching_blocks`:递归找最长匹配块(首块优先),
+    /// 末尾合成哨兵块 (len_a, len_b, 0)。`find_longest_match` 的
+    /// 平局规则:j2 固定时按 i 递增取先;同长取先见者(与 Python 的
+    /// 遍历序一致——Python 是 a 索引外层循环)
+    fn matching_blocks(ac: &[char], bc: &[char]) -> Vec<(usize, usize, usize)> {
+        // b2j 索引(与 difflib 相同,autojunk 关闭时不过滤)
+        let mut b2j: HashMap<char, Vec<usize>> = HashMap::new();
+        for (j, &c) in bc.iter().enumerate() {
+            b2j.entry(c).or_default().push(j);
+        }
+        let mut out = Vec::new();
+        let mut queue: Vec<(usize, usize, usize, usize)> =
+            vec![(0, ac.len(), 0, bc.len())];
+        while let Some((alo, ahi, blo, bhi)) = queue.pop() {
+            if alo >= ahi || blo >= bhi {
+                continue;
+            }
+            // 递归式展开(Python 队列序:先左后右;栈式展开先右后左 →
+            // 后段先处理,与 Python 的遍历序等价——最终排序一致)
+            let Some((i, j, k)) = find_longest_match(ac, bc, alo, ahi, blo, bhi, &b2j) else {
+                continue;
+            };
+            if k > 0 {
+                out.push((i, j, k));
+            }
+            if alo < i && blo < j {
+                queue.push((alo, i, blo, j));
+            }
+            if i + k < ahi && j + k < bhi {
+                queue.push((i + k, ahi, j + k, bhi));
+            }
+        }
+        out.sort();
+        out.push((ac.len(), bc.len(), 0));
+        out
+    }
+
+    fn find_longest_match(
+        ac: &[char],
+        _bc: &[char],
+        alo: usize,
+        ahi: usize,
+        blo: usize,
+        bhi: usize,
+        b2j: &HashMap<char, Vec<usize>>,
+    ) -> Option<(usize, usize, usize)> {
+        let mut besti = alo;
+        let mut bestj = blo;
+        let mut bestsize = 0usize;
+        // 注意:b2j 列的是 b 的**全局**下标;窗口内相对位置必须自行
+        // 钳到 [blo, bhi),否则 j - blo 在无交集时下溢(difflib 的
+        // j2len 窗口口径)
+        let mut j2len: Vec<usize> = vec![0; bhi.saturating_sub(blo + 1)];
+        for (i, &ci) in ac[alo..ahi].iter().enumerate() {
+            let i = alo + i;
+            let mut newj2len = vec![0usize; j2len.len()];
+            if let Some(js) = b2j.get(&ci) {
+                for &j in js {
+                    if (blo..bhi).contains(&j) {
+                        let rel = j - blo;
+                        let k = if rel > 0 { j2len[rel - 1] } else { 0 } + 1;
+                        if rel < newj2len.len() {
+                            newj2len[rel] = k;
+                        }
+                        if k > bestsize {
+                            // 防御:k 是 ac[i]/bc[j] 起的最长匹配长度,
+                            // 理论 k ≤ min(ahi-i, bhi-j);下溢即口径 bug
+                            besti = i.saturating_sub(k - 1);
+                            bestj = j.saturating_sub(k - 1);
+                            bestsize = k;
+                        }
+                    }
+                }
+            }
+            j2len = newj2len;
+        }
+        (bestsize > 0).then_some((besti, bestj, bestsize))
+    }
+}
+
 /// 复核报告(阶段事件 / 日志用)
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct FluencyReviewReport {
@@ -290,9 +691,19 @@ pub struct FluencyReviewReport {
     pub gray: usize,
     /// 多候选按 fluency 重排的错误数(fluency 独占排序位)
     pub ranked: usize,
+    /// 蒸馏表纯查分定案数(表命中且 |Δ̂| ≥ margin,不再调 35B 网关)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub table_settled: usize,
+    /// 表判不了(编辑全部落空)数 → 回落网关 / 复查路由
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub table_missed: usize,
     /// 灰区错误的原文 span(字节偏移;送定向 LLM 复查前由调用方合并去重)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gray_spans: Vec<[usize; 2]>,
+}
+
+fn is_zero(v: &usize) -> bool {
+    *v == 0
 }
 
 /// ⑤ 流畅性复核 + 排序(生产默认通道;A/B 定案见 `tools/rerank-vs-fluency/RESULTS.md`):
@@ -312,8 +723,25 @@ pub async fn review_errors(
     text: &str,
     errors: &mut Vec<shared_model::Error>,
 ) -> FluencyReviewReport {
+    review_errors_with_table(scorer, text, errors, None).await
+}
+
+/// 同 [`review_errors`],另可挂蒸馏标量表([`table::TableScorer`],2026-12-12 接入):
+///
+/// - 表命中且 |Δ̂| ≥ margin 的定案带纯查分定案/剔错,不再调 35B 网关;
+/// - 表判不了(编辑全落空)/ 灰区 → 照常走网关打分与 ⑤ 复查路由(路由不拆);
+/// - 挂表时多候选重排也以 Δ̂ 为准(表判得了的候选不再送网关)。
+///
+/// `GEC_FLUENCY_TABLE_ONLY=1` 时表命中带不再回网关定案,灰区/落空送复查路由。
+pub async fn review_errors_with_table(
+    scorer: &FluencyScorer,
+    text: &str,
+    errors: &mut Vec<shared_model::Error>,
+    tbl: Option<&table::TableScorer>,
+) -> FluencyReviewReport {
     use std::collections::HashMap;
     let mut report = FluencyReviewReport::default();
+    let table_only = tbl.is_some() && crate::fluency::table_only();
     let sentences = crate::knowledge_recall::split_sentences(text);
     // 句表:包含 span 起点的句(字节偏移语义一致)
     let containing = |start: usize| {
@@ -345,6 +773,9 @@ pub async fn review_errors(
             None => Some((err.original.clone(), candidate.to_string())),
         }
     };
+    // 表侧句坐标表(与 sentence_pair 同一 containing 口径;查表键的上下文
+    // 取自原句字节,同建表侧金集的句内偏移)
+    let sentence_table = sentences.clone();
     let margin = scorer.config.margin;
     let mut cache: HashMap<(String, String), f64> = HashMap::new();
     let mut drop_mask = vec![false; errors.len()];
@@ -352,10 +783,11 @@ pub async fn review_errors(
         // 候选表 = correction(即 suggestions[0])+ suggestions 去重、剔与原文全等
         // (持有 String 所有权:后续重排会变更 err,引用会被借折)
         let mut cands: Vec<String> = Vec::new();
-        if let Some(c) = err.correction.as_deref() {
-            if c != err.original && !cands.iter().any(|t| t == c) {
-                cands.push(c.to_string());
-            }
+        if let Some(c) = err.correction.as_deref()
+            && c != err.original
+            && !cands.iter().any(|t| t == c)
+        {
+            cands.push(c.to_string());
         }
         for s in &err.suggestions {
             let t = s.text.as_str();
@@ -366,9 +798,34 @@ pub async fn review_errors(
         if cands.is_empty() {
             continue;
         }
-        // 逐候选打分(去重缓存);全部失败 → 保留不推翻
+        // ① 表侧查分(2026-12-12 蒸馏表接入):逐候选把 span 替换为候选后逐
+        // 编辑查表(深度 3→0 回退,口径 = common.predict);编辑全落空 → 该候选
+        // 表判不了(None)——逐编辑查分与句对 Δ̂ 同构(编辑间交互忽略,
+        // 与建表假设一致;验证数字见 tools/distill-fluency/REPORT.md)。
+        // 表命中的定案带/剔错带纯查分定案(不再调 35B 网关);
+        // 表判得了但未定案(灰区)/ 表判不了的 → 回落网关打分(路由不拆)。
+        // 多候选混合:表判得了的候选免网关,落空的照走网关,两侧合并取最优
+        let mut table_delta: Vec<(usize, f64)> = Vec::with_capacity(cands.len());
+        if let Some(t) = tbl {
+            for (ci, c) in cands.iter().enumerate() {
+                match table_edit_delta(t, err, &sentence_table, c) {
+                    Some(d) => {
+                        table_delta.push((ci, d));
+                    }
+                    None => {
+                        report.table_missed += 1;
+                    }
+                }
+            }
+        }
+        // ② 网关侧打分(无表 / 表判不了 / 灰区):去重缓存;全部失败 → 保留不推翻。
+        // table_only 形态:表判得了的候选不再调网关(灰区/落空才走);
+        // 缺省形态:表判得了但未定案(灰区)的候选照旧网关定案/复查
         let mut scored: Vec<(usize, f64)> = Vec::with_capacity(cands.len()); // (候选下标, Δ)
         for (ci, c) in cands.iter().enumerate() {
+            if table_only && table_delta.iter().any(|(c2, _)| c2 == &ci) {
+                continue;
+            }
             let Some((orig, fixed)) = sentence_pair(err, c) else { continue };
             let key = (orig.clone(), fixed.clone());
             let delta = match cache.get(&key) {
@@ -381,6 +838,11 @@ pub async fn review_errors(
             cache.insert(key, delta);
             scored.push((ci, delta));
         }
+        // ③ 表判 + 网关判合并(混合形态:表未命中的候选走网关;缺省形态下
+        // 表判得了的灰区候选也在 scored 里):排序/定案/剔错在合并表上取最优
+        let mut merged: Vec<(usize, f64)> = table_delta.clone();
+        merged.extend(scored.iter().copied());
+        scored = merged;
         if scored.is_empty() {
             continue;
         }
@@ -404,6 +866,8 @@ pub async fn review_errors(
             .iter()
             .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .expect("non-empty");
+        // 定案带归因:Δ̂ 来自表 → 纯查分定案计数(不再调网关);来自网关 → settled
+        let from_table = table_delta.iter().any(|(ci, d)| *ci == bi && (*d - bd).abs() < 1e-9);
         if bd <= -margin {
             drop_mask[i] = true;
             report.dropped += 1;
@@ -416,7 +880,11 @@ pub async fn review_errors(
                 "⑤ 流畅性复核:原文更顺,剔错(候选存疑)"
             );
         } else if bd >= margin {
-            report.settled += 1;
+            if from_table {
+                report.table_settled += 1;
+            } else {
+                report.settled += 1;
+            }
         } else {
             // 灰区 → ⑤ 复查路由(调用方在 ③ LLM 未跑时送定向复查)
             report.gray += 1;
@@ -433,6 +901,67 @@ pub async fn review_errors(
         *errors = kept;
     }
     report
+}
+
+/// 单错误单候选的表侧查分:span 吸附到所在句的字符边界(与 `sentence_pair`
+/// 同一口径),把 `[rel, rel_end)` 的原文片段替换为候选 → 字级 difflib 分解
+/// 拆子编辑 → 每子编辑在**原句字节**上查表(深度 3→0 回退;键上下文取原句
+/// 字节,同建表侧 collect 的句内偏移)。全部编辑落空 → None(表判不了);
+/// 部分落空时落空编辑贡献 0(同 `common.predict` 的句对求和口径)。
+/// 不在任何句内的 span 退化为原文短文本对(同 `sentence_pair` 的退化形态)。
+fn table_edit_delta(
+    t: &table::TableScorer,
+    err: &shared_model::Error,
+    sentences: &[(String, usize, usize)],
+    candidate: &str,
+) -> Option<f64> {
+    // 定位打分句:span 起点所在句;吸附后同点 → 无法句级定位,退化短文本对
+    let (src_bytes, rel, rel_end): (&[u8], usize, usize) = match sentences
+        .iter()
+        .find(|(_, s, e)| *s <= err.span[0] && err.span[0] < *e)
+    {
+        Some((sentence, s0, _)) => {
+            let snap_floor = |i: usize| {
+                let mut i = i.min(sentence.len());
+                while i > 0 && !sentence.is_char_boundary(i) {
+                    i -= 1;
+                }
+                i
+            };
+            let rel = snap_floor(err.span[0].saturating_sub(*s0));
+            let rel_end = snap_floor((err.span[1].saturating_sub(*s0)).min(sentence.len()));
+            if rel_end <= rel {
+                (err.original.as_bytes(), 0, 0)
+            } else {
+                // 句内相对字符偏移(表键上下文以句首为原点;与建表侧一致)
+                (sentence.as_bytes(), rel, rel_end)
+            }
+        }
+        None => (err.original.as_bytes(), 0, 0),
+    };
+    // rel/rel_end 是句内**字节**偏移(同 sentence_pair 的切片口径);
+    // 子编辑的 char 偏移以 src_text 起点为原点 → 先换算成句内字符下标
+    let src_text = std::str::from_utf8(&src_bytes[rel..rel_end]).ok()?;
+    // 字级分解(orig 片段 → candidate):拆子编辑逐个查表
+    let subs = table::char_diffs_public(src_text, candidate);
+    if subs.is_empty() {
+        return Some(0.0); // 候选与原文片段全等(理论不可达,防御)
+    }
+    let base_char = table::char_index_pub(src_bytes, rel);
+    let mut total = 0.0;
+    let mut hit_any = false;
+    for (s_src, s_ref, cs) in subs {
+        let sb = table::byte_index_pub(src_bytes, base_char + cs);
+        let eb = table::byte_index_pub(src_bytes, base_char + cs + s_src.chars().count());
+        // 子编辑一律替换口径(S/R 归一后同键);insert 的 ref 走插入键、
+        // delete 的 ref 为空串——edit_keys 的 op 参数原样进键
+        let op = if s_src.is_empty() { "I" } else { "R" };
+        if let Some(d) = t.predict_edit(src_bytes, (sb, eb), op, &s_src, &s_ref) {
+            total += d;
+            hit_any = true;
+        }
+    }
+    if hit_any { Some(total) } else { None }
 }
 
 #[cfg(test)]
@@ -703,6 +1232,157 @@ mod tests {
         assert!((c.margin - 1.0).abs() < 1e-9);
         unsafe { std::env::remove_var("LLM_BASE_URL") };
     }
+
+    // ---------- 蒸馏标量表(TableScorer) ----------
+
+    /// 临时 LFTAB01 表:手工键值对写入临时文件
+    fn temp_table(entries: &[(u64, f32)]) -> table::TableScorer {
+        let dir = std::env::temp_dir().join(format!("gec-fluency-table-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 同进程内并发单测共享 process id:再加条目数 + 原子计数器防重名
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!("t{}-{}-{}.bin", std::process::id(), entries.len(), n));
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"LFTAB01\0");
+        buf.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        let mut ordered: Vec<(u64, f32)> = entries.to_vec();
+        ordered.sort_by_key(|k| k.0);
+        for (key, mean) in ordered {
+            buf.extend_from_slice(&key.to_le_bytes());
+            buf.extend_from_slice(&mean.to_le_bytes());
+            buf.extend_from_slice(&1u32.to_le_bytes()); // count 占位
+        }
+        std::fs::write(&path, &buf).unwrap();
+        let t = table::TableScorer::load(&path).expect("应能读回");
+        assert_eq!(t.len(), entries.len());
+        t
+    }
+
+    /// 与建表侧同口径的键(blake2b-8,w=0 无上下文层)
+    fn key_w0(op: &str, src: &str, r: &str) -> u64 {
+        use blake2::{Blake2b, Digest};
+        use digest::typenum::U8;
+        let canonical = format!("0\0\0{op}\0{src}\0{r}\0");
+        let d = Blake2b::<U8>::digest(canonical.as_bytes());
+        u64::from_le_bytes(d[..8].try_into().unwrap())
+    }
+
+    #[test]
+    fn table_load_rejects_corrupt() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("gec-fluency-corrupt.bin");
+        std::fs::write(&path, b"LFTAB02\0\0\0\0\0\0").unwrap();
+        assert!(table::TableScorer::load(&path).is_none(), "magic 不对应拒");
+        // 尾部未对齐(多 1 字节)→ 损坏
+        let mut buf = b"LFTAB01\0".to_vec();
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 13]);
+        buf.push(0xFF);
+        let p2 = dir.join("gec-fluency-trailing.bin");
+        std::fs::write(&p2, &buf).unwrap();
+        assert!(table::TableScorer::load(&p2).is_none(), "尾部未对齐应拒");
+    }
+
+    #[test]
+    fn table_predict_depth_fallback_and_miss() {
+        // w=0 字对规则层命中;未知编辑 → None
+        let k = key_w0("R", "剑", "检");
+        let t = temp_table(&[(k, 1.75)]);
+        // w0 键在表内;预测路径:predict_edit 先查 w=3..0 四级,
+        // w=0 命中 → Some(1.75)
+        let src = "完善检剑检测体系。".as_bytes();
+        // 「剑」在字符 3 → 字节 [9,12);剑→检 命中 w=0 键
+        assert_eq!(std::str::from_utf8(&src[9..12]).ok(), Some("剑"));
+        // 深键(带上下文)与 w0 键都不在表 → 全落空(表只有 w0 剑→检 一条时
+        // 深键 w=3 先查也落空,回退到 w0 命中)
+
+        let d = t.predict_edit(src, (9, 12), "R", "剑", "检").unwrap();
+        assert!((d - 1.75).abs() < 1e-6);
+        // 「检剑」字符 [2,4) 字节 [6,12):替换词组 → 字级分解 剑→检 命中
+        // (未知词的分解子编辑若也落空则贡献 0,此处至少命中一条)
+        let d2 = t.predict_edit(src, (6, 12), "R", "检剑", "检测");
+        assert!(d2.is_some(), "词组分解应至少命中 剑→检 一条");
+        // 完全落空且分解后子编辑仍落空 → None(未知不定案):
+        // 「剑」→「铟」不在表内,分解后单子编辑整体落空 → 词组分解不可行
+        assert!(t.predict_edit(src, (9, 12), "R", "剑", "铟").is_none());
+    }
+
+    #[test]
+    fn table_predict_word_level_decomposition() {
+        // 词组级「过分的喜欢→过分地喜欢」:字级 difflib 拆单字替换后查字级表
+        // (同 common.char_diffs 口径:的/地/得 类语法修正)
+        let k = key_w0("R", "的", "地");
+        let t = temp_table(&[(k, 2.0)]);
+        let src = "他有过分的喜欢。".as_bytes();
+        // 「过分的喜欢」字符 [2,7) 字节 [6,21);分解出 的→地 单字替换命中
+        let d = t.predict_edit(src, (6, 21), "R", "过分的喜欢", "过分地喜欢").unwrap();
+        assert!((d - 2.0).abs() < 1e-6, "词组分解应命中字级表,实得 {d}");
+    }
+
+    #[tokio::test]
+    async fn review_with_table_settles_without_gateway() {
+        // 表命中的定案带纯查分定案,不调网关(网关端点故意指向不存在的端口:
+        // 若被调用会打分失败,断言 scored==0 即证明未调)
+        let scorer = FluencyScorer::new(FluencyConfig {
+            endpoint: "http://127.0.0.1:1/v1".into(),
+            model: "mock".into(),
+            api_key: String::new(),
+            timeout: Duration::from_secs(2),
+            margin: 1.0,
+        });
+        let k = key_w0("R", "剑", "测");
+        let t = temp_table(&[(k, 1.5)]);
+        let text = "完善检剑检测体系。";
+        // 错误:检剑→检测(span 句内字节 [6,12));拆 剑→检 命中 +1.5 定案
+        let mut errors = vec![shared_model::Error::new(
+            "zh",
+            "spelling",
+            0.9,
+            [6, 12],
+            "检剑",
+            Some("检测".into()),
+            "剑→测",
+        )];
+        let report = review_errors_with_table(&scorer, text, &mut errors, Some(&t)).await;
+        assert_eq!(report.table_settled, 1, "表命中定案带应纯查分定案");
+        assert_eq!(report.scored, 0, "定案带不应调网关");
+        assert_eq!(report.gray, 0);
+        assert_eq!(errors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn review_with_table_miss_falls_back_to_gateway() {
+        // 表判不了(未知编辑)→ 回落网关打分(路由不拆):网关每 token logprob
+        // 已知 → 应正常走网关定案/灰区
+        let endpoint = mock_scorer(
+            -1.0,
+            std::sync::Arc::new(Mutex::new(Vec::new())),
+            std::sync::Arc::new(Mutex::new(Vec::new())),
+        )
+        .await;
+        let scorer = FluencyScorer::new(scorer_config(endpoint));
+        // 空表:所有编辑都落空
+        let t = temp_table(&[]);
+        assert!(t.is_empty());
+        let text = "abcdef ghij.";
+        let mut errors = vec![shared_model::Error::new(
+            "zh",
+            "spelling",
+            0.9,
+            [0, 2],
+            "ab",
+            Some("cd".into()),
+            "替换修正",
+        )];
+        let report = review_errors_with_table(&scorer, text, &mut errors, Some(&t)).await;
+        assert!(report.table_missed >= 1, "表判不了应记表落空");
+        assert!(report.scored >= 1, "落空应回落网关打分");
+        // 等长替换 → 网关 Δ=0 → 灰区(路由不拆)
+        assert_eq!(report.gray, 1);
+    }
 }
 #[cfg(test)]
 mod live_tests {
@@ -788,3 +1468,5 @@ mod live_tests {
         );
     }
 }
+
+
