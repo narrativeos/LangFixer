@@ -356,7 +356,11 @@ impl LlmGecEngine {
             model: self.config.model.clone(),
             api_key: self.config.api_key.clone(),
             timeout: std::time::Duration::from_secs(self.config.timeout_secs.clamp(30, 60)),
-            margin: if margin > 0.0 { margin } else { crate::fluency::DEFAULT_MARGIN },
+            margin: if margin > 0.0 {
+                margin
+            } else {
+                crate::fluency::DEFAULT_MARGIN
+            },
         })
     }
 }

@@ -938,7 +938,8 @@ impl GecEngine for CascadeDetector {
         // ⑤ 灰区复查同样可能路由 LLM——跳过的只是 LLM 引擎的全文复核，灰区
         // 路由照走（此前仅 level 1 预声明，level 2/3 跳 ③ 时灰区静默丢失）。
         // 预声明覆盖「L3 已挂且非 force 且 ③ 可能不跑」的全部形态
-        let fluency_gray_route_possible = fluency_gate && !force_llm && level >= 2 && self.l3.is_some();
+        let fluency_gray_route_possible =
+            fluency_gate && !force_llm && level >= 2 && self.l3.is_some();
         // 阶段事件：开局声明本次参与的阶段计划（与 timings 各字段的挂载条件一致；
         // LLM 只要门控存在就入计划，实际未触发时在尾部补记 skipped）
         if let Some(sink) = &progress {
@@ -1462,13 +1463,22 @@ impl GecEngine for CascadeDetector {
                     // 文档口径:缺省回落主 LLM 端点):显式设置时覆盖引擎(设置面)基线
                     .with_env_overrides();
                 let t = std::time::Instant::now();
-                let report = crate::fluency::review_errors_with_table(&scorer, text, &mut errors, fluency_table.as_ref()).await;
+                let report = crate::fluency::review_errors_with_table(
+                    &scorer,
+                    text,
+                    &mut errors,
+                    fluency_table.as_ref(),
+                )
+                .await;
                 let ms = Some(t.elapsed().as_millis() as u64);
                 fluency_settled = true;
                 if let Some(sink) = &progress {
                     sink(crate::progress::StageEvent::Stage {
                         stage: shared_model::sources::FLUENCY,
-                        status: if report.failed > 0 && report.scored == 0 && fluency_table.is_none() {
+                        status: if report.failed > 0
+                            && report.scored == 0
+                            && fluency_table.is_none()
+                        {
                             "unavailable"
                         } else {
                             "ran"
@@ -1514,11 +1524,7 @@ impl GecEngine for CascadeDetector {
                                     ms: llm_ms,
                                 });
                             }
-                            layers.push(LayerReport::new(
-                                sources::LLM,
-                                "ran",
-                                extra.len(),
-                            ));
+                            layers.push(LayerReport::new(sources::LLM, "ran", extra.len()));
                             let n_extra = extra.len();
                             merge_errors(&mut errors, extra);
                             tracing::debug!(
@@ -1544,7 +1550,10 @@ impl GecEngine for CascadeDetector {
                 }
             }
         }
-        if fluency_gate && !fluency_settled && let Some(sink) = &progress {
+        if fluency_gate
+            && !fluency_settled
+            && let Some(sink) = &progress
+        {
             sink(crate::progress::StageEvent::Stage {
                 stage: shared_model::sources::FLUENCY,
                 status: "skipped",
@@ -3425,11 +3434,18 @@ mod tests {
                 .iter()
                 .any(|l| l.layer == "llm" && l.status == "ran"),
             "高置信跳 ③ 后灰区复查路由必须照走(llm 层应有 ran): {:?}",
-            outcome.layers.iter().map(|l| (l.layer.as_str(), l.status.as_str())).collect::<Vec<_>>()
+            outcome
+                .layers
+                .iter()
+                .map(|l| (l.layer.as_str(), l.status.as_str()))
+                .collect::<Vec<_>>()
         );
         // 定向复查检出(来源标记 报复→抱负 由 marker 服务保证只送灰区摘录)
         assert!(
-            outcome.errors.iter().any(|e| e.original == "报复" && e.correction.as_deref() == Some("抱负")),
+            outcome
+                .errors
+                .iter()
+                .any(|e| e.original == "报复" && e.correction.as_deref() == Some("抱负")),
             "⑤ 复查路由的定向检出应合并: {:?}",
             outcome.errors
         );

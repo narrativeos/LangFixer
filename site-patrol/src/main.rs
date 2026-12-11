@@ -131,7 +131,7 @@ fn fetch(url: &str, ua: Option<&str>) -> Option<(u16, Vec<u8>, String)> {
     let uidx = rest.rfind("\n__URL_")?;
     let code: u16 = rest[..uidx].trim().parse().ok()?;
     let final_url = rest[uidx + 7..].trim().to_string();
-    let body = stdout[..idx].as_bytes().to_vec();
+    let body = stdout.as_bytes()[..idx].to_vec();
     Some((code, body, final_url))
 }
 
@@ -165,16 +165,16 @@ fn decode_body(bytes: &[u8]) -> Option<String> {
     }
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_lowercase();
     let re = Regex::new(r#"charset\s*=\s*["']?([a-z0-9_\-]+)"#).unwrap();
-    if let Some(c) = re.captures(&head) {
-        if let Some(enc) = encoding_rs::Encoding::for_label(c[1].as_bytes()) {
-            // 未知声明对中文站也比 windows-1252 更可能是 GBK 系
-            let enc = if enc == encoding_rs::WINDOWS_1252 {
-                encoding_rs::GB18030
-            } else {
-                enc
-            };
-            return Some(enc.decode(bytes).0.into_owned());
-        }
+    if let Some(c) = re.captures(&head)
+        && let Some(enc) = encoding_rs::Encoding::for_label(c[1].as_bytes())
+    {
+        // 未知声明对中文站也比 windows-1252 更可能是 GBK 系
+        let enc = if enc == encoding_rs::WINDOWS_1252 {
+            encoding_rs::GB18030
+        } else {
+            enc
+        };
+        return Some(enc.decode(bytes).0.into_owned());
     }
     Some(encoding_rs::GB18030.decode(bytes).0.into_owned())
 }
@@ -306,8 +306,12 @@ fn mode_switch_round(prev_mode: &str, mode_now: &str) -> bool {
 
 fn url_host(u: &str) -> Option<&str> {
     let rest = u.split_once("://")?.1;
-    Some(rest.split(['/', '?', '#']).next()?.split('@').next_back()?)
+    rest.split(['/', '?', '#']).next()?.split('@').next_back()
 }
+/// 列表页/种子页抽链接：href 正则编译一次，全局复用（clippy: regex-creation-in-loops）
+static HREF_RE: std::sync::LazyLock<Regex> =
+    std::sync::LazyLock::new(|| Regex::new(r##"(?i)href=["']([^"']+)["']"##).unwrap());
+
 /// host 就是本站或本站子域；防 evil-a.cn / a.cn.evil.com 前缀后缀花招
 fn host_in_site(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{domain}"))
@@ -718,10 +722,7 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
                     let _ = code;
                     std::thread::sleep(FETCH_INTERVAL);
                     let mut new_here = 0usize;
-                    for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##)
-                        .unwrap()
-                        .captures_iter(&html)
-                    {
+                    for cap in HREF_RE.captures_iter(&html) {
                         let Some(abs) = absolutize(&list_url, &cap[1]) else {
                             continue;
                         };
@@ -802,10 +803,7 @@ fn enumerate_pages(site: &Site, ua: Option<&str>, quiet: bool) -> (Vec<String>, 
                     urls.push(seed.clone());
                     new_here += 1;
                 }
-                for cap in Regex::new(r##"(?i)href=["']([^"']+)["']"##)
-                    .unwrap()
-                    .captures_iter(&html)
-                {
+                for cap in HREF_RE.captures_iter(&html) {
                     let Some(abs) = absolutize(seed, &cap[1]) else {
                         continue;
                     };
@@ -896,10 +894,10 @@ fn run(
         ));
     }
     for site in &sites {
-        if let Some(d) = only_domain {
-            if site.domain != d {
-                continue;
-            }
+        if let Some(d) = only_domain
+            && site.domain != d
+        {
+            continue;
         }
         if !site.authorized && !allow_unauthorized {
             report.push_str(&format!("## {} —— 跳过：未授权，不巡检\n\n", site.domain));
@@ -1263,7 +1261,7 @@ fn report(only_domain: Option<&str>) {
         |_| vec![],
         |rd| {
             rd.filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().map_or(false, |x| x == "md"))
+                .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
                 .map(|e| e.path())
                 .collect()
         },
@@ -1647,12 +1645,12 @@ fn probe(args: &HashMap<String, String>) {
             };
             *offsite.entry(h[1].to_string()).or_default() += 1;
         }
-        if let Some((host, n)) = offsite.into_iter().max_by_key(|(_h, n)| *n) {
-            if n >= 5 {
-                notes.push(format!(
-                    "首页的 {n} 条正文形链接指向站外域名 {host}：本站正文疑托管于 {host}，建议改登记 {host} 并在「高级」补正文正则"
-                ));
-            }
+        if let Some((host, n)) = offsite.into_iter().max_by_key(|(_h, n)| *n)
+            && n >= 5
+        {
+            notes.push(format!(
+                "首页的 {n} 条正文形链接指向站外域名 {host}：本站正文疑托管于 {host}，建议改登记 {host} 并在「高级」补正文正则"
+            ));
         }
     }
     println!(
@@ -1681,8 +1679,8 @@ fn parse_args(argv: &[String]) -> (String, HashMap<String, String>, BTreeSet<Str
     let mut i = 0;
     while i < argv.len() {
         let a = &argv[i];
-        if a.starts_with("--") {
-            let key = a[2..].to_string();
+        if let Some(k) = a.strip_prefix("--") {
+            let key = k.to_string();
             if i + 1 < argv.len() && !argv[i + 1].starts_with("--") {
                 args.insert(key, argv[i + 1].clone());
                 i += 2;
@@ -1901,7 +1899,7 @@ mod tests {
         assert!(host_in_site("a.cn", "a.cn"));
         assert!(!host_in_site("evil-a.cn", "a.cn"));
         assert!(!host_in_site("a.cn.evil.com", "a.cn"));
-        assert_eq!(url_host("http://d.x.cn/a?b=1#c").as_deref(), Some("d.x.cn"));
+        assert_eq!(url_host("http://d.x.cn/a?b=1#c"), Some("d.x.cn"));
     }
 
     #[test]
