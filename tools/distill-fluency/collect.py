@@ -21,7 +21,9 @@ logP(把第 i 个编辑退回错误的句子)——「修正语境里修好这�
 数据源(全部带 span 的金集;评估侧 CSCDNS 1500 / gray380 零重叠):
   cscdns(除 1500 评估对,按 src 排除)、cscd、mucgec、midu、
   nacgec、sig13、sig14、nlpcc23、cecblind(首版扩容轮 2026-12-12 加入,
-  补同音/形近混淆对覆盖——首版 4 源对评估侧 44% 编辑落空)。
+  补同音/形近混淆对覆盖——首版 4 源对评估侧 44% 编辑落空)、
+  proddetect、govcn(2026-12-12 扩容轮·遗留 42 ③:生产检测库真实采纳修订 +
+  公文池已知位置注入,expand_gold.py 生成,与 9 金集同构同法标注;文件缺失则跳过)。
 
 用法:
   python3 tools/distill-fluency/collect.py [--workers 4] [--limit 0]
@@ -54,6 +56,10 @@ SOURCES = {
     "sig14": ("datasets/sig14_gold.json", False),
     "nlpcc23": ("datasets/nlpcc23_gold.json", False),
     "cecblind": ("datasets/cecblind_gold.json", False),
+    # 扩容轮 2026-12-12(遗留 42 ③):生产检测库 + 公文池(expand_gold.py 生成;
+    # 文件未生成时跳过,不影响 9 源复跑)
+    "proddetect": ("tools/distill-fluency/data/gold_proddetect.json", False),
+    "govcn": ("tools/distill-fluency/data/gold_govcn.json", False),
 }
 
 
@@ -89,7 +95,11 @@ def main():
     jobs = []
     for source in args.sources.split(","):
         path, excl = SOURCES[source]
-        rows = json.loads((REPO / path).read_text())
+        gold_path = REPO / path
+        if not gold_path.exists():
+            print(f"[skip] {source}:{path} 未生成(expand_gold.py),跳过")
+            continue
+        rows = json.loads(gold_path.read_text())
         if args.limit:
             rows = rows[: args.limit]
         for i, row in enumerate(rows):
