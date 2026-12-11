@@ -80,7 +80,7 @@ def stats(pairs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--table", default=str(HERE / "table" / "fluency_edits_v1.bin"))
+    ap.add_argument("--table", default=str(HERE / "table" / "fluency_edits_v2.bin"))
     ap.add_argument("--gray380", default=GRAY380_DEFAULT)
     ap.add_argument("--ab-results", default=str(REPO / "tools/rerank-vs-fluency/results/ab_results.json"))
     ap.add_argument("--min-abs-decide", type=float, default=MARGIN)

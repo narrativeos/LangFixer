@@ -9,8 +9,10 @@
 深度 0 均值**(无上下文「字对规则」层的跨语境均值,方向先验所在):
     mean' = (c·mean + K·m₀) / (c + K)     K = --shrink-prior-k
 每编辑实例的 4 层键同源生成,故 w>0 键的深度 0 父键必在聚合中出现,先验总
-可得;深度 0 键是查表兜底层,不收缩。K 越大越平滑,默认 2.0(约 3 次观测
-压平到先验一半)。
+可得;深度 0 键是查表兜底层,不收缩。K 扫描(2026-12-12 扩容轮,gray380
+符号命中):K=0(不收缩)81.4 / K=0.5 82.5 / **K=1 83.6(定稿)** /
+K=2 82.5 / K=4 81.4 / K=8 80.1——K 过小压不住噪声,K 过大把上下文信号
+拉平回深度 0 均值。
 
 **句级 n-gram 底座(报告路径 3)留位**:--ngram-base 参数保留(教师 logP 蒸到
 字 2/3-gram 表作句级底座,与编辑级求和互补,40 MB 预算的主要扩容方向);
@@ -38,8 +40,8 @@ def main():
     ap.add_argument("--min-count", type=int, default=1, help="聚合后最小出现次数(低于则丢)")
     ap.add_argument("--shrink-max-count", type=int, default=3,
                     help="count 加权收缩:≤ 此值的深度 >0 键向深度 0 均值收缩")
-    ap.add_argument("--shrink-prior-k", type=float, default=2.0,
-                    help="收缩先验权重 K:mean' = (c·mean + K·m₀) / (c + K)")
+    ap.add_argument("--shrink-prior-k", type=float, default=1.0,
+                    help="收缩先验权重 K:mean' = (c·mean + K·m₀) / (c + K);扫描定稿 K=1")
     ap.add_argument("--no-shrink", action="store_true", help="关闭收缩(复现 v1 口径)")
     ap.add_argument("--ngram-base", default="",
                     help="句级 n-gram 底座(路径 3)留位:字 2/3-gram 教师 logP 表路径;"
