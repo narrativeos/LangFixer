@@ -934,6 +934,11 @@ impl GecEngine for CascadeDetector {
         // ⑤ 复查路由可能触发 LLM（灰区定向复查）的场景：level 1 非 force 且 ③ 不会跑。
         // 开局预声明入计划，未触发时尾部补记 skipped（与 ③ 的 LLM 跳过声明对称）
         let fluency_routed_llm_possible = fluency_gate && level < 2 && !force_llm;
+        // 2026-12-12 修复：level 2/3 高置信跳过 ③ 全文（L3 定案 / 知识短路）时
+        // ⑤ 灰区复查同样可能路由 LLM——跳过的只是 LLM 引擎的全文复核，灰区
+        // 路由照走（此前仅 level 1 预声明，level 2/3 跳 ③ 时灰区静默丢失）。
+        // 预声明覆盖「L3 已挂且非 force 且 ③ 可能不跑」的全部形态
+        let fluency_gray_route_possible = fluency_gate && !force_llm && level >= 2 && self.l3.is_some();
         // 阶段事件：开局声明本次参与的阶段计划（与 timings 各字段的挂载条件一致；
         // LLM 只要门控存在就入计划，实际未触发时在尾部补记 skipped）
         if let Some(sink) = &progress {
@@ -956,8 +961,9 @@ impl GecEngine for CascadeDetector {
             if fluency_gate {
                 plan.push(shared_model::sources::FLUENCY);
             }
-            // ⑤ 复查路由（level 1 灰区定向复查）可能动用 LLM → 入计划
-            if fluency_routed_llm_possible {
+            // ⑤ 复查路由（灰区定向复查）可能动用 LLM → 入计划
+            //（level 1 灰区复查 + level 2/3 高置信跳 ③ 时的灰区复查）
+            if fluency_routed_llm_possible || fluency_gray_route_possible {
                 plan.push(shared_model::sources::LLM);
             }
             sink(crate::progress::StageEvent::Start { stages: plan });
@@ -1425,6 +1431,21 @@ impl GecEngine for CascadeDetector {
         // 灰区 ⑤ 复查路由。只动精度不动召回（打分失败一律保留），端点复用
         // ③ 的 LLM 引擎（同 LLM 同网关）；定案边际读 GEC_FLUENCY_MARGIN（缺省 1.0 nat
         // 试验校准值）；无带修正错误 / 显式关闭则记 skipped。
+        // 蒸馏标量表（2026-12-12 接入）：表命中的定案带纯查分定案/剔错，不再调
+        // 35B 网关；灰区/表判不了的仍走 ⑤ 复查路由（路由不拆）；表读取失败
+        // 自动退化纯网关（不影响可用性）
+        let fluency_table = if crate::fluency::table_enabled() {
+            crate::fluency::table::TableScorer::load(&crate::fluency::table_path())
+        } else {
+            None
+        };
+        if let Some(t) = &fluency_table {
+            tracing::debug!(
+                entries = t.len(),
+                path = %crate::fluency::table_path().display(),
+                "⑤ 蒸馏标量表已加载（定案带纯查分，不再调 35B 网关）"
+            );
+        }
         let mut fluency_settled = false;
         // ⑤ 复查路由是否已自行落定（ran / unavailable）：已落定则不再补 LLM skipped
         let mut fluency_routed_llm = false;
@@ -1441,13 +1462,13 @@ impl GecEngine for CascadeDetector {
                     // 文档口径:缺省回落主 LLM 端点):显式设置时覆盖引擎(设置面)基线
                     .with_env_overrides();
                 let t = std::time::Instant::now();
-                let report = crate::fluency::review_errors(&scorer, text, &mut errors).await;
+                let report = crate::fluency::review_errors_with_table(&scorer, text, &mut errors, fluency_table.as_ref()).await;
                 let ms = Some(t.elapsed().as_millis() as u64);
                 fluency_settled = true;
                 if let Some(sink) = &progress {
                     sink(crate::progress::StageEvent::Stage {
                         stage: shared_model::sources::FLUENCY,
-                        status: if report.failed > 0 && report.scored == 0 {
+                        status: if report.failed > 0 && report.scored == 0 && fluency_table.is_none() {
                             "unavailable"
                         } else {
                             "ran"
@@ -1465,14 +1486,19 @@ impl GecEngine for CascadeDetector {
                     dropped = report.dropped,
                     failed = report.failed,
                     settled = report.settled,
+                    table_settled = report.table_settled,
+                    table_missed = report.table_missed,
                     gray = report.gray,
                     ranked = report.ranked,
                     "⑤ 流畅性复核完成"
                 );
                 // ⑤ 复查路由：灰区错误 → ③ LLM 本轮未跑时送定向 LLM 复查
                 // （③ 已跑的轮次里灰区已被 ③/③-T 复查，不重复送）；复用 ③-T 的
-                // 定向复查机器（span 摘录 + 映射回原文 + merge），结果层归因仍记 llm
-                if report.gray > 0 && !llm_ran && fluency_routed_llm_possible {
+                // 定向复查机器（span 摘录 + 映射回原文 + merge），结果层归因仍记 llm。
+                // 2026-12-12 修复：高置信跳过 ③ 的轮次（level 2/3 L3 定案 / 知识短路 /
+                // level 1 无 ③）灰区同样路由——此前仅 level 1 预声明了路由资格，
+                // level 2/3 跳过 ③ 时灰区静默丢失
+                if report.gray > 0 && !llm_ran {
                     fluency_routed_llm = true;
                     let l = llm.expect("fluency_gate implies llm");
                     let t = std::time::Instant::now();
@@ -1525,15 +1551,18 @@ impl GecEngine for CascadeDetector {
                 ms: None,
             });
         }
-        // ⑤ 复查路由预声明了 LLM（level 1）但未触发 → 记 skipped（与 ③ 的跳过声明对称）
-        if fluency_routed_llm_possible && !llm_ran && !fluency_routed_llm && llm.is_some() {
-            if let Some(sink) = &progress {
-                sink(crate::progress::StageEvent::Stage {
-                    stage: shared_model::sources::LLM,
-                    status: "skipped",
-                    ms: None,
-                });
-            }
+        // ⑤ 复查路由预声明了 LLM 但未触发 → 记 skipped（与 ③ 的跳过声明对称）
+        if (fluency_routed_llm_possible || fluency_gray_route_possible)
+            && !llm_ran
+            && !fluency_routed_llm
+            && llm.is_some()
+            && let Some(sink) = &progress
+        {
+            sink(crate::progress::StageEvent::Stage {
+                stage: shared_model::sources::LLM,
+                status: "skipped",
+                ms: None,
+            });
         }
         let timings = DetectTimings {
             rule_ms,
@@ -3197,6 +3226,48 @@ mod tests {
         format!("http://{addr}/v1")
     }
 
+    /// 双协议 mock LLM 服务:/v1/chat/completions(定向复查:检出 报复→抱负,
+    /// 且 user 文本含 marker 时视为「全文泄漏」返回 天气→气候)+
+    /// /v1/completions(⑤ fluency 打分:每 prompt token 固定 -1.0 logprob,
+    /// 末尾 1 个生成 token 丢弃——等长句对 Δ=0 → 灰区)
+    async fn mock_dual_llm_service(marker: &'static str) -> String {
+        let app = axum::Router::new()
+            .route(
+                "/v1/chat/completions",
+                axum::routing::post(move |body: axum::body::Bytes| async move {
+                    let req: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    let user = req["messages"][1]["content"].as_str().unwrap_or("");
+                    let content = if user.contains(marker) {
+                        "[{\"error_type\":\"grammar\",\"confidence\":0.85,\"original\":\"天气\",\"correction\":\"气候\",\"message\":\"全文泄漏标记\"}]"
+                    } else {
+                        "[{\"error_type\":\"grammar\",\"confidence\":0.85,\"original\":\"报复\",\"correction\":\"抱负\",\"message\":\"定向复查检出\"}]"
+                    };
+                    let resp = serde_json::json!({
+                        "choices": [{ "message": { "content": content } }]
+                    });
+                    (axum::http::StatusCode::OK, axum::Json(resp)).into_response()
+                }),
+            )
+            .route(
+                "/v1/completions",
+                axum::routing::post(|| async move {
+                    let tokens: Vec<String> = (0..10).map(|i| format!("t{i}")).chain(["GEN".into()]).collect();
+                    let mut lps: Vec<f64> = vec![-1.0; 10];
+                    lps.push(-99.0);
+                    let resp = serde_json::json!({
+                        "choices": [{ "logprobs": { "tokens": tokens, "token_logprobs": lps } }]
+                    });
+                    (axum::http::StatusCode::OK, axum::Json(resp)).into_response()
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        format!("http://{addr}/v1")
+    }
+
     fn cascade_with_l3(
         rule: Arc<FakeRule>,
         l3_endpoint: String,
@@ -3289,6 +3360,80 @@ mod tests {
             "特征模型明确无错不得终结 level 3 全文 LLM: {:?}",
             outcome.errors
         );
+    }
+
+    /// ② 缺口修复(2026-12-12):level 2 高置信跳过 ③ 全文时,⑤ 灰区复查**照走**——
+    /// 跳过的只是 LLM 引擎的全文复核,灰区路由不拆(表判不了/灰区的句对必须能送复查)。
+    /// 构造:L3 高置信「明确无错」(level 2 → need_llm=false,全文 ③ 跳过)+ 规则错误
+    /// 带修正 → ⑤ 流畅性复核打分(同端点 /v1/completions,等长替换 Δ=0 → 灰区)
+    /// → 定向复查路由必须执行(LLM 只收到灰区摘录,marker 服务据此断言)
+    #[tokio::test]
+    async fn cascade_level2_skip_fulltext_still_routes_gray() {
+        // L3 高置信明确无错 → level 2 全文 ③ 不触发;⑤ 灰区定向复查必须照走。
+        // 表关(GEC_FLUENCY_TABLE_PATH=none):⑤ 纯网关打分,等长句对 Δ=0 → 灰区,
+        // 路由资格与表无关(表判不了/灰区都照走)
+        unsafe { std::env::set_var("GEC_FLUENCY_TABLE_PATH", "none") };
+        let endpoint = mock_decision_service(false, false, 0.1).await;
+        let l3ep = mock_l3_service(false, false, 0.05, false).await;
+        // 规则错误 span 必须 char 对齐(句级打分对吸附口径):报复 = 字符 [3,5) → 字节 [9,15)
+        struct AlignedRule;
+        #[async_trait]
+        impl GECDetector for AlignedRule {
+            fn language(&self) -> &str {
+                "zh"
+            }
+            async fn detect(&self, _text: &str) -> Result<Vec<Error>, DetectorError> {
+                Ok(vec![Error::new(
+                    "zh",
+                    "spelling",
+                    0.9,
+                    [9, 15],
+                    "报复",
+                    Some("抱负".into()),
+                    "同音错别字",
+                )])
+            }
+        }
+        let secondary = Arc::new(DecisionGecEngine::new(
+            "zh",
+            DecisionConfig {
+                endpoint,
+                ..Default::default()
+            },
+        ));
+        let l3_engine = Arc::new(L3FeatureEngine::new(
+            "zh",
+            L3FeatureConfig {
+                endpoint: l3ep,
+                ..Default::default()
+            },
+        ));
+        let mut cascade = CascadeDetector::new("zh", Arc::new(AlignedRule), Some(secondary));
+        cascade.l3 = Some(l3_engine);
+        // 双协议 mock:chat(定向复查检出 报复→抱负)+ completions(⑤ 打分,
+        // 每 token 固定 logprob;原文与修正句等长 → Δ=0 → 灰区)
+        let llm_endpoint = mock_dual_llm_service("报复").await;
+        let llm = llm_engine(&llm_endpoint);
+        let outcome = cascade
+            .detect_level("他昨天报复很大。", 2, false, Some(&llm))
+            .await
+            .unwrap();
+        // 全文 ③ 未跑:L3 高置信无错跳过(记 skipped);但 ⑤ 复查路由跑了 → 另有 llm ran
+        assert!(
+            outcome
+                .layers
+                .iter()
+                .any(|l| l.layer == "llm" && l.status == "ran"),
+            "高置信跳 ③ 后灰区复查路由必须照走(llm 层应有 ran): {:?}",
+            outcome.layers.iter().map(|l| (l.layer.as_str(), l.status.as_str())).collect::<Vec<_>>()
+        );
+        // 定向复查检出(来源标记 报复→抱负 由 marker 服务保证只送灰区摘录)
+        assert!(
+            outcome.errors.iter().any(|e| e.original == "报复" && e.correction.as_deref() == Some("抱负")),
+            "⑤ 复查路由的定向检出应合并: {:?}",
+            outcome.errors
+        );
+        unsafe { std::env::remove_var("GEC_FLUENCY_TABLE_PATH") };
     }
 
     /// L3 判「明确无错」但决策模型弃权 → 两个模型冲突：不静默覆盖，保留 LLM 长尾兜底

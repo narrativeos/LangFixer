@@ -744,8 +744,48 @@ blake2b-8；值 = 教师 Δ 均值；查表 = 逐编辑求和、词组级 diffli
 扩容方向）——路径排序写死在 REPORT.md。建表迭代 8 轮的教训（合成方向、
 回退方向、覆盖瓶颈、词组分解、标签口径）同步固化进管线与 README。
 
-**生产接入未做**（下一步）：`fluency.rs` 加 `TableScorer`（Rust blake2 同口径
-键），⑤ 改「表命中走查分、未命中/灰区回落网关」；表 2 MB 级可随桌面端分发。
+**生产接入**（已完成后置，见下条 2026-12-12 接入条目）：`fluency.rs` 加
+`TableScorer`（Rust blake2 同口径键），⑤ 改「表命中走查分、未命中/灰区回落
+网关」；表 2 MB 级可随桌面端分发。
+
+### 2026-12-12 · ⑤ 蒸馏表接入生产 + 高置信跳过时灰区路由缺口修复（遗留 42 收口）
+
+主人 2026-12-12 批「都派」（遗留条目 42 的两件）。
+
+**① 表接入生产推理**（`gec-core/src/fluency.rs` 新增 `table::TableScorer`）：
+
+- Rust 侧复现建表口径零重造：blake2b digest_size=8 键（`w\0左w字\0op\0原片段\0
+  修正片段\0右w字`，深度 3→0 回退，S→R 归一，截断字节按 `span_char_bounds`
+  同口径丢弃）；LFTAB01 二进制读取（尾部未对齐 = 损坏拒读）；词组级替换
+  落空时字级 difflib 对齐（`get_matching_blocks` 的 Rust 等价实现）拆子编辑
+  递归查表求和——与 `common.predict` 逐条同构；
+- ⑤ 复核改为 `review_errors_with_table`：表命中且 |Δ̂| ≥ margin 的定案带/
+  剔错带**纯查分定案，不再调 35B 网关**；表判不了（编辑全落空）/ 灰区 →
+  照常回落网关打分与 ⑤ 复查路由（路由不拆）；多候选混合时表判得了的免网关、
+  落空的照走网关，合并取最优；定案归因记 `table_settled`（与网关 `settled`
+  分账，日志可分）。
+- 配置惯例同 6f6acca（env 开关 + env.example 样例 + README）：
+  `GEC_FLUENCY_TABLE_ENABLED`（缺省开）、`GEC_FLUENCY_TABLE_PATH`（缺省仓库内
+  `tools/distill-fluency/table/fluency_edits_v1.bin`，`none` 显式关）、
+  `GEC_FLUENCY_TABLE_ONLY`（缺省 0 = 表只做增量定案，灰区照走网关；
+  1 = 定案带纯查分独占）。表读取失败自动退化纯网关，不影响可用性。
+
+**② 高置信跳过时 ⑤ 灰区不路由的缺口**（上一条目「遗留」的收口）：
+
+- 现状：⑤ 复查路由的 LLM 预声明只覆盖 level 1（`fluency_routed_llm_possible`），
+  level 2/3 被 L3 高置信定案跳过 ③ 全文时，灰区 span 虽已产生但路由资格缺失、
+  阶段事件记 skipped——**跳过的只是 LLM 引擎的全文复核，灰区路由照走**才是正解；
+- 修复：新增 `fluency_gray_route_possible`（level ≥ 2、非 force、挂了 L3 即可能
+  跳 ③）并入阶段计划预声明；⑤ 复查路由条件从 `level < 2` 收紧改为
+  `report.gray > 0 && !llm_ran`（全文 ③ 跑过的轮次灰区已被覆盖不重复送，
+  跳过的轮次照送）；未触发的 skipped 补记对称覆盖两形态。
+- 表判不了/灰区的句对现在在任何 level 都能送复查（表侧 `table_missed` 计数
+  进 ⑤ 报告，回落路径与网关灰区同一条路由）。
+
+**验收**（2026-12-12）：gec-core 342 单测过（新增表查分/词组分解/定案免网关/
+落空回落网关 4 测 + level 2 跳 ③ 灰区路由 1 测）；`tools/fluency-prod/selfcheck.py`
+全过（gray380 现跑与结论卡 88.5/85.5 容差内、CSCDNS 离线 89.0/86.4 逐位一致）；
+clippy 干净。
 
 ## 11. 项目 #1 重评：决策模型（vegaml）选型 / 架构作用 / 实际贡献（2026-10-18 测量记录）
 
