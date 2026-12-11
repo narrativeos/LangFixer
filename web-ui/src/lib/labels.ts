@@ -101,6 +101,9 @@ export const PLAIN_LAYER_LABELS: Record<string, string> = {
   feature: '快速定案',
   llm: 'AI 复查',
   statistical: '本地检查',
+  // ⑤ 流畅性复核（2026-12-12 生产默认开）：只动精度不动召回，检测路径里的
+  // found = 剔错数；未收录会泄漏原始键名 'fluency' 到界面
+  fluency: '流畅性复核',
 }
 export function plainLayerLabel(layer: string): string {
   return PLAIN_LAYER_LABELS[layer] ?? layer

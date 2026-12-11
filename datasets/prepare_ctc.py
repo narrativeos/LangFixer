@@ -12,6 +12,7 @@
 | `sig13_gold.json`   | yacsc/sighan_revised/test_sighan13.jsonl | sig13 | SIGHAN-2013 修订版（泛化性） | cec_common |
 | `sig14_gold.json`   | yacsc/sighan_revised/test_sighan14.jsonl | sig14 | SIGHAN-2014 修订版（泛化性） | cec_common |
 | `midu_gold.json`    | midu2022/preliminary_val.jsonl | midu | 蜜度 2022 初赛验证集（真实场景长文 50/50） | cec_common |
+| `miduf_gold.json`   | midu2022/final.jsonl | miduf | 蜜度 2022 决赛集（真实长文，83% 有错；零污染审计见 ctc_audit） | cec_common |
 | `ctc21_gold.json`   | CTC2021/val_revised.jsonl | ctc21 | CTC2021 校对验证集（真实场景长文） | cec_common |
 
 schema 与 cscd_gold.json 一致：`{split, src, edits:[{op,src,ref,span,cat,cat_rule}]}`；
@@ -56,6 +57,7 @@ SOURCES = [
     ('sig13_gold.json', 'sig13', 'yacsc/sighan_revised/test_sighan13.jsonl', 'cec'),
     ('sig14_gold.json', 'sig14', 'yacsc/sighan_revised/test_sighan14.jsonl', 'cec'),
     ('midu_gold.json', 'midu', 'midu2022/preliminary_val.jsonl', 'cec'),
+    ('miduf_gold.json', 'miduf', 'midu2022/final.jsonl', 'cec'),
     ('ctc21_gold.json', 'ctc21', 'CTC2021/val_revised.jsonl', 'cec'),
 ]
 

@@ -22,7 +22,7 @@ import {
   rate,
   shortFingerprint,
 } from '../lib/observability'
-import type { ObservabilityAlerts, ObservabilityDayRow } from '../types'
+import type { ObservabilityAlerts, ObservabilityDayRow, ObservabilitySourceRow } from '../types'
 
 const days = ref(14)
 const DAYS_OPTIONS: { value: number; label: string }[] = [
@@ -36,6 +36,47 @@ const alerts = ref<ObservabilityAlerts | null>(null)
 const rows = ref<ObservabilityDayRow[]>([])
 const loading = ref(false)
 const loaded = ref(false)
+
+// 线上 source 归因（反馈日志按来源聚合；provider 已坍缩到身份层）
+const srcLang = ref('zh')
+const SRC_LANG_OPTIONS: { value: string; label: string }[] = [
+  { value: 'zh', label: 'zh' },
+  { value: 'en', label: 'en' },
+  { value: 'ja', label: 'ja' },
+]
+const sourceRows = ref<ObservabilitySourceRow[]>([])
+const sourcesLoaded = ref(false)
+
+async function refreshSources() {
+  try {
+    const r = await api.observabilitySources(srcLang.value)
+    sourceRows.value = r.rows
+  } catch (e) {
+    sourceRows.value = []
+    toast(`source 归因读取失败：${errMsg(e)}`, 'warn')
+  } finally {
+    sourcesLoaded.value = true
+  }
+}
+
+/** 来源展示名：层按管线序命名（与测评面板层级归因同口径），provider 挂身份 */
+const SOURCE_NAMES: Record<string, string> = {
+  rule: '① 规则层',
+  decision: '② 决策层',
+  knowledge: '②.5 知识层',
+  feature: '③-F L3 层',
+  statistical: '③-S 统计层',
+  llm: '③ LLM 层',
+  targeted: '③-T 灰区复查',
+}
+function sourceName(source: string): string {
+  if (source.startsWith('provider:')) return `外部端点 ${source.slice('provider:'.length)}`
+  return SOURCE_NAMES[source] ?? source
+}
+function adoptRate(row: ObservabilitySourceRow): number | null {
+  const total = row.adopted + row.rejected
+  return total ? row.adopted / total : null
+}
 
 async function refresh() {
   loading.value = true
@@ -52,10 +93,13 @@ async function refresh() {
   } finally {
     loading.value = false
   }
+  void refreshSources()
 }
 onMounted(refresh)
 // 窗口切换即重拉（聚合窗口跟着 days 走）
 watch(days, refresh)
+// 归因面板独立于窗口：只换 lang 重拉
+watch(srcLang, () => void refreshSources())
 
 const integrityOk = computed(() => !alerts.value?.integrity.triggered)
 const qualityOk = computed(() => !alerts.value?.quality.triggered)
@@ -77,6 +121,14 @@ const cols: LColumn<ObservabilityDayRow>[] = [
   { key: 'dropped', label: 'dropped' },
   { key: 'llm', label: 'LLM 块', align: 'right' },
   { key: 'p95', label: 'P95', align: 'right' },
+]
+
+const srcCols: LColumn<ObservabilitySourceRow>[] = [
+  { key: 'source', label: '来源' },
+  { key: 'adopted', label: '采纳', align: 'right' },
+  { key: 'rejected', label: '放弃', align: 'right' },
+  { key: 'rate', label: '采纳率', align: 'right' },
+  { key: 'last_at', label: '最近反馈' },
 ]
 </script>
 
@@ -137,6 +189,30 @@ const cols: LColumn<ObservabilityDayRow>[] = [
         </p>
       </LSection>
     </div>
+
+    <LSection
+      title="线上 source 归因"
+      desc="反馈日志按来源聚合（全量口径，不受上方窗口约束）：哪层在出修正、被采纳多少；provider 已坍缩到身份（采纳归因挂身份）"
+    >
+      <template #actions>
+        <LSegmented v-model="srcLang" :options="SRC_LANG_OPTIONS" />
+      </template>
+      <LTable v-if="sourceRows.length" :columns="srcCols" :rows="sourceRows" row-key="source" compact>
+        <template #col-source="{ row }">
+          <LTag v-if="String(row.source).startsWith('provider:')" tone="accent">{{ sourceName(row.source) }}</LTag>
+          <span v-else>{{ sourceName(row.source) }}</span>
+        </template>
+        <template #col-rate="{ row }">{{ rate(adoptRate(row)) }}</template>
+        <template #col-last_at="{ row }"><span class="mono">{{ row.last_at }}</span></template>
+      </LTable>
+      <LEmpty v-else-if="sourcesLoaded" text="该语言还没有反馈记录（采纳/放弃一次后即有归因）" />
+      <div v-else class="hint">加载中…</div>
+      <div class="hint sec-gap-top">
+        <LDot tone="muted" />
+        与反思中心同源；规则层的规则级细分见反思面板。provider 行为测评实调（臂
+        provider:〈身份〉）进线上反馈后的采纳表现，作为上线/下线参考。
+      </div>
+    </LSection>
 
     <LSection :title="`day × 规则指纹聚合（近 ${days} 天）`" desc="按规则指纹分桶：改规则前后的指标对比看这里">
       <LTable v-if="rows.length" :columns="cols" :rows="rows" compact>

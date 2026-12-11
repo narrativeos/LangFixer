@@ -48,7 +48,7 @@ def cmd_list(_args) -> int:
         print("registry 为空（datasets/registry/ 无 manifest；先跑 backfill）")
         return 2
     print(f"{'name':<10} {'current':<8} {'digest8':<9} {'句':>5} {'gold编辑':>7} "
-          f"{'decon':<6} {'contam':<9} arms_banned")
+          f"{'decon':<6} {'contam':<9} {'送检过':<14} arms_banned")
     for name in names:
         try:
             m = G.resolve(name)
@@ -57,9 +57,13 @@ def cmd_list(_args) -> int:
             continue
         decon = m.get("decon", {}).get("pass")
         decon_s = {True: "pass", False: "FAIL", None: "?"}[decon]
+        try:
+            vend = ",".join(sorted({e["vendor"] for e in G.list_exposures(name)})) or "-"
+        except G.RegistryError:
+            vend = "-"
         print(f"{name:<10} {m['version']:<8} {G.digest8(m['digest']):<9} "
               f"{m['n_sentences']:>5} {m['n_gold_edits']:>7} {decon_s:<6} "
-              f"{m.get('provider_contamination') or '-':<9} "
+              f"{m.get('provider_contamination') or '-':<9} {vend:<14} "
               f"{','.join(m.get('arms_banned') or []) or '-'}")
     return 0
 
@@ -182,6 +186,66 @@ def cmd_diff(args) -> int:
     return 0
 
 
+def cmd_expose(args) -> int:
+    try:
+        e = G.record_exposure(args.name, args.vendor, version=args.version,
+                              batch=args.batch, note=args.note)
+    except G.RegistryError as ex:
+        print(f"错误: {ex}", file=sys.stderr)
+        return 1
+    print(json.dumps(e, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_exposed(args) -> int:
+    try:
+        entries = G.list_exposures(args.name, args.version)
+    except G.RegistryError as e:
+        print(f"错误: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(entries, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_selftest(_args) -> int:
+    """合成自检（临时 registry，不碰真库）：曝光侧表登记/查重/缺仓拒登/封存物不动。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        gold = Path(td) / "g.json"
+        gold.write_text(json.dumps([{"src": "他坐天很冷。", "split": "t", "edits": []}],
+                                   ensure_ascii=False), encoding="utf-8")
+        orig, orig_here = G.REGISTRY_DIR, G.HERE
+        G.REGISTRY_DIR, G.HERE = Path(td) / "reg", Path(td)
+        try:
+            m = G.seal("tbench", str(gold), "en", 1.0, source="selftest")
+            assert m["version"] == "v1", m["version"]
+            assert G.list_exposures("tbench") == []
+            e1 = G.record_exposure("tbench", "midu", batch="r1")
+            assert e1["digest8"] == G.digest8(m["digest"]), e1
+            G.record_exposure("tbench", "fung", batch="r1")
+            assert len(G.list_exposures("tbench")) == 2
+            try:  # 同 vendor+batch 重登 = 拒
+                G.record_exposure("tbench", "midu", batch="r1")
+                raise AssertionError("重复登记应拒")
+            except G.RegistryError:
+                pass
+            try:  # 不存在的 bench 拒登（防错别字凭空建台账）
+                G.record_exposure("nosuch", "x")
+                raise AssertionError("缺 bench 应拒")
+            except G.RegistryError:
+                pass
+            mp = G.manifest_path("tbench", "v1")
+            before = mp.read_bytes()
+            G.record_exposure("tbench", "qk", batch="r2")
+            assert mp.read_bytes() == before, "曝光登记不得改动已封存 manifest"
+            # 侧表命名不得被 versions_of 误匹配
+            assert G.versions_of("tbench") == [1], G.versions_of("tbench")
+        finally:
+            G.REGISTRY_DIR, G.HERE = orig, orig_here
+    print("registry_tool selftest: OK（曝光侧表登记/查重/拒登/manifest 不动/命名不串）")
+    return 0
+
+
 def cmd_seal(args) -> int:
     gp = HERE / args.gold
     if not gp.exists():
@@ -219,6 +283,16 @@ def main() -> int:
     p.add_argument("name")
     p.add_argument("vA")
     p.add_argument("vB")
+    p = sub.add_parser("expose", help="登记一批料已送某厂商（用即退役台账，侧表 append-only）")
+    p.add_argument("--name", required=True)
+    p.add_argument("--vendor", required=True)
+    p.add_argument("--version")
+    p.add_argument("--batch", default="", help="送检批次（roundN / 任务包 id）")
+    p.add_argument("--note", default="")
+    p = sub.add_parser("exposed", help="列出某 bench 版本的送检台账")
+    p.add_argument("--name", required=True)
+    p.add_argument("--version")
+    sub.add_parser("selftest", help="合成自检（临时 registry，不碰真库）")
     p = sub.add_parser("seal", help="发版封存")
     p.add_argument("--name", required=True)
     p.add_argument("--gold", required=True, help="datasets/ 下 gold 文件名")
@@ -233,7 +307,8 @@ def main() -> int:
     p.add_argument("--notes", default="")
     args = ap.parse_args()
     return {"list": cmd_list, "current": cmd_current, "backfill": cmd_backfill,
-            "verify": cmd_verify, "diff": cmd_diff, "seal": cmd_seal}[args.cmd](args)
+            "verify": cmd_verify, "diff": cmd_diff, "seal": cmd_seal,
+            "expose": cmd_expose, "exposed": cmd_exposed, "selftest": cmd_selftest}[args.cmd](args)
 
 
 if __name__ == "__main__":

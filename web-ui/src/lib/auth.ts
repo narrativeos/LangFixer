@@ -92,22 +92,35 @@ function armLockedListener(): void {
   })
 }
 
-/** 用户名密码登录（单机形态登录门的内建 admin 账号）：会话走 httpOnly cookie，本地不留凭证 */
-export async function loginWithPassword(username: string, password: string): Promise<void> {
-  const r = await api.loginPassword(username, password)
-  armLockedListener()
-  identityLabel.value = r.label
-  // 与 loginWithKey 同理：登录改变 locked 语义，补一次 whoami 取权威快照
+/**
+ * 三条登录路径（密钥 / 用户名密码 / 超管激活）共用的收尾：
+ * 挂 401 监听（afterApi 可附带 setAccessKey 这类本地副作用）→ 设人类可读标签 →
+ * 补一次 whoami 取权威快照并合成身份视图。
+ *
+ * 为什么要补 whoami：登录改变 locked 语义，登录前那份快照会把界面留在「已锁定」；
+ * 而 whoami 失败的老服务端按登录响应保守合成（mergeIdentity 的 login 分支保证
+ * authenticated 恒 true）。
+ */
+async function completeLogin(
+  label: string,
+  session: { admin: boolean; token_id: string | null },
+  afterApi?: () => void,
+): Promise<void> {
+  afterApi?.()
+  identityLabel.value = label
   let me: Whoami | null = null
   try {
     me = await api.whoami()
   } catch {
     /* 老服务端：按已登录保守处理 */
   }
-  identity.value = mergeIdentity(identity.value, me, {
-    admin: r.admin,
-    token_id: r.token_id,
-  })
+  identity.value = mergeIdentity(identity.value, me, session)
+}
+
+/** 用户名密码登录（单机形态登录门的内建 admin 账号）：会话走 httpOnly cookie，本地不留凭证 */
+export async function loginWithPassword(username: string, password: string): Promise<void> {
+  const r = await api.loginPassword(username, password)
+  await completeLogin(r.label, { admin: r.admin, token_id: r.token_id }, armLockedListener)
 }
 
 /**
@@ -121,15 +134,7 @@ export async function initAdminAccount(
   token: string,
 ): Promise<void> {
   const r = await api.initAdmin({ token, password, username: username || undefined })
-  armLockedListener()
-  identityLabel.value = r.username || 'admin'
-  let me: Whoami | null = null
-  try {
-    me = await api.whoami()
-  } catch {
-    /* 老服务端：按已登录保守处理 */
-  }
-  identity.value = mergeIdentity(identity.value, me, { admin: true, token_id: null })
+  await completeLogin(r.username || 'admin', { admin: true, token_id: null }, armLockedListener)
 }
 
 export function accessKey(): string | null {
@@ -183,23 +188,12 @@ export function mcpConfigJson(key: string): string {
 export async function loginWithKey(key: string): Promise<void> {
   const r = await api.login(key)
   setAccessKey(key)
-  identityLabel.value = r.label
-  // 登录本身会改变「是否已锁定」（单机形态首次登录即认领），所以补一次 whoami
-  // 取权威 gateway/locked，不能用登录前那份快照——否则退出后界面还会敞着
-  let me: Whoami | null = null
-  try {
-    me = await api.whoami()
-  } catch {
-    /* 老版本服务端：按「已锁定」保守处理 */
-  }
-  identity.value = mergeIdentity(identity.value, me, {
-    admin: r.admin,
-    token_id: r.token_id,
-  })
+  await completeLogin(r.label, { admin: r.admin, token_id: r.token_id }, armLockedListener)
 }
 
 /**
- * 启动探测顺序：地址栏 ?token= 直链自动登录 →（剥掉 token 参数）→ 已有会话 cookie →
+ * 启动探测顺序：地址栏 ?invite= 邀请码存入 inviteCode 并剥掉参数（App 优先展示
+ * 邀请激活页）→ ?token= 直链自动登录（剥掉 token 参数）→ 已有会话 cookie →
  * sessionStorage 里的密钥补登录 → 都不行则停在门禁页。
  */
 export async function initGate(): Promise<void> {

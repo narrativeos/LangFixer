@@ -148,9 +148,18 @@ async fn post(
     (status, v)
 }
 
-fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+/// 串行化 env 的测试锁。包一层 newtype：guard 故意跨 await 持有（本文件的
+/// 语义就是整段 env 独占），避免 await_holding_lock 在 tokio 测试里反复报错——
+/// 与 providers_api.rs 的 EnvGuard 同款先例。
+struct EnvGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+fn env_guard() -> EnvGuard {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    EnvGuard {
+        _lock: ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+    }
 }
 
 #[tokio::test]

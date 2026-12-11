@@ -1,0 +1,31 @@
+{
+  "arms_banned": [],
+  "beta": 0.5,
+  "decon": {
+    "blocklist": "feature-model/prepare_l3_pool.load_blocklist",
+    "in_blocklist": 100,
+    "pass": true,
+    "total": 100
+  },
+  "digest": "sha256:1a729f0131a23b31deca1ddd6fa18b8a2e3cffb56adcc3bd5d573334a35da3db",
+  "gold_file": "cecblind_gold.json",
+  "ids_file": "cecblind.v1.ids.json",
+  "lang": "zh",
+  "n_gold_edits": 129,
+  "n_gold_sentences": 56,
+  "n_sentences": 100,
+  "name": "cecblind",
+  "notes": "盲测集 v1：曝光近零自建语料（43 出版社源站、快筛候选∪盲检切片、三轴配额 50/30/20）；56 编辑 + 44 判净；专家复核待做（LLM 核查稿）；R5 首包",
+  "provenance": {
+    "builder": "gates+sampler+LLM核查",
+    "built": "2026-12-07T12:28:06Z",
+    "source": "cec-corpus 2026-12 build 轮（首建）"
+  },
+  "provider_contamination": "local-v1 指纹闸全过 + so.com 探针闸逐条过",
+  "sentence_ids": "stable",
+  "splits": [
+    "eval"
+  ],
+  "supersedes": null,
+  "version": "v1"
+}

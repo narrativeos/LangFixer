@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mergeIdentity, type Whoami } from './auth'
 
 /**
@@ -68,9 +68,9 @@ describe('mergeIdentity', () => {
     expect(mergeIdentity(anonymous, { ...anonymous, admin_initialized: true }).admin_initialized).toBe(
       true,
     )
-    expect(
-      mergeIdentity(anonymous, { ...anonymous, admin_initialized: false }).admin_initialized,
-    ).toBe(false)
+    expect(mergeIdentity(anonymous, { ...anonymous, admin_initialized: false }).admin_initialized).toBe(
+      false,
+    )
     expect(mergeIdentity(anonymous, { ...anonymous }).admin_initialized).toBeUndefined()
     // 上一份快照带着 false，本次 whoami 不带：不得残留旧值（同指纹口径）
     const prev: Whoami = { ...anonymous, admin_initialized: false }
@@ -78,5 +78,72 @@ describe('mergeIdentity', () => {
       true,
     )
     expect(mergeIdentity(prev, { ...anonymous }).admin_initialized).toBeUndefined()
+  })
+})
+
+/**
+ * `?invite=` 直链：initGate 读入 inviteCode 并立即从地址栏剥掉（同 `?token=` 手法）。
+ * 线上「点开邀请链接码没填上」就是这条解析没跑：App 靠 inviteCode 非空才优先展示
+ * 邀请激活卡，解析丢了整页退回普通门禁。
+ */
+describe('initGate 邀请码直链解析', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it('?invite= 进 inviteCode 并从地址栏剥掉，其余参数保留', async () => {
+    const replaceState = vi.fn()
+    vi.stubGlobal('window', {
+      location: {
+        search: '?invite=lfi_demo1&other=1',
+        href: 'https://x.test/?invite=lfi_demo1&other=1',
+      },
+      history: { replaceState },
+      addEventListener: () => {},
+    })
+    vi.doMock('../api/client', () => ({
+      isTauri: false,
+      api: {
+        whoami: async () => ({
+          gateway: false,
+          admin: false,
+          token_id: null,
+          authenticated: false,
+          locked: true,
+        }),
+      },
+    }))
+    const { initGate, inviteCode } = await import('./auth')
+    await initGate()
+    expect(inviteCode.value).toBe('lfi_demo1')
+    const url = String(replaceState.mock.calls[0]?.[2])
+    expect(url).not.toContain('invite=')
+    expect(url).toContain('other=1')
+  })
+
+  it('没有 invite / token 参数：不碰地址栏，inviteCode 保持 null', async () => {
+    const replaceState = vi.fn()
+    vi.stubGlobal('window', {
+      location: { search: '?other=1', href: 'https://x.test/?other=1' },
+      history: { replaceState },
+      addEventListener: () => {},
+    })
+    vi.doMock('../api/client', () => ({
+      isTauri: false,
+      api: {
+        whoami: async () => ({
+          gateway: false,
+          admin: false,
+          token_id: null,
+          authenticated: false,
+          locked: true,
+        }),
+      },
+    }))
+    const { initGate, inviteCode } = await import('./auth')
+    await initGate()
+    expect(inviteCode.value).toBeNull()
+    expect(replaceState).not.toHaveBeenCalled()
   })
 })

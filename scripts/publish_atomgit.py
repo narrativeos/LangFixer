@@ -7,9 +7,13 @@
 AtomGit 不支持 git push 发布 release，走 api.atomgit.com 的 v5 REST（Gitee 兼容）：
   GET  /repos/{owner}/{repo}/releases/tags/{tag}        查已有 release
   POST /repos/{owner}/{repo}/releases?access_token=…    创建 release
+  PATCH /repos/{owner}/{repo}/releases/{id}?…           补正文（尽力而为，失败仅告警）
   GET  /repos/{owner}/{repo}/releases/{tag}/upload_url?file_name=…  取附件上传地址
   PUT  {url} + 返回的 headers                           上传附件
 文档: https://atomgit-api-doc.atomgit.com/14.release/overview.html
+
+发行版正文统一带 docs/RELEASE_NOTES_SNIPPET.md（首次安装被系统拦截的说明），
+与 release.yml 的 GitHub 正文同源；靠模板里的 lf-first-run-note 标记去重。
 """
 import json
 import os
@@ -24,6 +28,8 @@ API = "https://api.atomgit.com/api/v5"
 HERE = Path(__file__).resolve().parent
 OWNER = os.environ.get("ATOMGIT_OWNER", "futuremeng")
 REPO = os.environ.get("ATOMGIT_REPO", "LangFixer")
+SNIPPET_PATH = HERE.parent / "docs" / "RELEASE_NOTES_SNIPPET.md"
+MARKER = "lf-first-run-note"
 
 
 def request(url, data=None, method=None, headers=None, timeout=600):
@@ -65,16 +71,37 @@ def main():
     # tag 带后缀（-rc1/-preview）按预发布处理，与 GitHub 的 prerelease 判定一致
     status_field = "pre" if "-" in tag else "latest"
 
+    if SNIPPET_PATH.exists():
+        snippet = SNIPPET_PATH.read_text(encoding="utf-8").strip()
+    else:
+        snippet = ""
+        print(f"!! 缺少 {SNIPPET_PATH}：本次发行版正文不含首次安装提示")
+
     code, raw = api(f"/repos/{OWNER}/{REPO}/releases/tags/{urllib.parse.quote(tag, '')}")
     release = decode(raw)
     if code == 200 and release and release.get("tag_name"):
         print(f"==> AtomGit 已有 {tag} 的发行版（附件 {len(release.get('assets') or [])} 个）")
+        # 正文补首次安装提示：PATCH/PUT 都试过才认失败，正文问题不值得中断产物发布
+        if snippet and MARKER not in (release.get("body") or ""):
+            q = urllib.parse.urlencode({"access_token": token})
+            new_body = ((release.get("body") or "") + "\n\n" + snippet).strip()
+            for method in ("PATCH", "PUT"):
+                put = json.dumps({"body": new_body}).encode()
+                code, raw = api(f"/repos/{OWNER}/{REPO}/releases/{release.get('id')}"
+                                f"?{q}", method=method,
+                                headers={"Content-Type": "application/json"}, data=put)
+                if code // 100 == 2:
+                    print(f"==> 发行版正文已补首次安装提示（{method}）")
+                    break
+            else:
+                print(f"!! 补正文失败（HTTP {code}），产物照常发布；可去网页端手工粘贴模板内容")
     elif code == 404:
+        intro = ("LangFixer {} 发布产物（与 GitHub/Gitea 同源构建）。"
+                 "源码: https://github.com/narrativeos/LangFixer").format(tag)
         body = json.dumps({
             "tag_name": tag,
             "name": tag,
-            "body": "LangFixer {} 发布产物（与 GitHub/Gitea 同源构建）。"
-                    "源码: https://github.com/narrativeos/LangFixer".format(tag),
+            "body": intro + ("\n\n" + snippet if snippet else ""),
             "release_status": status_field,
         }).encode()
         url = f"{API}/repos/{OWNER}/{REPO}/releases?access_token={urllib.parse.quote(token, '')}"

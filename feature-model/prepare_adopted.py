@@ -34,7 +34,7 @@ REPO = os.path.dirname(HERE)
 def load_blocklist() -> set[str]:
     """去污染块表（与 prepare_l3_pool.load_blocklist 同源，无重依赖版本）：
     MuCGEC 全评测集 + CSCD/NaCGEC 基准 + CTCDataset 原生集
-    （cscdns/nlpcc23/cctc/sig13/sig14/midu/ctc21）gold 源句。"""
+    （cscdns/nlpcc23/cctc/sig13/sig14/midu/miduf/ctc21）gold 源句。"""
     block: set[str] = set()
     ds = os.path.join(REPO, "datasets")
     p = os.path.join(ds, "mucgec/filter_sentences.txt")
@@ -52,7 +52,7 @@ def load_blocklist() -> set[str]:
     for name in ("cscd_gold.json", "nacgec_gold.json",
                  "cscdns_gold.json", "nlpcc23_gold.json", "cctc_gold.json",
                  "sig13_gold.json", "sig14_gold.json",
-                 "midu_gold.json", "ctc21_gold.json"):
+                 "midu_gold.json", "miduf_gold.json", "ctc21_gold.json"):
         p = os.path.join(ds, name)
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:

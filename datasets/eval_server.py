@@ -16,7 +16,10 @@ mucgec_eval`）的评测能力收进一个 FastAPI 服务，供 api-server 代�
 2. **消融**（ablation）：经 `PUT /gec/settings` 临时关闭某层（decision / l3 / knowledge）→
    重跑 → 恢复设置；ΔF0.5 / ΔFP = 该层的**边际贡献**（级联效应也测得到）。
 3. **换臂 A/B**：`llm_model_id` 切到注册表条目（cec3 / cec4 / generic / custom），
-   跑同一基准 → 报告并排对比（UI diff 视图）。
+   跑同一基准 → 报告并排对比（UI diff 视图）。arm 还可以是
+   `provider:<identity>[@<实例短名>]`（第三批：外部端点即臂）——批次级冒烟锁
+   （smoke_then_full / smoke_only / full，发起即锁、同批不改）、新端点首跑强制冒烟、
+   E3 跳闸 = run 继续 + 缺口标注、原始输出逐句封存进句子缓存（报告 cache_file）。
 4. **漏斗**（funnel 模式）：level 2 自然级联（L3 门控、LLM 只跑长尾；
    不强制 LLM）→ LLM 触达率 + 级联前缀累计解决率（每层「先解决多少算多少」）。
 5. **报告**：JSON + markdown 存 `datasets/eval_reports/`（gitignore），
@@ -51,6 +54,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gold_registry as G  # 同目录封存物库：manifest/digest/句id（docs/EVAL_PROVIDERS.md §3）
+import offline_arm as OA  # 离线臂（文件臂）：任务包导出/交付物解析（docs/EVAL_PROVIDERS.md §9）
 
 HERE = Path(__file__).resolve().parent
 # api-server 鉴权凭证（网关锁定后 detect/settings 需要登录态）：传超管密钥的 Bearer。
@@ -58,6 +62,17 @@ HERE = Path(__file__).resolve().parent
 API_KEY = os.environ.get("GEC_API_KEY") or None
 REPORTS_DIR = HERE / "eval_reports"
 CACHE_DIR = REPORTS_DIR / "cache"
+# 批次级冒烟锁：batch_id → 首次发起时锁定的 smoke_policy（docs/EVAL_PROVIDERS.md §7）
+BATCH_FILE = HERE / ".eval_smoke_batches.json"
+# 端点指纹 → 已冒烟通过的 run 标记：provider 新端点首跑强制冒烟（§1 首跑禁缓存同类门）
+SMOKE_FILE = HERE / ".eval_smoke_passed.json"
+# 离线臂（文件臂）：任务包 run 目录 + 台账（docs/EVAL_PROVIDERS.md §9）
+OFFLINE_DIR = REPORTS_DIR / "offline"
+OFFLINE_FILE = HERE / ".eval_offline_runs.json"
+# 文件臂 mode 无语义（不跑级联），导出/运行统一按此归一（mode 是缓存键成员）
+OFFLINE_MODE = "capability"
+# 冒烟档句数（smoke_then_full / smoke_only 未显式给 subset 时的抽样量）
+SMOKE_N = 24
 
 # 级联序（与 gec-core CascadeDetector 一致：① 规则 → ② 决策 → ②.5 知识 → ③-F L3 → ③ LLM）；
 # 归因按此序取「首个重叠层」——漏斗中该句该编辑最先由谁解决
@@ -75,8 +90,11 @@ BENCHMARKS = {
     "sig14": {"file": "sig14_gold.json", "lang": "zh", "splits": ["sig14"], "beta": 1.0},
     "cctc": {"file": "cctc_gold.json", "lang": "zh", "splits": ["cctc"], "beta": 0.5},
     "midu": {"file": "midu_gold.json", "lang": "zh", "splits": ["midu"], "beta": 0.5},
+    "miduf": {"file": "miduf_gold.json", "lang": "zh", "splits": ["miduf"], "beta": 0.5},
     "ctc21": {"file": "ctc21_gold.json", "lang": "zh", "splits": ["ctc21"], "beta": 0.5},
     "jfleg": {"file": "jfleg_gold.json", "lang": "en", "splits": ["dev", "test"], "beta": 0.5},
+    # CEC-Blind 盲测：零曝光自建语料（cec-corpus 三道闸 + 专家复核；审校大赛题源）
+    "cecblind": {"file": "cecblind_gold.json", "lang": "zh", "splits": ["eval"], "beta": 0.5},
 }
 
 
@@ -175,6 +193,213 @@ def get_settings(server: str) -> dict:
 
 def put_settings(server: str, **fields) -> dict:
     return api_put(server, "/gec/settings", fields)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# provider 臂（第三批）：臂 = provider:<identity>[@<实例>]，docs/EVAL_PROVIDERS.md §2
+# ─────────────────────────────────────────────────────────────────────────────
+
+class ProviderBlocked(RuntimeError):
+    """离线模式/端点未上线等配置性拦截 → 本次 run 直接终止（不是逐句缺口）。"""
+
+
+class ProviderGap(RuntimeError):
+    """E3 跳闸/服务故障（熔断打开、不可达…）→ 该句记缺口，run 继续 + 报告标注。"""
+
+
+def parse_provider_arm(arm):
+    """`provider:<identity>[@<实例>]` → (identity, 实例|None)；非 provider 臂返回 None。"""
+    if not arm or not arm.startswith("provider:"):
+        return None
+    body = arm[len("provider:"):]
+    if not body:
+        return None
+    identity, _, inst = body.partition("@")
+    return identity or None, inst or None
+
+
+def arm_slug(arm: str) -> str:
+    # report_id 里嵌臂名：':' '@' 会被 _report_path 白名单剔掉，破坏写/读往返
+    return arm.replace(":", "-").replace("@", "-")
+
+
+def arm_banned_forms(arm: str, resolved: dict | None) -> list:
+    """E2 双形态匹配：裸臂串与解析后的身份短形/实例全名都算禁用。"""
+    forms = [arm]
+    if resolved:
+        forms += [f"provider:{resolved['identity']}", resolved["arm_name"]]
+    return list(dict.fromkeys(forms))
+
+
+def parse_file_arm(arm):
+    """`file:<vendor>` → vendor；非文件臂返回 None（docs/EVAL_PROVIDERS.md §9）。"""
+    if not arm or not arm.startswith("file:"):
+        return None
+    return arm[len("file:"):] or None
+
+
+def resolve_offline_run(benchmark: str, split, digest: str, vendor: str) -> dict | None:
+    """按 数据集@digest + 厂商 取最新已回收任务包；无则 None（发起前先 export+ingest）。"""
+    picked = None
+    for rid, run in _load_json_map(OFFLINE_FILE).items():
+        if (run.get("benchmark"), run.get("split"), run.get("digest")) != (benchmark, split, digest):
+            continue
+        v = (run.get("vendors") or {}).get(vendor)
+        if v and (picked is None or v["ingested_at"] > picked[1]["ingested_at"]):
+            picked = (rid, v)
+    if picked is None:
+        return None
+    rid, v = picked
+    return {"orun_id": rid, "vendor": vendor, "cache_file": v["cache_file"],
+            "endpoint_fp": v["endpoint_fp"],
+            "summary": {k: v.get(k) for k in ("n_proposals", "downgraded",
+                                              "unattributed", "format_revisions",
+                                              "artifact_sha256", "parser_version")}}
+
+
+def resolve_provider_arm(server: str, arm: str) -> dict:
+    """provider 臂 → 端点（存在 + 已上线 + 过 E6 门）；错误抛 ValueError（文案直出 400）。"""
+    parsed = parse_provider_arm(arm)
+    if parsed is None or not parsed[0]:
+        raise ValueError(f"provider 臂缺少身份：provider:<identity>[@<实例短名>]（{arm}）")
+    identity, inst = parsed
+    try:
+        reg = api_get(server, "/gec/providers")
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(f"provider 臂读不到端点注册表（api-server 在跑？）：{e}") from e
+    eps = [ep for ep in reg.get("endpoints", []) if ep.get("identity") == identity]
+    if inst:
+        eps = [ep for ep in eps if ep.get("id") == inst]
+    if not eps:
+        raise ValueError(f"provider 臂解析不到端点：{arm}（端点管理未登记）")
+    online = [ep for ep in eps if ep.get("enabled") and ep.get("gate_passed")]
+    if not online:
+        raise ValueError(f"端点 {arm} 未上线（需过 E6 探测门且处于上线态）；发起页应置灰置")
+    if len(online) > 1 and not inst:
+        raise ValueError(f"身份 {identity} 有多个在线实例，请用 provider:{identity}@<实例短名>")
+    ep = online[0]
+    return {"identity": identity, "endpoint_id": ep["id"],
+            "fingerprint": ep.get("fingerprint") or "", "arm_name": ep.get("arm_name") or arm}
+
+
+def provider_call(server: str, endpoint_id: str, text: str, timeout: float = 180.0) -> dict:
+    """POST /gec/providers/call；403/404/409 → ProviderBlocked，5xx → ProviderGap（E3）。"""
+    body = json.dumps({"endpoint_id": endpoint_id, "text": text}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{server.rstrip('/')}/gec/providers/call", data=body,
+        headers=_auth({"Content-Type": "application/json"}),
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        except Exception:  # noqa: BLE001
+            detail = ""
+        if e.code == 403:
+            raise ProviderBlocked(f"离线模式拦截 provider 臂：{detail}") from e
+        if e.code in (404, 409):
+            raise ProviderBlocked(f"provider 臂端点不可用：{detail}") from e
+        raise ProviderGap(f"HTTP {e.code}: {detail}") from e
+
+
+def _load_json_map(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _load_keys(path: Path) -> dict:
+    """keys 侧文件 → sid → 行（缺行/坏行跳过）。"""
+    rows = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return rows
+    for line in lines:
+        try:
+            row = json.loads(line)
+            rows[row["sid"]] = row
+        except (json.JSONDecodeError, KeyError):
+            continue
+    return rows
+
+
+def _dump_json_map(path: Path, data: dict):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def batch_policy_lock(path: Path, batch_id: str, policy: str) -> str | None:
+    """批次级冒烟锁：首次发起的策略落盘；同 batch 改策略 → 返回错误文案（发起即锁，
+    改策略 = 另开新批次，docs/EVAL_PROVIDERS.md §7）。None = 通过。"""
+    reg = _load_json_map(path)
+    seen = reg.get(batch_id)
+    if seen is None:
+        reg[batch_id] = policy
+        _dump_json_map(path, reg)
+        return None
+    if seen != policy:
+        return (f"本批已锁定冒烟策略「{seen}」（同批不改；要改策略请另开新批次），"
+                f"本次请求「{policy}」")
+    return None
+
+
+def smoke_passed_get(path: Path, fingerprint: str) -> bool:
+    return bool(fingerprint) and bool(_load_json_map(path).get(fingerprint))
+
+
+def smoke_passed_mark(path: Path, fingerprint: str, run_ref: str):
+    if not fingerprint:
+        return
+    reg = _load_json_map(path)
+    reg.setdefault(fingerprint, []).append(run_ref)
+    _dump_json_map(path, reg)
+
+
+def smoke_phase_items(items, subset, seed, benchmark, split, key="smoke") -> list:
+    """冒烟抽样：min(subset 或 SMOKE_N, 全量) 句，确定性抽样（可复现）。"""
+    n = min(subset or SMOKE_N, len(items))
+    rng = random.Random(f"{seed}:{benchmark}:{split}:{key}")
+    return rng.sample(items, n)
+
+
+def _kset(row_keys, field):
+    return {(k[0], k[1], tuple(k[2])) for k in row_keys.get(field, [])}
+
+
+def _krow(ed_list, text) -> list:
+    """编辑列表 → keys 侧文件的严格键行（与 score_sentences 同口径 norm_span）。"""
+    out = []
+    for e in ed_list:
+        op, ref, span = edit_key(e, text)
+        out.append([op, ref, list(span)])
+    return out
+
+
+def arm_delta(base_rows: dict, prov_rows: dict) -> dict | None:
+    """provider 臂相对基线的严格键增量（keys 侧文件 sid → {gold,pred,gap?}）。
+
+    增量召回 = 基线未命中而 provider 臂命中的 gold 编辑占比；增量 FP = provider 臂
+    严格 FP 键不在基线 FP 集的句级计数；一致率 = 同句 pred 严格键集相等占比
+    （基线对照；与「双臂一致率 = 同句跑两遍」口径不同）。任一侧缺口句不计入。"""
+    common = [sid for sid, row in prov_rows.items()
+              if sid in base_rows and not row.get("gap") and not base_rows[sid].get("gap")]
+    if not common:
+        return None
+    total_gold = new_hits = inc_fp = consistent = 0
+    for sid in common:
+        gold, base_p, prov_p = (_kset(base_rows[sid], "gold"), _kset(base_rows[sid], "pred"),
+                                _kset(prov_rows[sid], "pred"))
+        total_gold += len(gold)
+        new_hits += len(gold & prov_p - base_p)
+        inc_fp += len((prov_p - gold) - (base_p - gold))
+        consistent += int(prov_p == base_p)
+    return {"incremental_recall": round(new_hits / total_gold, 4) if total_gold else 0.0,
+            "incremental_recall_n": new_hits,
+            "incremental_fp": inc_fp,
+            "consistency": round(consistent / len(common), 4)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -496,6 +721,10 @@ def run_eval_job(job: dict, server: str, cfg: dict):
     workers = max(1, min(16, int(cfg.get("workers", 8))))
     fresh = bool(cfg.get("fresh"))
     version = cfg.get("version")  # None = registry 当前版
+    provider = cfg.get("provider")  # 路由已解析的 provider 端点；None = 非 provider 臂
+    offline = cfg.get("offline")  # 文件臂已回收任务包（export+ingest 完成）；None = 非离线臂
+    policy = cfg.get("smoke_policy") or "smoke_then_full"
+    batch_id = cfg.get("batch_id")
 
     def fail(msg: str):
         job["status"] = "error"
@@ -513,37 +742,44 @@ def run_eval_job(job: dict, server: str, cfg: dict):
         if not items:
             return fail(f"gold 为空（benchmark={benchmark} split={split}）")
 
-        # 1) 设置快照
-        settings = get_settings(server)
-        snapshot = {
-            "llm_model_id": settings.get("llm_model_id", ""),
-            "decision_enabled": settings.get("decision", {}).get("enabled"),
-            "l3_enabled": settings.get("l3", {}).get("enabled"),
-            "knowledge_enabled": settings.get("knowledge_enabled", True),
-        }
-        # 2) 应用目标配置（换臂 + 消融）
-        put_body = {}
-        if arm != "current":
-            put_body["llm_model_id"] = arm
-        if ablation:
-            if ablation.get("decision") is False:
-                put_body["decision"] = {"enabled": False}
-            if ablation.get("l3") is False:
-                put_body["l3"] = {"enabled": False}
-            if ablation.get("knowledge") is False:
-                put_body["knowledge_enabled"] = False
-        if put_body:
-            put_settings(server, **put_body)
-        eff = get_settings(server)
-        job["config"] = {
-            "llm_model_id": eff.get("llm_model_id"),
-            "llm_model": eff.get("llm", {}).get("model"),
-            "llm_enabled": eff.get("llm", {}).get("enabled"),
-            "decision_enabled": eff.get("decision", {}).get("enabled"),
-            "l3_enabled": eff.get("l3", {}).get("enabled"),
-            "knowledge_enabled": eff.get("knowledge_enabled", True),
-            "embedding_configured": bool(eff.get("embedding", {}).get("endpoint")),
-        }
+        # 1) 设置快照（文件臂不碰服务端设置，也不碰 api-server）
+        if offline:
+            job["config"] = {"arm": arm, "offline": {
+                k: offline[k] for k in ("orun_id", "vendor", "endpoint_fp")}}
+        else:
+            settings = get_settings(server)
+            snapshot = {
+                "llm_model_id": settings.get("llm_model_id", ""),
+                "decision_enabled": settings.get("decision", {}).get("enabled"),
+                "l3_enabled": settings.get("l3", {}).get("enabled"),
+                "knowledge_enabled": settings.get("knowledge_enabled", True),
+            }
+            # 2) 应用目标配置（换臂 + 消融；provider 臂断不可当 llm_model_id 下发）
+            put_body = {}
+            if arm != "current" and not provider:
+                put_body["llm_model_id"] = arm
+            if ablation:
+                if ablation.get("decision") is False:
+                    put_body["decision"] = {"enabled": False}
+                if ablation.get("l3") is False:
+                    put_body["l3"] = {"enabled": False}
+                if ablation.get("knowledge") is False:
+                    put_body["knowledge_enabled"] = False
+            if put_body:
+                put_settings(server, **put_body)
+            eff = get_settings(server)
+            job["config"] = {
+                "llm_model_id": eff.get("llm_model_id"),
+                "llm_model": eff.get("llm", {}).get("model"),
+                "llm_enabled": eff.get("llm", {}).get("enabled"),
+                "decision_enabled": eff.get("decision", {}).get("enabled"),
+                "l3_enabled": eff.get("l3", {}).get("enabled"),
+                "knowledge_enabled": eff.get("knowledge_enabled", True),
+                "embedding_configured": bool(eff.get("embedding", {}).get("endpoint")),
+                "arm": arm,  # referenced_reports（删除引用检查）靠它认臂
+            }
+            if provider:
+                job["config"]["provider"] = dict(provider)
     except G.RegistryError as e:
         return fail(str(e))
     except Exception as e:  # noqa: BLE001
@@ -553,21 +789,45 @@ def run_eval_job(job: dict, server: str, cfg: dict):
                                  "digest": manifest["digest"]}
     job["config"]["scorer"] = scorer
 
-    cpath = cache_path(benchmark, split, arm, ablation, mode, subset,
-                       digest8=G.digest8(manifest["digest"]))
+    endpoint_fp = (provider or {}).get("fingerprint") or (offline or {}).get("endpoint_fp") or None
+    cpath = cache_path(benchmark, split, arm_slug(arm), ablation, mode, subset,
+                       digest8=G.digest8(manifest["digest"]), endpoint_fp=endpoint_fp)
+    offline_cache = load_cache(Path(offline["cache_file"])) if offline else {}
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     if fresh:
         if cpath.exists():
             cpath.unlink()
-    cache = load_cache(cpath)
     force = mode == "capability"
     # funnel = 自然级联（level 2：L3 门控，LLM 只跑长尾）；
     # capability = force_llm（level 1 + 强制 LLM，测各层能力）
     level = 2 if mode == "funnel" else 1
 
-    def one(text: str) -> dict:
+    def one(text: str, cache: dict, path: Path) -> dict:
+        if offline:
+            # 文件臂：不碰网络，只读回收时落盘的封存缓存；缺样本 = 缺口，run 继续
+            rec = offline_cache.get(text)
+            if rec is None:
+                raise ProviderGap("离线臂未回收该句（交付物缺该样本或对齐失败）")
+            return rec
         rec = cache.get(text)
         if rec is not None:
+            return rec
+        if provider:
+            # provider 臂：走 /gec/providers/call，不经 /gec/detect；原始 issues
+            # 逐句封存进句子缓存（打分是报告期可复算视图，不回刷 provider）
+            resp = provider_call(server, provider["endpoint_id"], text)
+            rec = {
+                "text": text,
+                "errors": resp.get("errors") or [],
+                "preds": to_pred_edits(resp.get("errors") or []),
+                "llm_ran": False,
+                "llm_ms": 0,
+                "raw": resp.get("issues") or [],
+                "latency_ms": resp.get("latency_ms"),
+                "ts": now_iso(),
+            }
+            append_cache(path, rec)
+            cache[text] = rec
             return rec
         resp = detect(server, lang, text, force_llm=force, level=level)
         timings = resp.get("timings") or {}
@@ -586,21 +846,30 @@ def run_eval_job(job: dict, server: str, cfg: dict):
             "decision_abstained": resp.get("decision_abstained", False),
             "ts": now_iso(),
         }
-        append_cache(cpath, rec)
+        append_cache(path, rec)
         cache[text] = rec
         return rec
 
-    # 3) 逐句检测（并发 + 进度）
-    job["status"] = "running"
-    job["progress"] = {"done": 0, "total": len(items)}
-    results, failed = [], 0
-    try:
+    def run_pass(pass_items, path: Path, phase: str) -> tuple:
+        """一个阶段的逐句检测（缓存读写 + 进度 + E3 缺口计数）。"""
+        cache = load_cache(path)
+        job["status"] = "running"
+        job["progress"] = {"done": 0, "total": len(pass_items), "phase": phase}
+        results, failed, gaps = [], 0, []
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {pool.submit(one, it["src"]): it for it in items}
+            futs = {pool.submit(one, it["src"], cache, path): it for it in pass_items}
             for fut in concurrent.futures.as_completed(futs):
                 it = futs[fut]
                 try:
                     results.append(fut.result())
+                except ProviderGap as e:
+                    gaps.append(it["src"])
+                    results.append({
+                        "text": it["src"], "preds": [], "llm_ran": False,
+                        "llm_ms": 0, "errors": [], "gap": str(e),
+                    })
+                except ProviderBlocked:
+                    raise
                 except Exception as e:  # noqa: BLE001
                     failed += 1
                     import traceback
@@ -611,13 +880,59 @@ def run_eval_job(job: dict, server: str, cfg: dict):
                         "error": f"{type(e).__name__}: {e}",
                     })
                 job["progress"]["done"] += 1
+        return results, failed, gaps
+
+    # 3) 批次级冒烟门（发起即锁）：smoke_then_full 先抽样后全量；smoke_only 仅抽样；
+    #    新 provider 端点（指纹无冒烟通过标记）即使 policy=full 也强制先冒烟
+    #    （§1 新端点首跑禁缓存同类门；本次 run 自动升级，不算改批次策略）。
+    results, failed, smoke_only = [], 0, False
+    scored_items = items
+    need_smoke = policy in ("smoke_then_full", "smoke_only") or bool(
+        provider and not smoke_passed_get(SMOKE_FILE, provider["fingerprint"]))
+    if provider and need_smoke and policy == "full":
+        job.setdefault("warnings", []).append(
+            "provider 新端点首跑：已自动改为先冒烟后全量（本次 run 内升级，不改批次锁定）")
+    try:
+        if need_smoke:
+            s_items = smoke_phase_items(items, cfg.get("smoke_subset"), seed, benchmark, split)
+            scpath = cache_path(benchmark, split, arm_slug(arm), ablation, mode,
+                                len(s_items), digest8=G.digest8(manifest["digest"]),
+                                endpoint_fp=endpoint_fp)
+            if fresh and scpath.exists():
+                scpath.unlink()
+            s_res, s_failed, s_gaps = run_pass(s_items, scpath, "smoke")
+            if s_failed:
+                return fail(f"冒烟失败（{s_failed}/{len(s_items)} 句调用失败），全量未执行；"
+                            f"检查端点/设置后重发起")
+            if provider:
+                smoke_passed_mark(SMOKE_FILE, provider["fingerprint"], job["id"])
+            if policy == "smoke_only":
+                scored_items, results, failed = s_items, s_res, s_failed
+                smoke_only = True
+            else:
+                # 冒烟句结果迁入全量缓存：同批冒烟句不二次实调（付费端点成本纪律）；
+                # 文件臂本就零实调（one 直读封存缓存），无需迁移
+                if not offline:
+                    have = set(load_cache(cpath))
+                    with open(cpath, "a", encoding="utf-8") as f:
+                        for rec in s_res:
+                            if not rec.get("failed") and not rec.get("gap") \
+                                    and rec.get("text") not in have:
+                                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            results, failed, _ = run_pass(items, cpath, "full")
+        else:
+            results, failed, _ = run_pass(items, cpath, "full")
+    except ProviderBlocked as e:
+        return fail(f"provider 臂被拦截：{e}")
     finally:
-        # 4) 恢复设置（无论成败）
+        # 4) 恢复设置（无论成败；provider 臂未动过 llm_model_id，也无需恢复）
         try:
             restore = {}
-            if arm != "current":
+            if offline:
+                pass  # 文件臂未动任何设置
+            elif arm != "current" and not provider:
                 restore["llm_model_id"] = snapshot["llm_model_id"]
-            if ablation:
+            if ablation and not offline:
                 if ablation.get("decision") is False and snapshot["decision_enabled"]:
                     restore["decision"] = {"enabled": True}
                 if ablation.get("l3") is False and snapshot["l3_enabled"]:
@@ -629,10 +944,10 @@ def run_eval_job(job: dict, server: str, cfg: dict):
         except Exception:  # noqa: BLE001
             job.setdefault("warnings", []).append("设置恢复失败，请手动检查 /gec/settings")
 
-    # 5) 计分（按 gold 顺序对齐）
+    # 5) 计分（按 gold 顺序对齐；smoke_only 只对抽样集计分）
     by_text = {r["text"]: r for r in results}
     sentences = []
-    for it in items:
+    for it in scored_items:
         rec = by_text.get(it["src"])
         if rec is None:
             continue
@@ -644,12 +959,14 @@ def run_eval_job(job: dict, server: str, cfg: dict):
             "llm_ms": rec.get("llm_ms", 0),
         })
     scored = score_sentences(sentences, beta=beta)
+    gap_ids = [G.sent_id(r["text"]) for r in results if r.get("gap")]
+    lat = sorted(r["latency_ms"] for r in results if isinstance(r.get("latency_ms"), (int, float)))
 
     report_id = (
         f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         f"_{benchmark}" + (f"_{split}" if split else "")
-        + f"_{arm}" + (f"_abl_{abl_fp(ablation)}" if ablation else "")
-        + f"_{mode}"
+        + f"_{arm_slug(arm)}" + (f"_abl_{abl_fp(ablation)}" if ablation else "")
+        + f"_{mode}" + ("_smoke" if smoke_only else "")
     )
     report = {
         "id": report_id,
@@ -663,17 +980,43 @@ def run_eval_job(job: dict, server: str, cfg: dict):
         "ablation": ablation,
         "dataset": {"name": benchmark, "version": manifest["version"],
                      "digest": manifest["digest"],
+                     "provider_contamination": manifest.get("provider_contamination"),
                      "n_gold_edits": scored["n_gold_edits"]},
         "scorer": scorer,
         "config": job.get("config"),
+        "provider": dict(provider,
+                         latency_ms_p50=lat[len(lat) // 2] if lat else None,
+                         latency_ms_p95=lat[min(len(lat) - 1, int(len(lat) * 0.95))] if lat else None,
+                         smoke_passed=bool(provider)) if provider else None,
+        "offline": dict(offline["summary"], run_id=offline["orun_id"],
+                        vendor=offline["vendor"]) if offline else None,
+        "provider_gaps": {"count": len(gap_ids), "sentence_ids": gap_ids},
+        "batch_id": batch_id,
+        "smoke_policy": policy,
+        "smoke_only": smoke_only,
+        "cache_file": cpath.name,
         "sentences": {
-            "total": len(items),
-            "ok": len(items) - failed,
+            "total": len(scored_items),
+            "ok": len(scored_items) - failed,
             "failed": failed,
         },
         **scored,
     }
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    # 严格键侧文件：compare/C03 矩阵的增量召回/增量 FP/一致率底稿（句级严格键）
+    kpath = REPORTS_DIR / f"{report_id}.keys.jsonl"
+    with open(kpath, "w", encoding="utf-8") as f:
+        for it in scored_items:
+            rec = by_text.get(it["src"])
+            if rec is None:
+                continue
+            row = {"sid": G.sent_id(it["src"])}
+            if rec.get("gap"):
+                row["gap"] = rec["gap"]
+            row["gold"] = _krow(it.get("edits") or [], it["src"])
+            row["pred"] = _krow(rec.get("preds") or [], it["src"])
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    report["keys_file"] = kpath.name
     rpath = REPORTS_DIR / f"{report_id}.json"
     rpath.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     mpath = REPORTS_DIR / f"{report_id}.md"
@@ -698,6 +1041,28 @@ def render_markdown(r: dict) -> str:
     if ds:
         lines.append(f"- 数据集：{ds.get('name')}@{ds.get('version')} "
                      f"digest={G.digest8(ds['digest'])}")
+        if ds.get("provider_contamination") == "possible":
+            lines.append("- ⚠ 数据集可能被 provider 污染：provider 臂横向结论必须带「污染不可排除」")
+    pv = r.get("provider")
+    if pv:
+        lines.append(f"- provider 臂：{pv.get('arm_name')}（端点指纹 {pv.get('fingerprint') or '?'}；"
+                     f"p50 {pv.get('latency_ms_p50')}ms / p95 {pv.get('latency_ms_p95')}ms；"
+                     f"冒烟{'通过' if pv.get('smoke_passed') else '未通过'}）")
+        if r.get("cache_file"):
+            lines.append(f"- 原始输出封存：逐句缓存 {r['cache_file']}（打分器修正只重打分，不回刷）")
+    ofl = r.get("offline")
+    if ofl:
+        lines.append(f"- 离线臂 file:{ofl['vendor']}：任务包 {ofl['run_id']}；解析器 "
+                     f"{ofl['parser_version']}；提案 {ofl['n_proposals']}（降级段落级 "
+                     f"{ofl['downgraded']}，未归属 {ofl['unattributed']}，格式修订 "
+                     f"{ofl['format_revisions']}）；交付物 {ofl['artifact_sha256']}")
+    pg = r.get("provider_gaps") or {}
+    if pg.get("count"):
+        ids = pg.get("sentence_ids") or []
+        lines.append(f"- ⚠ E3 缺口：{pg['count']} 句 provider 调用失败，按无预测计分（是缺口，不是零分）："
+                     + "、".join(ids[:10]) + ("…" if len(ids) > 10 else ""))
+    if r.get("smoke_only"):
+        lines.append("- 注：本报告仅冒烟抽样（smoke_only），用于连通/成本验证，不作 gate 结论")
     sc = r.get("scorer") or {}
     if sc:
         lines.append(f"- 量具：{sc.get('digest', '')} @ {sc.get('commit', '')}")
@@ -768,6 +1133,7 @@ def _report_path(report_id: str) -> Path:
 
 def build_app(server: str | None = None):
     from fastapi import FastAPI, HTTPException
+    from fastapi.responses import FileResponse
     from pydantic import BaseModel
 
     server = (server or os.environ.get("GEC_API") or "http://127.0.0.1:4801").rstrip("/")
@@ -784,6 +1150,10 @@ def build_app(server: str | None = None):
         seed: int = 42
         workers: int = 8
         fresh: bool = False
+        # 第三批：批次级冒烟锁 + provider 臂（arm = provider:<identity>[@<实例>]）
+        batch_id: str | None = None
+        smoke_policy: str = "smoke_then_full"  # smoke_then_full / smoke_only / full
+        smoke_subset: int | None = None  # 冒烟抽样量（缺省 SMOKE_N）
 
     @app.get("/health")
     def health():
@@ -798,13 +1168,35 @@ def build_app(server: str | None = None):
             raise HTTPException(400, f"未知 split: {req.split}")
         if req.mode not in ("capability", "funnel", "rules"):
             raise HTTPException(400, "mode 必须是 capability / funnel / rules")
+        if req.smoke_policy not in ("smoke_then_full", "smoke_only", "full"):
+            raise HTTPException(400, "smoke_policy 必须是 smoke_then_full / smoke_only / full")
+        if req.batch_id:
+            lock_err = batch_policy_lock(BATCH_FILE, req.batch_id, req.smoke_policy)
+            if lock_err:
+                raise HTTPException(409, lock_err)
         # 封存物门：registry 解析（缺版即拒）+ arms_banned 执法（E2）在起线程前完成
         try:
             manifest = G.resolve(req.benchmark, req.version)
         except G.RegistryError as e:
             raise HTTPException(400, f"registry: {e}")
-        if req.arm in (manifest.get("arms_banned") or []):
-            raise HTTPException(400, f"E2: 臂 {req.arm} 被数据集 "
+        provider = None
+        if parse_provider_arm(req.arm):
+            try:
+                provider = resolve_provider_arm(server, req.arm)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        offline = None
+        vendor = parse_file_arm(req.arm)
+        if vendor is not None:
+            offline = resolve_offline_run(req.benchmark, req.split, manifest["digest"], vendor)
+            if offline is None:
+                raise HTTPException(400, f"文件臂 file:{vendor}：该数据集@digest 尚无已回收交付物"
+                                         "（先 /eval/offline/export 导出任务包，交付后"
+                                         " /eval/offline/ingest 回收解析）")
+        banned = manifest.get("arms_banned") or []
+        hit = next((f for f in arm_banned_forms(req.arm, provider) if f in banned), None)
+        if hit:
+            raise HTTPException(400, f"E2: 臂 {hit} 被数据集 "
                                      f"{req.benchmark}@{manifest['version']} 禁用（arms_banned）")
         if not RUN_LOCK.acquire(blocking=False):
             raise HTTPException(409, "已有评测任务在运行（全局设置互斥）；请等待其完成")
@@ -817,7 +1209,12 @@ def build_app(server: str | None = None):
             }
             with JOBS_LOCK:
                 JOBS[job_id] = job
-            threading.Thread(target=_run_guarded, args=(job, server, req.model_dump()),
+            cfg = req.model_dump()
+            cfg["provider"] = provider  # 路由已解析；run_eval_job 据此分流 detect 路径
+            if offline:
+                cfg["offline"] = offline
+                cfg["mode"] = OFFLINE_MODE  # 文件臂 mode 无语义，与 ingest 写的缓存键对齐
+            threading.Thread(target=_run_guarded, args=(job, server, cfg),
                            daemon=True).start()
             return {"job_id": job_id, "status": job["status"],
                     "dataset": {"name": req.benchmark, "version": manifest["version"],
@@ -826,6 +1223,170 @@ def build_app(server: str | None = None):
             RUN_LOCK.release()
             raise
 
+    # ── 离线臂（文件臂）端点（docs/EVAL_PROVIDERS.md §9）──────────────────────
+
+    class OfflineExportRequest(BaseModel):
+        benchmark: str
+        split: str | None = None
+        version: str | None = None
+        confirm: bool = False  # 已回收过仍再导出 = 另起一批，需显式确认
+
+    @app.post("/eval/offline/export")
+    def offline_export(req: OfflineExportRequest):
+        """任务包导出：gold → task.docx（锚点行+原文）+ task_manifest.json（offset 映射）。"""
+        if req.benchmark not in BENCHMARKS:
+            raise HTTPException(400, f"未知基准: {req.benchmark}（可用: {list(BENCHMARKS)}）")
+        try:
+            items, _spec, manifest = load_gold(req.benchmark, req.split, req.version)
+        except G.RegistryError as e:
+            raise HTTPException(400, f"registry: {e}") from e
+        reg = _load_json_map(OFFLINE_FILE)
+        for rid, run in reg.items():
+            if (run.get("benchmark"), run.get("split"), run.get("digest")) \
+                    != (req.benchmark, req.split, manifest["digest"]):
+                continue
+            if run.get("vendors"):
+                if not req.confirm:
+                    raise HTTPException(409, f"已跑过提醒：数据集@digest 已有已回收任务包 "
+                                             f"{rid}（厂商 {sorted(run['vendors'])}）；同批不改，"
+                                             "重发新任务包 = 另开一批，需 confirm=true")
+                break
+        orun_id = short_id("offline", req.benchmark, str(req.split),
+                           manifest["digest"], now_iso())
+        out_dir = OFFLINE_DIR / orun_id
+        m = OA.export_task_package(items, benchmark=req.benchmark,
+                                   version=manifest["version"], digest=manifest["digest"],
+                                   out_dir=out_dir, sent_id=G.sent_id)
+        reg[orun_id] = {"benchmark": req.benchmark, "split": req.split,
+                        "version": manifest["version"], "digest": manifest["digest"],
+                        "n_samples": m["n_samples"], "exported_at": m["exported_at"],
+                        "dir": str(out_dir), "vendors": {}}
+        _dump_json_map(OFFLINE_FILE, reg)
+        return {"orun_id": orun_id, "n_samples": m["n_samples"],
+                "task_docx": str(out_dir / "task.docx"),
+                "task_manifest": str(out_dir / "task_manifest.json")}
+
+    class OfflineIngestRequest(BaseModel):
+        orun_id: str
+        vendor: str
+        # 交付物（厂商回传的批注版/修订版 .docx）二选一：base64（UI 上传）或本地路径
+        artifact_base64: str | None = None
+        artifact_path: str | None = None
+        force: bool = False  # gold 已发新版时强行回收（默认拒，E1 同类门）
+
+    @app.post("/eval/offline/ingest")
+    def offline_ingest(req: OfflineIngestRequest):
+        """交付物回收：原样封存 → 解析修订/批注 → 对齐进臂缓存（与在线臂同管道）。"""
+        reg = _load_json_map(OFFLINE_FILE)
+        run = reg.get(req.orun_id)
+        if run is None:
+            raise HTTPException(404, "离线任务包不存在（先 /eval/offline/export）")
+        import base64 as _b64
+        if req.artifact_base64:
+            try:
+                data = _b64.b64decode(req.artifact_base64, validate=True)
+            except Exception as e:
+                raise HTTPException(400, f"artifact_base64 解码失败: {e}") from e
+        elif req.artifact_path:
+            src = Path(req.artifact_path)
+            if not src.exists():
+                raise HTTPException(400, f"交付物不存在: {src}")
+            data = src.read_bytes()
+        else:
+            raise HTTPException(400, "artifact_base64 与 artifact_path 至少给一个")
+        if not req.force:
+            try:
+                cur = G.resolve(run["benchmark"], run["version"])
+            except G.RegistryError as e:
+                raise HTTPException(400, f"registry: {e}") from e
+            if cur["digest"] != run["digest"]:
+                raise HTTPException(409, f"E1: {run['benchmark']}@{run['version']} 已发新版"
+                                         "（digest 与任务包不符）；重导任务包或 force=true")
+        artifact_sha = OA.sha256_bytes(data)
+        run_dir = Path(run["dir"])
+        sealed = run_dir / f"artifact-{arm_slug(req.vendor)}-{artifact_sha.split(':')[-1][:8]}.docx"
+        if not sealed.exists():
+            sealed.write_bytes(data)  # 原样封存，禁后续改写
+        task_manifest = json.loads((run_dir / "task_manifest.json").read_text(encoding="utf-8"))
+        parsed = OA.parse_vendor_docx(data)
+        aligned = OA.align(parsed, task_manifest)
+        fp = OA.offline_fingerprint(run["digest"], artifact_sha)
+        arm = f"file:{req.vendor}"
+        cpath = cache_path(run["benchmark"], run.get("split"), arm_slug(arm), None,
+                           OFFLINE_MODE, None, digest8=G.digest8(run["digest"]),
+                           endpoint_fp=fp)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        n_props = 0
+        with open(cpath, "w", encoding="utf-8") as f:
+            for smp in task_manifest["samples"]:
+                row = aligned["rows"].get(smp["sid"], {"proposals": [], "comments": [],
+                                                       "format_revisions": 0})
+                text = smp["text"]
+                # 解析器产字符坐标 span；生产/gold 打分全程 UTF-8 字节坐标（同蜜度
+                # adapter「回到字节坐标」口径），落缓存前统一换算
+                errors = [{"original": p["original"], "correction": p["correction"],
+                           "span": [len(text[:a].encode("utf-8")) for a in p["span"]],
+                           "source": "provider",
+                           "type": p["type"], "explanation": p["explanation"]}
+                          for p in row["proposals"]]
+                rec = {"text": text, "errors": errors,
+                       "preds": to_pred_edits(errors),
+                       "llm_ran": False, "llm_ms": 0,
+                       "raw": {"comments": row["comments"],
+                               "format_revisions": row["format_revisions"]},
+                       "offline": {"orun_id": req.orun_id, "vendor": req.vendor,
+                                   "artifact_sha256": artifact_sha,
+                                   "downgraded": sum(1 for p in row["proposals"]
+                                                     if not p["located"])},
+                       "ts": now_iso()}
+                n_props += len(row["proposals"])
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        (run_dir / f"aligned-{arm_slug(req.vendor)}.json").write_text(
+            json.dumps({"downgraded": aligned["downgraded"],
+                        "unattributed": aligned["unattributed"],
+                        "anchorless": aligned["anchorless"],
+                        "n_windows": aligned["n_windows"],
+                        "n_samples": aligned["n_samples"]},
+                       ensure_ascii=False, indent=1), encoding="utf-8")
+        run.setdefault("vendors", {})[req.vendor] = {
+            "artifact_sha256": artifact_sha, "sealed": str(sealed),
+            "ingested_at": now_iso(), "cache_file": str(cpath), "endpoint_fp": fp,
+            "parser_version": OA.PARSER_VERSION, "n_proposals": n_props,
+            "downgraded": len(aligned["downgraded"]),
+            "unattributed": len(aligned["unattributed"]),
+            "format_revisions": len(parsed["format_revisions"])}
+        _dump_json_map(OFFLINE_FILE, reg)
+        return {"orun_id": req.orun_id, "vendor": req.vendor,
+                "artifact_sha256": artifact_sha, "n_proposals": n_props,
+                "downgraded": len(aligned["downgraded"]),
+                "unattributed": len(aligned["unattributed"]),
+                "windows": f"{aligned['n_windows']}/{aligned['n_samples']}",
+                "arm": arm}
+
+    @app.get("/eval/offline/runs")
+    def offline_runs():
+        return _load_json_map(OFFLINE_FILE)
+
+    @app.get("/eval/offline/package/{orun_id}")
+    def offline_package(orun_id: str):
+        """任务包下载：该批次 task.docx（交厂商修订/批注用）。
+
+        文件名带基准与批次号，与台账行一一对应；目录优先用台账封存的
+        绝对路径（run["dir"]），缺失时按 OFFLINE_DIR/<orun_id> 重建。
+        """
+        reg = _load_json_map(OFFLINE_FILE)
+        run = reg.get(orun_id)
+        if run is None:
+            raise HTTPException(404, f"任务包不存在: {orun_id}")
+        base = Path(run.get("dir") or (OFFLINE_DIR / orun_id))
+        path = base / "task.docx"
+        if not path.exists():
+            raise HTTPException(404, f"task.docx 缺失: {path}")
+        return FileResponse(
+            path,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            filename=f"task-{run.get('benchmark', 'task')}-{orun_id}.docx",
+        )
 
     @app.get("/eval/job/{job_id}")
     def job_status(job_id: str):
@@ -850,6 +1411,11 @@ def build_app(server: str | None = None):
                     "n_gold_edits": r.get("n_gold_edits"),
                     "version": (r.get("dataset") or {}).get("version"),
                     "digest": (r.get("dataset") or {}).get("digest"),
+                    "contamination": (r.get("dataset") or {}).get("provider_contamination"),
+                    "fingerprint": (r.get("provider") or {}).get("fingerprint"),
+                    "latency_ms_p95": (r.get("provider") or {}).get("latency_ms_p95"),
+                    "gaps": (r.get("provider_gaps") or {}).get("count"),
+                    "smoke_only": r.get("smoke_only"),
                     "superseded_by": (
                         G.superseded_by(r["benchmark"], r["dataset"]["digest"])
                         if (r.get("dataset") or {}).get("digest") else None),
@@ -889,16 +1455,37 @@ def build_app(server: str | None = None):
         if len(uniq) > 1:
             raise HTTPException(400, "E5: gold digest 不一致，跨版本拒绝并排: "
                                      + json.dumps(dict(fp), ensure_ascii=False))
-        return {"comparable": True, "digest": uniq.pop(),
-                "reports": [{"id": r["id"], "benchmark": r["benchmark"],
-                             "split": r.get("split"), "arm": r["arm"], "mode": r["mode"],
-                             "version": r["dataset"].get("version"),
-                             "digest": r["dataset"]["digest"],
-                             "n_gold_edits": r["dataset"].get("n_gold_edits"),
-                             "f_beta": r.get("overall", {}).get("f_beta"),
-                             "p_strict": r.get("overall", {}).get("p_strict"),
-                             "r_strict": r.get("overall", {}).get("r_strict")}
-                            for r in reps]}
+        # C03 增量列底稿：基线（current 臂）keys 侧文件存在时，其余臂给增量召回/FP/一致率
+        base_rows = None
+        for r in reps:
+            if r["arm"] == "current":
+                kp = REPORTS_DIR / f"{r['id']}.keys.jsonl"
+                if kp.exists():
+                    base_rows = _load_keys(kp)
+                break
+        entries = []
+        for r in reps:
+            e = {"id": r["id"], "benchmark": r["benchmark"],
+                 "split": r.get("split"), "arm": r["arm"], "mode": r["mode"],
+                 "version": r["dataset"].get("version"),
+                 "digest": r["dataset"]["digest"],
+                 "n_gold_edits": r["dataset"].get("n_gold_edits"),
+                 "f_beta": r.get("overall", {}).get("f_beta"),
+                 "p_strict": r.get("overall", {}).get("p_strict"),
+                 "r_strict": r.get("overall", {}).get("r_strict"),
+                 "contamination": (r.get("dataset") or {}).get("provider_contamination"),
+                 "fingerprint": (r.get("provider") or {}).get("fingerprint"),
+                 "latency_ms_p95": (r.get("provider") or {}).get("latency_ms_p95"),
+                 "smoke_only": r.get("smoke_only")}
+            if r["arm"] == "current":
+                e["baseline"] = True
+            elif base_rows is not None:
+                kp = REPORTS_DIR / f"{r['id']}.keys.jsonl"
+                e.update(arm_delta(base_rows, _load_keys(kp)) if kp.exists() else
+                         {"incremental_recall": None, "incremental_fp": None,
+                          "consistency": None})
+            entries.append(e)
+        return {"comparable": True, "digest": uniq.pop(), "reports": entries}
 
     return app
 
@@ -1010,6 +1597,38 @@ def selftest():
     assert G.sent_id("x") == G.sent_id("x") and G.sent_id("x") != G.sent_id("y")
     cp = cache_path("mucgec", "dev", "current", None, "capability", None, digest8="deadbeef")
     assert cp.name == "mucgec_dev_current_none_capability_deadbeef.jsonl", cp.name
+    # 第三批：provider 臂解析/slug/E2 双形态/缓存端点指纹/批次冒烟锁/冒烟标记/增量纯函数
+    assert parse_provider_arm("current") is None and parse_provider_arm("cec3") is None
+    assert parse_provider_arm("provider:midu") == ("midu", None)
+    assert parse_provider_arm("provider:midu@ep1") == ("midu", "ep1")
+    assert arm_slug("provider:midu@ep1") == "provider-midu-ep1"
+    assert re.sub(r"[^A-Za-z0-9_.+-]", "", arm_slug("provider:midu@ep1")) == arm_slug("provider:midu@ep1")
+    assert arm_banned_forms("provider:midu@ep1", {"identity": "midu", "arm_name": "provider:midu@ep1"}) \
+        == ["provider:midu@ep1", "provider:midu"]
+    cp2 = cache_path("cscd", "cscd", arm_slug("provider:midu@ep1"), None, "funnel",
+                     digest8="abcd1234", endpoint_fp="0123456789ab")
+    assert cp2.name == "cscd_cscd_provider-midu-ep1_none_funnel_abcd1234_0123456789ab.jsonl", cp2.name
+    with tempfile.TemporaryDirectory() as td:
+        bp, sp = Path(td) / "b.json", Path(td) / "s.json"
+        assert batch_policy_lock(bp, "b1", "smoke_then_full") is None
+        assert batch_policy_lock(bp, "b1", "smoke_then_full") is None  # 同批锁定不改
+        lock_msg = batch_policy_lock(bp, "b1", "full")
+        assert lock_msg and "已锁定" in lock_msg, lock_msg
+        assert not smoke_passed_get(sp, "ab" * 6)
+        smoke_passed_mark(sp, "ab" * 6, "job1")
+        assert smoke_passed_get(sp, "ab" * 6) and not smoke_passed_get(sp, "cd" * 6)
+    rows_a = {"s1": {"sid": "s1", "gold": [["S", "做", [1, 4]]], "pred": [["S", "做", [1, 4]]]},
+              "s2": {"sid": "s2", "gold": [["D", "", [5, 8]]], "pred": []}}
+    rows_b = {"s1": {"sid": "s1", "gold": [["S", "做", [1, 4]]], "pred": [["S", "做", [1, 4]]]},
+              "s2": {"sid": "s2", "gold": [["D", "", [5, 8]]],
+                     "pred": [["D", "", [5, 8]], ["S", "地", [9, 12]]]},
+              "s9": {"sid": "s9", "gap": "HTTP 503", "gold": [], "pred": []}}
+    dl = arm_delta(rows_a, rows_b)
+    assert dl == {"incremental_recall": 0.5, "incremental_recall_n": 1,
+                  "incremental_fp": 1, "consistency": 0.5}, dl
+    assert arm_delta(rows_a, {"s9": {"sid": "s9", "gap": "x", "gold": [], "pred": []}}) is None
+    si = smoke_phase_items(g_items, None, 42, "mucgec", None)
+    assert si == smoke_phase_items(g_items, None, 42, "mucgec", None) and len(si) == 2
     sf = scorer_fingerprint()
     assert sf["digest"].startswith("sha256:") and isinstance(sf["commit"], str), sf
     md = render_markdown({

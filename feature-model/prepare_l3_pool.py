@@ -6,6 +6,12 @@
 - `twnlp/cgc_data/train_CGED.txt` + `train_FCGEC.txt`（57.8K 语法平行对）
 - `twnlp/lang8_hsk/train.para`（1.57M 学员作文/HSK 混合平行对）
 
+CTCDataset 增量源（本地 `~/github/CTCDataset`，存在即并入；`--skip-ctc` 排除）：
+- `NLPCC2023/grammar/HSK/hsk.jsonl`（156.8K 行；有错句侧 99% 已在池内，入池增量仅约
+  1K 对；61% 重叠的主体是 6.08 万 label=0 干净句——干净侧不另入池，§13 锁定口径）
+- `CCTC/cctc_train.jsonl`（2.2K 母语跨句对，句侧重叠 0.1%，入池约 +1K 对；test 侧已是 `cctc` gold）
+去重：新源句侧与 l3_pool_raw 全量句侧（src∪ref）+ 块表比对，命中即弃；无编辑对（label=0）不入。
+
 标签构造（与 CEC ELECTRA 门控的 has_error 二分类同构，但适配聚合特征）：
 - **互补单侧分配**：每对平行句只贡献一侧——50% 概率正例 = 源句（有错），
   50% 概率负例 = 纠正句（干净）。若同对双侧都入池（src=正 / ref=负），两句近乎
@@ -27,7 +33,7 @@
 去污染（从 train 与 dev 中剔除）：
 - MuCGEC `filter_sentences.txt`（7137，与 MuCGEC 评测集重叠）
 - MuCGEC dev/test 源句、CSCD 4 测试集源句、NaCGEC 源句（本仓库评测基准）
-- CTCDataset 原生集源句：cscdns / nlpcc23 / cctc / sig13 / sig14 / midu / ctc21
+- CTCDataset 原生集源句：cscdns / nlpcc23 / cctc / sig13 / sig14 / midu / miduf / ctc21
   （`datasets/prepare_ctc.py` 转换，重叠审计见 `datasets/ctc_audit.py`）
 - lang8_hsk 的 valid.para / MuCGEC.input / nlpcc18.input 是 CEC 自己的评测输入，
   本脚本只使用 train.para，天然不混入
@@ -35,11 +41,13 @@
 用法：
     python prepare_l3_pool.py --out data/zh_pool
     python prepare_l3_pool.py --out data/zh_pool --csc 100000 --lang8 350000 --dev-per-type 2500
+    python prepare_l3_pool.py --out data/zh_pool --skip-ctc      # 不并 CTCDataset 增量
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -51,6 +59,13 @@ sys.path.insert(0, os.path.join(REPO, "datasets"))
 import cec_common as C  # noqa: E402  （download / detokenize / diff 工具）
 
 RAW = os.path.join(HERE, "l3_pool_raw")
+CTC_DEFAULT = os.path.expanduser("~/github/CTCDataset")
+
+# CTCDataset 增量训练源（标签, 相对路径）——审计依据见 datasets/ctc_audit.py
+CTC_CORPORA = {
+    "hsk_gram": "NLPCC2023/grammar/HSK/hsk.jsonl",
+    "cctc_tr": "CCTC/cctc_train.jsonl",
+}
 
 # 语料 → (HF 数据集, 文件, 任务类型上限)
 CORPORA = {
@@ -83,7 +98,8 @@ def load_blocklist() -> set[str]:
     for name in ("cscd_gold.json", "nacgec_gold.json",
                  "cscdns_gold.json", "nlpcc23_gold.json", "cctc_gold.json",
                  "sig13_gold.json", "sig14_gold.json",
-                 "midu_gold.json", "ctc21_gold.json"):
+                 "midu_gold.json", "miduf_gold.json", "ctc21_gold.json",
+                 "cecblind_gold.json"):
         p = os.path.join(ds, name)
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
@@ -140,12 +156,53 @@ def count_lines(filename: str) -> int:
         return sum(1 for _ in f)
 
 
+def load_pool_sents() -> set[bytes]:
+    """l3_pool_raw 已有平行对的句侧指纹（src∪ref，md5，与 ctc_audit 同口径）：
+    CTC 增量源入池前按此去重，避免同一句以不同标签重复入池。"""
+    out = set()
+    for fn in ("train.txt", "train_CGED.txt", "train_FCGEC.txt", "train.para"):
+        p = os.path.join(RAW, fn)
+        if not os.path.isfile(p):
+            continue
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                for side in ln.rstrip("\n").split("\t")[:2]:
+                    side = side.strip()
+                    if side:
+                        out.add(hashlib.md5(side.encode()).digest())
+    return out
+
+
+def iter_ctc_pairs(path: str):
+    """CTCDataset jsonl（{source,target,label}）→ 有编辑的平行对 (src, ref, edits)。"""
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                r = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            src = str(r.get("source", "")).strip()
+            ref = str(r.get("target", "")).strip()
+            if not src or not ref or src == ref:
+                continue
+            edits = C.A.diff_spans(src, ref)
+            if not edits:
+                continue
+            yield src, ref, edits
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="CEC 混合训练池（L3 句级门控重训练）")
     ap.add_argument("--out", required=True, help="输出目录（写 train.jsonl / dev.jsonl）")
     ap.add_argument("--csc", type=int, default=100_000, help="csc_data 采样行数（0=全部）")
     ap.add_argument("--lang8", type=int, default=350_000, help="lang8_hsk 采样行数（0=全部）")
     ap.add_argument("--dev-per-type", type=int, default=2500, help="分层 dev 每类型正/负例数")
+    ap.add_argument("--ctc-root", default=CTC_DEFAULT,
+                    help="CTCDataset 根目录（存在即并入其增量训练源）")
+    ap.add_argument("--skip-ctc", action="store_true", help="不并 CTCDataset 增量源")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
     rng = random.Random(args.seed)
@@ -165,6 +222,34 @@ def main() -> None:
             pairs.append((src, ref, pair_task_type(edits), name))
             n_pairs += 1
         print(f"[pool] {name}: {n_pairs} 对（文件 {total} 行，采样 {wanted or '全部'}）")
+
+    # CTC 增量源：只对池外新句（src 未在 l3_pool_raw 句侧∩块表）入池
+    if not args.skip_ctc:
+        if not os.path.isdir(args.ctc_root):
+            print(f"[pool] CTC 增量: 跳过（{args.ctc_root} 不存在）")
+        else:
+            pool_sents = load_pool_sents()
+            for src, ref, _t, _s in pairs:
+                pool_sents.add(hashlib.md5(src.encode()).digest())
+                pool_sents.add(hashlib.md5(ref.encode()).digest())
+            for name, rel in CTC_CORPORA.items():
+                path = os.path.join(args.ctc_root, rel)
+                if not os.path.isfile(path):
+                    print(f"[pool] CTC {name}: 缺文件 {rel}，跳过")
+                    continue
+                n_new = n_dup = 0
+                for src, ref, edits in iter_ctc_pairs(path):
+                    if hashlib.md5(src.encode()).digest() in pool_sents:
+                        n_dup += 1
+                        continue
+                    if src in block or ref in block:
+                        n_dup += 1
+                        continue
+                    pool_sents.add(hashlib.md5(src.encode()).digest())
+                    pool_sents.add(hashlib.md5(ref.encode()).digest())
+                    pairs.append((src, ref, pair_task_type(edits), name))
+                    n_new += 1
+                print(f"[pool] CTC {name}: +{n_new} 对入池（池内/块表命中去重 {n_dup}）")
 
     # 背景表：全部采样对的 ref（干净侧）字对 top-500K
     from collections import Counter

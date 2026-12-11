@@ -65,7 +65,7 @@ const legend: { cat: string; label: string }[] = [
         </span>
         <span v-if="hasMarks" class="lg-count">{{ store.errors.length }} 处错误</span>
       </div>
-      <div ref="previewRef" class="l-canvas-text preview-text" :class="{ 'is-stale': store.resultsStale }">
+      <div ref="previewRef" class="l-canvas-text preview-text l-doc-sheet" :class="{ 'is-stale': store.resultsStale }">
         <template v-for="(seg, i) in segments" :key="i">
           <mark
             v-if="seg.mark"
@@ -113,8 +113,7 @@ const legend: { cat: string; label: string }[] = [
   font-weight: 600;
 }
 .preview-text {
-  padding: var(--space-2) 0;
-  min-height: 40vh;
+  min-height: calc(40vh - var(--doc-pad-y) * 2);
 }
 html.desktop .preview-text {
   flex: 1;

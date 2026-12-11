@@ -29,6 +29,33 @@ select.l-select:focus-visible,
   background-repeat: no-repeat;
   background-position: right 9px center;
 }
+/* Reka Select：触发器与下拉面板 */
+.l-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.l-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.l-select-content {
+  z-index: 40;
+  min-width: var(--reka-select-trigger-width);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.l-select-item {
+  display: flex;
+  align-items: center;
+  padding: 6px var(--space-3);
+  font-size: var(--fs-ui);
+  color: var(--text);
+  cursor: pointer;
+  outline: none;
+}
+.l-select-item[data-highlighted] { background: var(--surface-2); }
+.l-select-item[data-state='checked'] { font-weight: 500; color: var(--accent); }
 
 button.l-btn {
   display: inline-flex;
@@ -98,6 +125,7 @@ button.l-btn .l-btn-spin {
   box-shadow: var(--shadow-sm);
   font-weight: 500;
 }
+.l-segmented.l-seg-disabled [role='tab'] { opacity: 0.45; cursor: default; }
 
 /* 工具栏(一体式,52px;左右分区,右端放搜索/状态/主题) */
 .l-toolbar {
@@ -238,7 +266,8 @@ table.l-table { width: 100%; border-collapse: collapse; font-size: var(--fs-ui);
 .l-table.l-compact td, .l-table.l-compact th { height: var(--h-control); }
 
 /* 对话框:用原生 <dialog>,Esc / 遮罩点击原生支持;仅三处破例使用 */
-dialog.l-dialog {
+dialog.l-dialog,
+.l-dialog {
   width: min(480px, calc(100vw - 48px));
   padding: var(--space-5);
   color: var(--text);
@@ -247,10 +276,26 @@ dialog.l-dialog {
   border-radius: var(--radius);
   box-shadow: var(--shadow-pop);
 }
+/* Reka Dialog：portal 后不再走 top-layer，定位/遮罩改由真实元素承担 */
+.l-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 50;
+}
+.l-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: rgba(15, 18, 30, 0.45);
+}
 dialog.l-dialog::backdrop { background: rgba(15, 18, 30, 0.45); }
 dialog.l-dialog h2 { margin: 0 0 var(--space-2); font-size: var(--fs-lg); }
+.l-dialog .l-dialog__title { margin: 0 0 var(--space-2); font-size: var(--fs-lg); }
 dialog.l-dialog .l-dialog__desc { margin: 0 0 var(--space-4); font-size: var(--fs-ui); color: var(--text-2); }
-dialog.l-dialog menu.l-dialog__foot {
+dialog.l-dialog menu.l-dialog__foot,
+.l-dialog menu.l-dialog__foot {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
@@ -258,12 +303,10 @@ dialog.l-dialog menu.l-dialog__foot {
   padding: 0;
 }
 
-/* 浮层 */
-.l-popover { position: relative; display: inline-flex; }
+/* 浮层：定位交给 Reka 的 floating-ui（fixed + transform），这里只留视觉 */
+.l-popover { display: inline-flex; }
 .l-popover__panel {
-  position: absolute;
   z-index: 30;
-  top: calc(100% + 6px);
   min-width: 220px;
   padding: var(--space-3);
   background: var(--surface);
@@ -271,7 +314,6 @@ dialog.l-dialog menu.l-dialog__foot {
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-pop);
 }
-.l-popover__panel.l-align-end { right: 0; }
 
 /* 进度条 */
 .l-progress { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
@@ -293,6 +335,10 @@ dialog.l-dialog menu.l-dialog__foot {
   flex-direction: column;
   gap: var(--space-2);
   align-items: center;
+  /* Reka ToastViewport 渲染为 <ol>（a11y 语义），去掉默认弹点与边距 */
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 .l-toast {
   display: flex;
@@ -321,12 +367,28 @@ dialog.l-dialog menu.l-dialog__foot {
   padding: 0;
 }
 
-/* 校样画布:大一号正文 + 行长 ≤ 80ch;衬线不入场(HIG 系统字体),用尺度与留白分层 */
+/* 工作台文档层 token：纸在画布中居中；行宽由内衬决定（纸宽随窗口，行长不随窗口）。
+   两处 --doc-pad-x 成对修改：.l-canvas-col 的 calc() 与纸面自身 padding，否则行长偏离 76ch */
+:root {
+  --doc-pad-x: 44px;
+  --doc-pad-y: var(--space-4);
+}
+
+/* 纸面：编辑态 textarea 与校样态正文共用，两态尺寸/换行一致 */
+.l-doc-sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  padding: var(--doc-pad-y) var(--doc-pad-x);
+}
+
+/* 校样画布:大一号正文 + 行长 ≤ 80ch;衬线不入场(HIG 系统字体),用尺度与留白分层；
+   行长由纸面内衬决定 */
 .l-canvas-text {
   font-size: var(--fs-lg);
   line-height: var(--lh-body);
   color: var(--text);
-  max-width: 76ch;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -387,6 +449,31 @@ dialog.l-dialog menu.l-dialog__foot {
   cursor: pointer;
 }
 .l-checkbox input { width: 14px; height: 14px; accent-color: var(--accent); }
+/* Reka CheckboxRoot 盒子（原生 input 规则保留兼容，新控件走这套） */
+.l-checkbox-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.l-checkbox-box[data-state='checked'] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.l-checkbox-box:disabled { opacity: 0.45; cursor: default; }
+.l-checkbox-mark {
+  font-size: 10px;
+  line-height: 1;
+  font-style: normal;
+  color: #fff;
+}
 
 /* 说明横幅:深链/能力未解锁提示(不弹窗) */
 .l-banner {

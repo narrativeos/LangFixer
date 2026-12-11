@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 fn contract() -> Value {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../contract/studio-metrics.v1.json");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../contract/studio-metrics.v1.json"
+    );
     let raw = std::fs::read_to_string(path).unwrap_or_else(|e| {
         panic!("无法读取 vendored 契约 {path}: {e}（用 scripts/sync-studio-contract.sh 刷新）")
     });
@@ -48,8 +51,15 @@ fn registry_matches_contract_langfixer_slice() {
     let from_registry: BTreeMap<&str, &str> =
         gec_zh::studio::HOST_METRICS.iter().copied().collect();
 
-    assert!(!from_contract.is_empty(), "契约里 owner=langfixer 切片为空——契约被误改或 vendored 副本漂移");
-    assert_eq!(from_contract.len(), 16, "契约 langfixer 切片条目数变了（契约次版本应已递增）");
+    assert!(
+        !from_contract.is_empty(),
+        "契约里 owner=langfixer 切片为空——契约被误改或 vendored 副本漂移"
+    );
+    assert_eq!(
+        from_contract.len(),
+        16,
+        "契约 langfixer 切片条目数变了（契约次版本应已递增）"
+    );
     let missing: Vec<&str> = from_contract
         .keys()
         .copied()
@@ -65,8 +75,14 @@ fn registry_matches_contract_langfixer_slice() {
 
     for (id, (grade, via)) in &from_contract {
         let reg_grade = from_registry[id];
-        assert_eq!(reg_grade, *grade, "{id} 的 grade 漂移（登记表 {reg_grade} vs 契约 {grade}）");
-        assert!(!via, "owner=langfixer 的 {id} 不得经 sidecar（via_sidecar 必须为 false）");
+        assert_eq!(
+            reg_grade, *grade,
+            "{id} 的 grade 漂移（登记表 {reg_grade} vs 契约 {grade}）"
+        );
+        assert!(
+            !via,
+            "owner=langfixer 的 {id} 不得经 sidecar（via_sidecar 必须为 false）"
+        );
     }
 }
 

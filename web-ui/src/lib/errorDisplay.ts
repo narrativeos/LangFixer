@@ -35,6 +35,15 @@ export const SOURCE_TIPS: Record<string, string> = {
   feature: '该错误由快速定案检出（本地模型有把握确认）',
   llm: '该错误由 AI 复查检出（本地检查未覆盖，AI 复核发现）',
 }
+/** 外部渠道命中的来源形如 `provider:〈身份〉`：展示为「外部建议」，永不自动替换 */
+export function isExternalSource(src?: string | null): boolean {
+  return !!src && src.startsWith('provider:')
+}
+/** 来源人话标签：本地层查词表，provider 身份坍缩展示为「外部建议」 */
+export function sourceLabel(src?: string | null): string {
+  if (!src) return ''
+  return isExternalSource(src) ? '外部建议' : (SOURCE_LABELS[src] ?? src)
+}
 export const SOURCE_TAG_TYPES: Record<string, 'primary' | 'success' | 'info'> = {
   feature: 'primary',
   llm: 'success',
@@ -60,7 +69,7 @@ export function isVerdictOnly(e: ErrorItem): boolean {
 /** 多层共识徽章文案：source + also_found_by 的全部命中层 */
 export function consensusText(e: ErrorItem): string {
   const layers = [e.source, ...(e.also_found_by ?? [])].filter(Boolean) as string[]
-  return layers.map((s) => SOURCE_LABELS[s] ?? s).join(' / ')
+  return layers.map(sourceLabel).join(' / ')
 }
 
 /** 同类组实例清单的上下文文案：以「…前文【original】后文…」展示该实例在原文中的位置，

@@ -80,6 +80,8 @@ fn p2_p3_query_commands_use_flat_params() {
 fn body_style_commands_keep_body_param() {
     for c in [
         "run_eval",
+        "offline_export",
+        "offline_ingest",
         "run_reflect",
         "train_build_pool",
         "train_build_llm_data",

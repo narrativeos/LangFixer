@@ -13,6 +13,7 @@ export default defineConfig({
       '/gec': { target: 'http://localhost:4801', changeOrigin: true },
       '/auth': { target: 'http://localhost:4801', changeOrigin: true },
       '/admin': { target: 'http://localhost:4801', changeOrigin: true },
+      '/patrol': { target: 'http://localhost:4801', changeOrigin: true },
     },
   },
 })

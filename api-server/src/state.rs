@@ -123,6 +123,78 @@ pub struct AppState {
     pub deps: RwLock<crate::deps::DepRegistry>,
     /// 依赖拉起互斥锁（串行化拉起与重测，防并发重复 spawn）
     pub deps_lock: Arc<tokio::sync::Mutex<()>>,
+    /// 外部校对端点运行时（实例配置 + 熔断器 + 缓存门；`apply_settings` 变更时
+    /// 按指纹保留熔断器重建，见 `ProvidersRuntime`；路由 `routes/providers`）
+    pub providers: ProvidersRuntime,
+    /// 生产外部审校渠道：每日外呼日账（E4 日预算；运行态，跨重启/跨天归零）
+    pub provider_ledger: std::sync::Mutex<crate::routes::provider_channel::BudgetLedger>,
+}
+
+/// 外部校对端点运行时集合（EVAL_PROVIDERS.md 第二批）。
+///
+/// 与 settings.providers（配置）同代演进：配置变→重建；重建时指纹未变的
+/// 实例保留原熔断器（连续失败计数不清零，上下线/无关字段改动不重置健康态）。
+pub struct ProvidersRuntime {
+    entries: RwLock<Vec<Arc<gec_providers::EndpointRuntime>>>,
+}
+
+impl ProvidersRuntime {
+    pub fn new(reg: &gec_providers::ProviderRegistry) -> Self {
+        Self {
+            entries: RwLock::new(Self::build(reg, &[])),
+        }
+    }
+
+    fn build(
+        reg: &gec_providers::ProviderRegistry,
+        old: &[Arc<gec_providers::EndpointRuntime>],
+    ) -> Vec<Arc<gec_providers::EndpointRuntime>> {
+        let mut out = Vec::with_capacity(reg.endpoints.len());
+        for ep in &reg.endpoints {
+            let Some(identity) = reg.identity(&ep.identity) else {
+                tracing::warn!(
+                    endpoint = %ep.id,
+                    identity = %ep.identity,
+                    "外部端点引用的身份不存在，本轮不接线（N02 修正引用后自动恢复）"
+                );
+                continue;
+            };
+            // 指纹未变 → 沿用旧熔断器（探测/实调积累的失败计数不丢）
+            let breaker = old
+                .iter()
+                .find(|r| {
+                    r.endpoint.id == ep.id
+                        && r.fingerprint() == gec_providers::endpoint_fingerprint(ep)
+                })
+                .map(|r| r.breaker().clone());
+            out.push(Arc::new(match breaker {
+                Some(b) => {
+                    gec_providers::EndpointRuntime::with_breaker(ep.clone(), identity.clone(), b)
+                }
+                None => gec_providers::EndpointRuntime::new(ep.clone(), identity.clone()),
+            }));
+        }
+        out
+    }
+
+    /// 配置变更后重建（apply_settings 入口）。
+    pub fn rebuild(&self, reg: &gec_providers::ProviderRegistry) {
+        let old: Vec<_> = self.entries.read().unwrap().clone();
+        *self.entries.write().unwrap() = Self::build(reg, &old);
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<gec_providers::EndpointRuntime>> {
+        self.entries
+            .read()
+            .unwrap()
+            .iter()
+            .find(|r| r.endpoint.id == id)
+            .cloned()
+    }
+
+    pub fn list(&self) -> Vec<Arc<gec_providers::EndpointRuntime>> {
+        self.entries.read().unwrap().clone()
+    }
 }
 
 impl AppState {
@@ -444,6 +516,8 @@ impl AppState {
             }
         });
 
+        let providers = ProvidersRuntime::new(&settings.providers);
+
         Self {
             router: RwLock::new(router),
             tables,
@@ -488,6 +562,8 @@ impl AppState {
             doc_jobs,
             doc_job_cancel: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             detect_progress: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            providers,
+            provider_ledger: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -874,6 +950,16 @@ impl AppState {
             );
             *self.llm_templates.write().unwrap() = store;
             *self.model_registry.write().unwrap() = registry;
+        }
+        if old.providers.identities != next.providers.identities
+            || old.providers.endpoints != next.providers.endpoints
+        {
+            self.providers.rebuild(&next.providers);
+            tracing::info!(
+                identities = next.providers.identities.len(),
+                endpoints = next.providers.endpoints.len(),
+                "外部校对端点注册表变更，运行时已重建（指纹未变实例保留熔断器）"
+            );
         }
         if old.tables_dir != next.tables_dir {
             let dir = std::path::Path::new(&next.tables_dir);

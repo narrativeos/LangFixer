@@ -68,9 +68,10 @@ async fn issue_token(
     }
     // 先校验用户名再签发：避免「密钥已发、账号建不了」的半途状态
     let uname = match body.username.as_deref() {
-        Some(raw) => Some(normalize_username(raw).ok_or_else(|| {
-            ApiError::BadRequest(USERNAME_RULE_HINT.into())
-        })?),
+        Some(raw) => Some(
+            normalize_username(raw)
+                .ok_or_else(|| ApiError::BadRequest(USERNAME_RULE_HINT.into()))?,
+        ),
         None => None,
     };
     let issued = cfg
@@ -167,9 +168,8 @@ async fn create_user(
     State(cfg): State<Arc<GatewayConfig>>,
     Json(body): Json<CreateUserReq>,
 ) -> Result<(StatusCode, Json<UserCreatedResp>), ApiError> {
-    let uname = normalize_username(&body.username).ok_or_else(|| {
-        ApiError::BadRequest(USERNAME_RULE_HINT.into())
-    })?;
+    let uname = normalize_username(&body.username)
+        .ok_or_else(|| ApiError::BadRequest(USERNAME_RULE_HINT.into()))?;
     if !cfg
         .store
         .token_exists(body.token_id.trim())

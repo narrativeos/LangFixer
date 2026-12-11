@@ -112,6 +112,30 @@ pub struct ModelView {
     pub enabled: bool,
 }
 
+/// ⑤ 流畅性复核通道视图（get_settings 响应；与 api-server `FluencySettingsView` 同构；
+/// 2026-12-12 上生产默认启用）：开关与边际经环境变量驱动（GEC_FLUENCY_ENABLED /
+/// GEC_FLUENCY_MARGIN），设置页只读展示；打分端点 / 模型展示生效值
+/// （env 覆盖 > 主 LLM 端点）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FluencySettingsView {
+    pub enabled: bool,
+    /// 定案边际（nat）：env GEC_FLUENCY_MARGIN 或试验校准缺省 1.0
+    pub margin: f64,
+    /// 打分生效端点（GEC_FLUENCY_ENDPOINT 覆盖 > 主 LLM 端点）
+    pub endpoint: String,
+    pub model: String,
+}
+
+/// ⑤ 视图构建（两端同口径）：env 覆盖 > 主 LLM 端点
+pub fn fluency_view(llm_base_url: &str, llm_model: &str) -> FluencySettingsView {
+    FluencySettingsView {
+        enabled: gec_core::fluency::enabled(),
+        margin: gec_core::fluency::env_margin().unwrap_or(gec_core::fluency::DEFAULT_MARGIN),
+        endpoint: gec_core::fluency::effective_endpoint_model(llm_base_url, llm_model).0,
+        model: gec_core::fluency::effective_endpoint_model(llm_base_url, llm_model).1,
+    }
+}
+
 /// get_settings / update_settings 响应（与 Web 端 `GET /gec/settings` 同构）
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SettingsResponse {
@@ -138,6 +162,8 @@ pub struct SettingsResponse {
     pub media: media_flow::settings::MediaSettings,
     /// 可用纠错模型预设列表（「纠错模型」选择器；仅含 enabled 条目）
     pub models: Vec<ModelView>,
+    /// ⑤ 流畅性复核通道（生产默认启用；只读，开关 / 边际经环境变量调整）
+    pub fluency: FluencySettingsView,
 }
 
 fn to_settings_response(s: &AppSettings, registry: &ModelRegistry) -> SettingsResponse {
@@ -188,6 +214,7 @@ fn to_settings_response(s: &AppSettings, registry: &ModelRegistry) -> SettingsRe
                 enabled: m.enabled,
             })
             .collect(),
+        fluency: fluency_view(&s.llm.base_url, &s.llm.model),
     }
 }
 

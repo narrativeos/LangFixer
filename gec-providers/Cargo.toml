@@ -1,0 +1,24 @@
+[package]
+name = "gec-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# 外部校对端点接入层（EVAL_PROVIDERS.md）：ProofreadProvider 抽象 +
+# 身份›实例两层注册表 + 响应兼容层 + 类型映射 + 熔断/超时/缓存门。
+# 依赖刻意保持轻：只用 shared-model 分类法，不碰 gec-core（打分口径零耦合）。
+
+[dependencies]
+shared-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+reqwest = { workspace = true }
+async-trait = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+axum = { workspace = true }

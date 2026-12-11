@@ -188,6 +188,10 @@ export const STAGE_META: Record<string, { no: string; label: string }> = {
   knowledge: { no: '②.5', label: '知识召回' },
   targeted: { no: '③-T', label: '灰区定向复查' },
   llm: { no: '③', label: 'LLM 复核' },
+  // ⑤ 流畅性复核（2026-12-12 生产默认开）：在 Start 计划骨架里；渲染顺序不入
+  // STAGE_ORDER（它在计划里位置随场景变：level 1 在 ③ 前 / level 2/3 在 ③ 后），
+  // 走计划序兜底分支渲染，推进位见下方 ⑤ 特例
+  fluency: { no: '⑤', label: '流畅性复核' },
 }
 
 /** 渲染顺序（= 引擎内实际推进顺序）；并行组开局即 running */
@@ -246,22 +250,37 @@ export function applyStageEvents(events: StageEvent[]): StageProgressView {
     return { key, no: meta.no, label: meta.label, status, ms, chunks }
   })
   // 串行推进位：并行组全部落定 → 召回转 running；召回及其前序全部落定 → ③-T 转 running；
-  // 再全落定（或不在计划）→ LLM 转 running
+  // 再全落定（或不在计划）→ LLM 转 running。
+  // ③-T / ③ 的「前序全部落定」按**计划序**判定（2026-12-12 修订）：⑤ 可能排在
+  // ③ 之后（level 2/3），旧口径 `s.key !== 'llm'` 全量过滤会被 ⑤ 的 pending
+  // 阻塞 ③ 的 running 显示；⑤ 自身：计划序前序全部落定 → 转 running（同一口径
+  // 在 level 1「⑤ 在 ③ 前」与 level 2/3「⑤ 在 ③ 后」都成立）
   const seq = stages.filter((s) => !PARALLEL_STAGES.has(s.key))
   const parallelSettled = stages.filter((s) => PARALLEL_STAGES.has(s.key)).every(isSettled)
   const knowledgeIdx = seq.findIndex((s) => s.key === 'knowledge')
   if (knowledgeIdx >= 0 && seq[knowledgeIdx].status === 'pending' && parallelSettled)
     seq[knowledgeIdx].status = 'running'
-  const targeted = stages.find((s) => s.key === 'targeted')
-  if (
-    targeted &&
-    targeted.status === 'pending' &&
-    stages.filter((s) => s.key !== 'llm' && s.key !== 'targeted').every(isSettled)
-  )
-    targeted.status = 'running'
-  const llm = stages.find((s) => s.key === 'llm')
-  if (llm && llm.status === 'pending' && stages.filter((s) => s.key !== 'llm').every(isSettled))
-    llm.status = 'running'
+  const stageOf = (k: string) => stages.find((s) => s.key === k)
+  const settledBefore = (k: string) => {
+    const i = plan!.indexOf(k)
+    return i >= 0 && plan!.slice(0, i).every((p) => stageOf(p) && isSettled(stageOf(p)!))
+  }
+  const targeted = stageOf('targeted')
+  if (targeted && targeted.status === 'pending') {
+    const ok = plan!.includes('targeted')
+      ? settledBefore('targeted')
+      : stages.filter((s) => s.key !== 'llm' && s.key !== 'targeted').every(isSettled)
+    if (ok) targeted.status = 'running'
+  }
+  const flu = stageOf('fluency')
+  if (flu && flu.status === 'pending' && settledBefore('fluency')) flu.status = 'running'
+  const llm = stageOf('llm')
+  if (llm && llm.status === 'pending') {
+    const ok = plan!.includes('llm')
+      ? settledBefore('llm')
+      : stages.filter((s) => s.key !== 'llm').every(isSettled)
+    if (ok) llm.status = 'running'
+  }
   return { stages, finished, totalMs }
 }
 

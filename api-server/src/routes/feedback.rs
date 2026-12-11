@@ -170,7 +170,8 @@ fn record_only_feedback(
             log_feedback(state, &req.lang, &source, &req.error, "reject", &req.reason);
             // 反思诊断只读（规则统计 / 示例定位），可以照回；止血与处置不执行，
             // 话术随之如实标注「评测通道仅留痕」
-            let mut ctx = build_reflection_context(state, &req.lang, &req.error, req.reason.as_deref());
+            let mut ctx =
+                build_reflection_context(state, &req.lang, &req.error, req.reason.as_deref());
             ctx.whitelist_added = false;
             let report = gec_core::reflect_rejection(&ctx);
             Ok(Json(FeedbackResponse {
