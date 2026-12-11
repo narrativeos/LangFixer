@@ -1,11 +1,11 @@
 //! 会话（Session）管理 API
 //!
 //! - POST   /gec/sessions              — 创建会话
-//! - GET    /gec/sessions/:id          — 获取会话详情
-//! - PUT    /gec/sessions/:id/profile  — 更新学习者画像（母语 / 自评 CEFR）
-//! - PUT    /gec/sessions/:id/archive  — 归档
-//! - PUT    /gec/sessions/:id/restore  — 恢复
-//! - DELETE /gec/sessions/:id          — 删除（级联删除历史）
+//! - GET    /gec/sessions/{id}          — 获取会话详情
+//! - PUT    /gec/sessions/{id}/profile  — 更新学习者画像（母语 / 自评 CEFR）
+//! - PUT    /gec/sessions/{id}/archive  — 归档
+//! - PUT    /gec/sessions/{id}/restore  — 恢复
+//! - DELETE /gec/sessions/{id}          — 删除（级联删除历史）
 //! - DELETE /gec/sessions?lang=        — 批量删除某语言全部
 
 use std::sync::Arc;
@@ -49,7 +49,7 @@ pub async fn create(
     Ok(Json(meta))
 }
 
-/// GET /gec/sessions/:id — 获取会话详情
+/// GET /gec/sessions/{id} — 获取会话详情
 pub async fn get(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -63,7 +63,7 @@ pub async fn get(
     Ok(Json(record))
 }
 
-/// GET /gec/sessions/:id/mistakes — 错题本列表（Phase 2 学习扩展；
+/// GET /gec/sessions/{id}/mistakes — 错题本列表（Phase 2 学习扩展；
 /// 用户采纳确认的错误，同类型 + 同原文 + 同修正聚合，按最近出现倒序）
 pub async fn mistakes(
     State(state): State<Arc<AppState>>,
@@ -74,7 +74,7 @@ pub async fn mistakes(
     Ok(Json(state.sessions.list_mistakes(&id)))
 }
 
-/// GET /gec/sessions/:id/review — 到期复习队列（Phase 2 间隔复习；
+/// GET /gec/sessions/{id}/review — 到期复习队列（Phase 2 间隔复习；
 /// 未复习过或已到下次复习时间的错题，已掌握不进入）
 pub async fn review_queue(
     State(state): State<Arc<AppState>>,
@@ -109,7 +109,7 @@ impl ReviewRequest {
     }
 }
 
-/// POST /gec/sessions/:id/mistakes/:mid/review — 记录一次复习结果
+/// POST /gec/sessions/{id}/mistakes/{mid}/review — 记录一次复习结果
 /// （FSRS 四键间隔复习调度：间隔按记忆状态与评分个性化递增，到期 ≥30 天已掌握；again → 次日再练）
 pub async fn review_mistake(
     State(state): State<Arc<AppState>>,
@@ -128,7 +128,7 @@ pub async fn review_mistake(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// POST /gec/sessions/:id/mistakes/:mid/review/undo — 撤销最近一次复习
+/// POST /gec/sessions/{id}/mistakes/{mid}/review/undo — 撤销最近一次复习
 /// （还原复习前记忆状态；每卡仅一次，时间窗由 UI 侧把关）
 pub async fn undo_review_mistake(
     State(state): State<Arc<AppState>>,
@@ -144,7 +144,7 @@ pub async fn undo_review_mistake(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// PUT /gec/sessions/:id/archive — 归档
+/// PUT /gec/sessions/{id}/archive — 归档
 pub async fn archive(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -160,7 +160,7 @@ pub async fn archive(
     ))
 }
 
-/// PUT /gec/sessions/:id/restore — 恢复
+/// PUT /gec/sessions/{id}/restore — 恢复
 pub async fn restore(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -176,14 +176,14 @@ pub async fn restore(
     ))
 }
 
-/// POST /gec/sessions/:id/record — 记录犯错
+/// POST /gec/sessions/{id}/record — 记录犯错
 #[derive(serde::Deserialize)]
 pub struct SessionRecordRequest {
     pub lang: String,
     pub error_type: String,
 }
 
-/// PUT /gec/sessions/:id/profile — 更新学习者画像（母语 / 自评 CEFR）
+/// PUT /gec/sessions/{id}/profile — 更新学习者画像（母语 / 自评 CEFR）
 ///
 /// 部分更新：None / 空串字段保持原值；会话不存在时按请求 lang 建档。
 /// 画像注入 LLM 讲解 prompt（母语 + 错误分布）并作为讲解模板 CEFR 缺省档位。
@@ -230,7 +230,7 @@ pub async fn record(
     )))
 }
 
-/// DELETE /gec/sessions/:id — 删除单条（级联删除 detect_history）
+/// DELETE /gec/sessions/{id} — 删除单条（级联删除 detect_history）
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -287,7 +287,7 @@ use shared_model::profile::{
     mastery_summary_from_mistakes, observations_from_mistakes,
 };
 
-/// GET /gec/sessions/:id/analysis — 会话统一错误画像
+/// GET /gec/sessions/{id}/analysis — 会话统一错误画像
 pub async fn analysis(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -370,7 +370,7 @@ pub async fn global_review_queue(
     Ok(Json(state.sessions.list_global_review_queue()))
 }
 
-/// POST /gec/mistakes/:gid/review — 全局错题复习结果（FSRS 四键调度挂在错题键上）
+/// POST /gec/mistakes/{gid}/review — 全局错题复习结果（FSRS 四键调度挂在错题键上）
 pub async fn review_global_mistake(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -387,7 +387,7 @@ pub async fn review_global_mistake(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// POST /gec/mistakes/:gid/review/undo — 撤销全局错题最近一次复习
+/// POST /gec/mistakes/{gid}/review/undo — 撤销全局错题最近一次复习
 pub async fn undo_global_review(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,

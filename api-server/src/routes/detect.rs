@@ -814,7 +814,7 @@ pub struct DetectLangRequest {
     pub refresh: bool,
 }
 
-/// POST /gec/:lang/detect — 语言变体检测（lang 来自路径；自动持久化）
+/// POST /gec/{lang}/detect — 语言变体检测（lang 来自路径；自动持久化）
 pub async fn detect_lang(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,

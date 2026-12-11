@@ -181,19 +181,23 @@ impl MiduAdapter {
     /// 表单 POST → 响应 JSON（HTTP 层错误按通用口径映射）。
     async fn post_form(&self, path: &str, form: &[(&str, &str)]) -> Result<Value, ProviderError> {
         let url = format!("{}{}", self.root, path);
-        let resp = self
-            .client
-            .post(&url)
-            .form(form)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    ProviderError::Timeout
-                } else {
-                    ProviderError::Unreachable(e.to_string())
-                }
-            })?;
+        // 与 RestAdapter 同口径：连接级失败（池化 keep-alive 被对端关闭）重试一次
+        let req = self.client.post(&url).form(form);
+        let map = |e: reqwest::Error| {
+            if e.is_timeout() {
+                ProviderError::Timeout
+            } else {
+                ProviderError::Unreachable(e.to_string())
+            }
+        };
+        let resp = match req.try_clone() {
+            Some(retry) => match req.send().await {
+                Ok(r) => r,
+                Err(e) if !e.is_timeout() => retry.send().await.map_err(map)?,
+                Err(e) => return Err(map(e)),
+            },
+            None => req.send().await.map_err(map)?,
+        };
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ProviderError::Auth(format!("HTTP {status}")));

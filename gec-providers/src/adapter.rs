@@ -75,6 +75,28 @@ impl RestAdapter {
     }
 }
 
+/// 发送一次：hyper 1（reqwest 0.13）池化复用 keep-alive 连接时，对端可能已先关闭，
+/// POST 非幂等不自动重试 → `IncompleteMessage`；连接级错误手动重试一次换新连接。
+async fn send_once(req: reqwest::RequestBuilder) -> Result<reqwest::Response, ProviderError> {
+    let map = |e: reqwest::Error| {
+        if e.is_timeout() {
+            ProviderError::Timeout
+        } else {
+            ProviderError::Unreachable(e.to_string())
+        }
+    };
+    match req.try_clone() {
+        Some(retry) => match req.send().await {
+            Ok(r) => Ok(r),
+            // 连接级失败换新连接重试一次；超时不重试（已耗满预算）
+            Err(e) if !e.is_timeout() => retry.send().await.map_err(map),
+            Err(e) => Err(map(e)),
+        },
+        // json body 非 stream，try_clone 实际不会失败
+        None => req.send().await.map_err(map),
+    }
+}
+
 #[async_trait]
 impl ProofreadProvider for RestAdapter {
     fn id(&self) -> &str {
@@ -93,13 +115,7 @@ impl ProofreadProvider for RestAdapter {
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
         }
-        let resp = req.send().await.map_err(|e| {
-            if e.is_timeout() {
-                ProviderError::Timeout
-            } else {
-                ProviderError::Unreachable(e.to_string())
-            }
-        })?;
+        let resp = send_once(req).await?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ProviderError::Auth(format!("HTTP {status}")));

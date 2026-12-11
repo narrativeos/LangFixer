@@ -863,7 +863,7 @@ pub async fn jobs_view() -> Json<Value> {
     }))
 }
 
-/// GET /patrol/job/:id?offset=N —— 单任务状态 + 日志（offset 增量拉取）
+/// GET /patrol/job/{id}?offset=N —— 单任务状态 + 日志（offset 增量拉取）
 pub async fn job(
     AxPath(id): AxPath<String>,
     Query(q): Query<HashMap<String, String>>,
@@ -876,7 +876,7 @@ pub async fn job(
     Ok(Json(job_view(j, true, offset)))
 }
 
-/// POST /patrol/job/:id/cancel —— 终止运行中的巡检任务
+/// POST /patrol/job/{id}/cancel —— 终止运行中的巡检任务
 pub async fn job_cancel(
     Extension(ctx): Extension<AuthContext>,
     Extension(cfg): Extension<Arc<GatewayConfig>>,

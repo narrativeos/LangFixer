@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Digest as _, Sha256};
 
 /// 会话有效期（秒）：评测场景按半天足够，重启即失效由懒清理兜底。
@@ -100,7 +100,7 @@ pub fn normalize_username(raw: &str) -> Option<String> {
 /// 用户口令落库串：与管理员密码同款带盐格式 `s1$<hex salt>$<hex digest>`。
 pub fn hash_password(plain: &str) -> String {
     let mut salt = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
     encode_salted(&salt, &salted_digest(&salt, plain))
 }
 
@@ -117,7 +117,7 @@ pub fn verify_password_hash(stored: &str, plain: &str) -> bool {
 pub fn gen_temp_password() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
     let mut raw = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut raw);
+    rand::rng().fill_bytes(&mut raw);
     raw.iter()
         .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
         .collect()
@@ -418,7 +418,7 @@ impl TokenStore {
 
     pub fn issue(&self, label: &str, quota_chars: i64) -> Result<IssuedToken, String> {
         let mut raw = [0u8; 20];
-        rand::thread_rng().fill_bytes(&mut raw);
+        rand::rng().fill_bytes(&mut raw);
         let token = format!("lf_{}", hex(&raw));
         let id = format!("tok_{}", hex(&raw[..8]));
         let hash = hex(&sha256(&token));
@@ -457,7 +457,7 @@ impl TokenStore {
     pub fn create_session(&self, token_id: &str) -> Result<String, String> {
         let raw = 16;
         let mut buf = vec![0u8; raw];
-        rand::thread_rng().fill_bytes(&mut buf);
+        rand::rng().fill_bytes(&mut buf);
         let sid = hex(&buf);
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
@@ -729,7 +729,7 @@ impl TokenStore {
         ttl_secs: i64,
     ) -> Result<(InviteRow, String), String> {
         let mut raw = [0u8; 20];
-        rand::thread_rng().fill_bytes(&mut raw);
+        rand::rng().fill_bytes(&mut raw);
         let code = format!("lfi_{}", hex(&raw));
         let id = format!("inv_{}", hex(&raw[..8]));
         let hash = hex(&sha256(&code));
@@ -1148,7 +1148,7 @@ impl GatewayConfig {
                 Some(t) => Some(t),
                 None => {
                     let mut buf = [0u8; 20];
-                    rand::thread_rng().fill_bytes(&mut buf);
+                    rand::rng().fill_bytes(&mut buf);
                     let generated = format!("lf_{}", hex(&buf));
                     store
                         .meta_set(META_ADMIN_TOKEN, &generated)
@@ -1259,7 +1259,7 @@ impl GatewayConfig {
     /// 调用方若要保留当前会话，清完后自行 `create_session` 重发即可。
     pub fn rotate_password(&self, new: &str) -> Result<(), String> {
         let mut salt = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut salt);
+        rand::rng().fill_bytes(&mut salt);
         self.store.meta_set(
             META_ADMIN_PASSWORD,
             &encode_salted(&salt, &salted_digest(&salt, new)),
@@ -1284,7 +1284,7 @@ impl GatewayConfig {
             return Err(RotateError::EnvOwned);
         }
         let mut buf = [0u8; 20];
-        rand::thread_rng().fill_bytes(&mut buf);
+        rand::rng().fill_bytes(&mut buf);
         let next = format!("lf_{}", hex(&buf));
         self.store
             .meta_set(META_ADMIN_TOKEN, &next)

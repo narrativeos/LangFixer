@@ -37,7 +37,7 @@ pub async fn add_word(
     Ok((StatusCode::CREATED, Json(word)))
 }
 
-/// DELETE /gec/custom-words/:id — 删除自定义词
+/// DELETE /gec/custom-words/{id} — 删除自定义词
 pub async fn remove_word(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,

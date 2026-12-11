@@ -5,15 +5,15 @@
 //! （决策表中 `_meta` 标记该源的规则行）+ 决策数据
 //! （`decision-tables/{lang}_points.json` / `{lang}_point_index.json`）。
 //!
-//! - `GET  /gec/knowledge/dataset/:source_id` — 盘点（点数/规则数/aux/staging 清单；
+//! - `GET  /gec/knowledge/dataset/{source_id}` — 盘点（点数/规则数/aux/staging 清单；
 //!   删除前预览）
-//! - `POST /gec/knowledge/dataset/:source_id/export` — 打包导出（`?format=zip` 返回
+//! - `POST /gec/knowledge/dataset/{source_id}/export` — 打包导出（`?format=zip` 返回
 //!   zip 压缩包附件（单条目 pack.json，deflate），浏览器直接下载保存；
 //!   缺省返回资源包 JSON）
 //! - `POST /gec/knowledge/dataset/import` — 导入资源包（请求体自适应：zip 压缩包或
 //!   裸 JSON；校验通过后：知识库热更新 + 决策表按 `_meta` 合并 + aux 文件写回 +
 //!   staging 草稿恢复；token 鉴权）
-//! - `POST /gec/knowledge/dataset/:source_id/clean` — 删除资源包（知识库 +
+//! - `POST /gec/knowledge/dataset/{source_id}/clean` — 删除资源包（知识库 +
 //!   决策表该源规则行 + aux 文件条目级摘除该源条目（摘空删文件）+ staging；
 //!   token 鉴权；`?keep_orphan_points=1` 保留失去全部背书的点）
 //!
@@ -122,7 +122,7 @@ fn registry_source(state: &AppState, source_id: &str) -> Result<String, ApiError
 }
 
 // ---------------------------------------------------------------------------
-// GET /gec/knowledge/dataset/:source_id — 盘点
+// GET /gec/knowledge/dataset/{source_id} — 盘点
 // ---------------------------------------------------------------------------
 
 pub async fn summary(
@@ -142,7 +142,7 @@ pub async fn summary(
 }
 
 // ---------------------------------------------------------------------------
-// POST /gec/knowledge/dataset/:source_id/export — 打包导出
+// POST /gec/knowledge/dataset/{source_id}/export — 打包导出
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -373,7 +373,7 @@ pub async fn import(
 }
 
 // ---------------------------------------------------------------------------
-// POST /gec/knowledge/dataset/:source_id/clean — 删除资源包
+// POST /gec/knowledge/dataset/{source_id}/clean — 删除资源包
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]

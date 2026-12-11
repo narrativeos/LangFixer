@@ -18,6 +18,26 @@ use crate::auth::{
 };
 use crate::routes::ApiError;
 
+/// axum 0.8 起 `Option<ConnectInfo<_>>` 不再满足 `OptionalFromRequestParts`，
+/// 且 oneshot 测试无 connect-info 扩展——自写 Infallible 可选提取器保持原语义。
+struct PeerIp(Option<std::net::SocketAddr>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for PeerIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(PeerIp(
+            parts
+                .extensions
+                .get::<ConnectInfo<std::net::SocketAddr>>()
+                .map(|ci| ci.0),
+        ))
+    }
+}
+
 pub fn router(cfg: Arc<GatewayConfig>) -> Router {
     Router::new()
         .route("/auth/session", post(create_session))
@@ -59,12 +79,12 @@ struct CredentialsReq {
 
 async fn create_session(
     State(cfg): State<Arc<GatewayConfig>>,
-    peer: Option<ConnectInfo<std::net::SocketAddr>>,
+    peer: PeerIp,
     headers: HeaderMap,
     Json(body): Json<SessionReq>,
 ) -> Result<impl IntoResponse, ApiError> {
     // 登录失败限流（按来源 IP）：连续失败封 60s，挡住脚本暴破；成功登录清零。
-    let ip = client_ip(&headers, peer.as_ref().map(|c| &c.0));
+    let ip = client_ip(&headers, peer.0.as_ref());
     if login_locked(&cfg, &ip) {
         return Err(ApiError::TooManyRequests(
             "登录尝试过于频繁，请 60 秒后重试".into(),
@@ -186,11 +206,11 @@ fn conflict(code: &str, msg: &str) -> axum::response::Response {
 /// 旧库（历史上种过默认口令的）在 `admin_initialized()` 里也算已初始化。
 async fn init_admin(
     State(cfg): State<Arc<GatewayConfig>>,
-    peer: Option<ConnectInfo<std::net::SocketAddr>>,
+    peer: PeerIp,
     headers: HeaderMap,
     Json(body): Json<InitReq>,
 ) -> Result<axum::response::Response, ApiError> {
-    let ip = client_ip(&headers, peer.as_ref().map(|c| &c.0));
+    let ip = client_ip(&headers, peer.0.as_ref());
     if login_locked(&cfg, &ip) {
         return Err(ApiError::TooManyRequests(
             "初始化尝试过于频繁，请 60 秒后重试".into(),
@@ -245,11 +265,11 @@ async fn init_admin(
 /// 因用户名冲突丢掉重试机会。
 async fn invite_activate(
     State(cfg): State<Arc<GatewayConfig>>,
-    peer: Option<ConnectInfo<std::net::SocketAddr>>,
+    peer: PeerIp,
     headers: HeaderMap,
     Json(body): Json<ActivateReq>,
 ) -> Result<axum::response::Response, ApiError> {
-    let ip = client_ip(&headers, peer.as_ref().map(|c| &c.0));
+    let ip = client_ip(&headers, peer.0.as_ref());
     if login_locked(&cfg, &ip) {
         return Err(ApiError::TooManyRequests(
             "激活尝试过于频繁，请 60 秒后重试".into(),

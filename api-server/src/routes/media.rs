@@ -3,11 +3,11 @@
 //! - `POST /gec/media/probes` — 三家协作工具只读探测（版本 / 路径 / 能力 / 降级原因）
 //! - `POST /gec/media/inspect?filename=` — 载体能力探测（尺寸 / 文字层 / 可编辑性）
 //! - `POST /gec/media/jobs?filename=` — 建 job 并跑全链路（副本隔离，**不改原件**）
-//! - `GET /gec/media/jobs` / `GET /gec/media/jobs/:id` — 列表 / 状态轮询
-//! - `GET /gec/media/jobs/:id/preview` — 扁平预览字节
-//! - `POST /gec/media/jobs/:id/apply` — 回写（默认 Overlay）
+//! - `GET /gec/media/jobs` / `GET /gec/media/jobs/{id}` — 列表 / 状态轮询
+//! - `GET /gec/media/jobs/{id}/preview` — 扁平预览字节
+//! - `POST /gec/media/jobs/{id}/apply` — 回写（默认 Overlay）
 //! - `POST /gec/media/report` — 勾选后的结果导出成正误表（JSON / Markdown / HTML / docx）
-//! - `GET /gec/media/reports/:id?format=json|md|html|docx` — 取导出产物
+//! - `GET /gec/media/reports/{id}?format=json|md|html|docx` — 取导出产物
 //!
 //! 链路本身在 `media_flow`（api-server 与桌面端共用同一份实现）；本文件只做三件事：
 //! 解析 HTTP 请求、把 [`FlowError`] 映射成状态码、把服务端检测级联（`run_detection`：
@@ -187,7 +187,7 @@ pub async fn jobs(State(state): State<Arc<AppState>>) -> Json<serde_json::Value>
     Json(serde_json::json!(state.media_jobs.read().unwrap().list()))
 }
 
-/// GET /gec/media/jobs/:id — 状态轮询
+/// GET /gec/media/jobs/{id} — 状态轮询
 pub async fn job(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -202,7 +202,7 @@ pub async fn job(
         .ok_or_else(|| ApiError::NotFound(format!("job 不存在: {id}")))
 }
 
-/// GET /gec/media/jobs/:id/preview — 预览字节（无 result.png 时回退副本原件）
+/// GET /gec/media/jobs/{id}/preview — 预览字节（无 result.png 时回退副本原件）
 pub async fn preview(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -219,7 +219,7 @@ pub struct ApplyBody {
     pub apply_mode: Option<String>,
 }
 
-/// POST /gec/media/jobs/:id/apply — 回写（幂等：重跑先清历史 `mark-*` 图层）
+/// POST /gec/media/jobs/{id}/apply — 回写（幂等：重跑先清历史 `mark-*` 图层）
 pub async fn apply(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -248,7 +248,7 @@ pub struct ReportQuery {
     pub format: Option<String>,
 }
 
-/// GET /gec/media/reports/:id?format=json|md|html|docx
+/// GET /gec/media/reports/{id}?format=json|md|html|docx
 pub async fn report_file(
     State(state): State<Arc<AppState>>,
     Path(rid): Path<String>,

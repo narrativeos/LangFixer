@@ -152,7 +152,10 @@ fn detect_format(bytes: &[u8], filename: &str) -> &'static str {
                     return "epub";
                 }
             }
-            if zip.file_names().any(|n| n.starts_with("word/")) {
+            if zip
+                .file_names()
+                .any(|n| n.is_ok_and(|n| n.starts_with("word/")))
+            {
                 return "docx";
             }
         }

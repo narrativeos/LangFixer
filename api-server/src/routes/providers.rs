@@ -6,8 +6,8 @@
 //!   离线模式 403；探测不读写缓存、不进生产熔断）
 //! - `POST /gec/providers/call` — provider 臂实调（第三批：离线 403、端点不存在 404、
 //!   未上线 409；熔断打开 503（E3 跳闸语义：测评侧记缺口继续）；实调失败 502）
-//! - `POST /gec/providers/endpoints/:id/enabled` — 上下线（未过 E6 门拒绝上线）
-//! - `DELETE /gec/providers/endpoints/:id` — 删除（评测报告引用检查 → 409）
+//! - `POST /gec/providers/endpoints/{id}/enabled` — 上下线（未过 E6 门拒绝上线）
+//! - `DELETE /gec/providers/endpoints/{id}` — 删除（评测报告引用检查 → 409）
 //!
 //! 写面全部走 `guard_settings_write`；评审身份在 `review_denied` 默认 403
 //! （未进白名单——端点管理属产品运营面）。
@@ -396,7 +396,7 @@ pub async fn probe(
     }))
 }
 
-/// POST /gec/providers/endpoints/:id/enabled — 上下线
+/// POST /gec/providers/endpoints/{id}/enabled — 上下线
 #[derive(Deserialize)]
 pub struct SetEnabledRequest {
     pub enabled: bool,
@@ -598,7 +598,7 @@ fn referenced_reports(ep: &ProviderEndpoint) -> Vec<String> {
     hits
 }
 
-/// DELETE /gec/providers/endpoints/:id — 删除（评测报告引用即拦）
+/// DELETE /gec/providers/endpoints/{id} — 删除（评测报告引用即拦）
 pub async fn delete_endpoint(
     State(state): State<Arc<AppState>>,
     Extension(ctx): Extension<AuthContext>,

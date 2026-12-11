@@ -1,7 +1,7 @@
 //! 请求级检测进度登记表：分阶段进度条的数据面
 //!
 //! 客户端在发起检测前自行生成 `progress_id`，经 `X-Progress-Id` 请求头随
-//! POST /gec/detect（/gec/:lang/detect、/gec/:lang/analyze）传入；检测在引擎内
+//! POST /gec/detect（/gec/{lang}/detect、/gec/{lang}/analyze）传入；检测在引擎内
 //! 推进时由 [`gec_core::StageSink`] 把阶段事件写入本表（键为 progress_id），
 //! 前端轮询 GET /gec/detect/progress?id= 取事件序列渲染进度与每阶段耗时。
 //! 缓存 / 历史命中路径没有阶段事件（瞬时返回），直接标记 finished。

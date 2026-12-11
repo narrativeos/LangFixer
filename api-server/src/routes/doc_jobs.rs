@@ -3,10 +3,10 @@
 //! 同步 `/gec/detect` 在文档规模下不成立（上下文上限 / 分钟级延迟 / 失败放大，
 //! 见 doc-detect-flow 设计）；本路由把检测变成后台作业：
 //! - `POST /gec/doc-jobs`：创建 + 切块落库 + 后台并行执行，立即返回 `job_id`；
-//! - `GET /gec/doc-jobs/:id`：状态 + 进度 + 深度复查覆盖率；
-//! - `GET /gec/doc-jobs/:id/results`：聚合错误（文档字节坐标）；
-//! - `POST /gec/doc-jobs/:id/cancel`：取消（未开跑块保持 pending）；
-//! - `POST /gec/doc-jobs/:id/retry`：failed/parse_failed 块重置重跑（续跑）。
+//! - `GET /gec/doc-jobs/{id}`：状态 + 进度 + 深度复查覆盖率；
+//! - `GET /gec/doc-jobs/{id}/results`：聚合错误（文档字节坐标）；
+//! - `POST /gec/doc-jobs/{id}/cancel`：取消（未开跑块保持 pending）；
+//! - `POST /gec/doc-jobs/{id}/retry`：failed/parse_failed 块重置重跑（续跑）。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

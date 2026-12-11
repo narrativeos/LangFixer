@@ -121,7 +121,7 @@ impl DualJudgeLogStore {
 
     /// 列出最近双判记录（`limit` 上限 500）
     pub fn list(&self, limit: usize) -> SqlResult<Vec<DualJudgeLog>> {
-        let limit = limit.clamp(1, 500);
+        let limit = limit.clamp(1, 500) as i64;
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, lang, text, primary_model, shadow_model, primary_json, shadow_json, verdict, created_at

@@ -115,6 +115,8 @@ fn fsrs_schedule(prev: Option<MasteryRow>, rating: ReviewRating) -> Option<FsrsO
         Some((_, _, Some(s), Some(d))) => Some(MemoryState {
             stability: s as f32,
             difficulty: d as f32,
+            // FSRS-7 新增快稳定迹；库内只存一份 stability，按库内惯例回补 0.8 倍（越界由库自行 clamp）
+            stability_fast: s as f32 * 0.8,
         }),
         // 旧数据：按当时的连对次数还原阶梯间隔，SM-2 → FSRS 近似迁移
         Some((review_count, _, _, _)) if review_count > 0 => {
@@ -1177,7 +1179,9 @@ mod tests {
                 break;
             }
             if let (Some(prev), Some(cur)) = (&last_due, &m.next_review_at) {
-                assert!(cur > prev, "连续按时答对时间隔应单调增长: {prev} → {cur}");
+                // FSRS-7 挂科（Again）后恢复期需连续几次 Good 才逐次拉长间隔，
+                // 前两步可能同为最短间隔——改为单调不减，掌握断言兼做收敛底底
+                assert!(cur >= prev, "连续按时答对时间隔应单调不减: {prev} → {cur}");
             }
             last_due = m.next_review_at;
         }
@@ -1497,7 +1501,12 @@ mod tests {
                 .into_iter()
                 .find(|m| m.original == o)
                 .unwrap();
-            days_from_now(row.next_review_at.as_deref().unwrap())
+            // FSRS-7 默认参数下首评 Easy 即 ≥ 30 天直接 mastered，next_review_at 置 NULL——
+            // 掌握即「最远间隔」，按 +∞ 参与排序断言
+            match row.next_review_at.as_deref() {
+                Some(t) => days_from_now(t),
+                None => i64::MAX,
+            }
         };
         assert!(
             next_days("甲") <= next_days("乙"),

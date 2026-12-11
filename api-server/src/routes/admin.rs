@@ -22,15 +22,15 @@ use crate::routes::ApiError;
 pub fn router(cfg: Arc<GatewayConfig>) -> Router {
     Router::new()
         .route("/admin/tokens", get(list_tokens).post(issue_token))
-        .route("/admin/tokens/:id/revoke", post(revoke_token))
-        .route("/admin/tokens/:id", delete(delete_token))
+        .route("/admin/tokens/{id}/revoke", post(revoke_token))
+        .route("/admin/tokens/{id}", delete(delete_token))
         .route("/admin/users", get(list_users).post(create_user))
-        .route("/admin/users/:username/reset", post(reset_user))
-        .route("/admin/users/:username", delete(delete_user))
+        .route("/admin/users/{username}/reset", post(reset_user))
+        .route("/admin/users/{username}", delete(delete_user))
         .route("/admin/stats", get(stats))
         .route("/admin/admin-token/rotate", post(rotate_admin_token))
         .route("/admin/invites", get(list_invites).post(create_invite))
-        .route("/admin/invites/:id", delete(revoke_invite))
+        .route("/admin/invites/{id}", delete(revoke_invite))
         .with_state(cfg)
 }
 

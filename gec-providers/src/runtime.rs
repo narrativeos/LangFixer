@@ -132,7 +132,13 @@ impl EndpointRuntime {
         h.update(text.as_bytes());
         h.update([0]);
         h.update(serde_json::to_string(scope).unwrap_or_default().as_bytes());
-        format!("{:x}", h.finalize())
+        // sha2 0.11（digest 3.x）的 Array 不再实现 LowerHex，手动 hex 编码
+        let digest = h.finalize();
+        let mut s = String::with_capacity(digest.len() * 2);
+        for b in &digest {
+            s.push_str(&format!("{b:02x}"));
+        }
+        s
     }
 
     /// 生产调用路径：离线门 → 熔断门 → 缓存门（仅 gate_passed）→ 实调。

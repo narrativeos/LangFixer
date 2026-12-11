@@ -6,9 +6,9 @@
 //!   `gec_core::reflection_center::build_report` → 报告 + 建议队列落
 //!   `ReflectionCenterStore`（SQLite）
 //! - `GET /gec/reflect/reports` — 反思报告历史（新 → 旧）
-//! - `GET /gec/reflect/report/:id` — 报告详情（完整 JSON 产出）
+//! - `GET /gec/reflect/report/{id}` — 报告详情（完整 JSON 产出）
 //! - `GET /gec/reflect/suggestions` — 建议队列（按状态 / 语言过滤）
-//! - `PUT /gec/reflect/suggestion/:id` — 更新建议状态
+//! - `PUT /gec/reflect/suggestion/{id}` — 更新建议状态
 //!   （`pending` / `applied` / `consumed` / `dismissed`；P2 训练中心消费入口）
 //!
 //! 建议类型（`gec_core::reflection_center::suggestion_kinds`）：
@@ -228,7 +228,7 @@ pub async fn reports(
     Ok(Json(serde_json::json!({ "reports": reports })))
 }
 
-/// GET /gec/reflect/report/:id — 报告详情
+/// GET /gec/reflect/report/{id} — 报告详情
 pub async fn report(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -259,7 +259,7 @@ pub async fn suggestions(
     Ok(Json(serde_json::json!({ "suggestions": suggestions })))
 }
 
-/// PUT /gec/reflect/suggestion/:id — 更新建议状态（P2 消费入口）
+/// PUT /gec/reflect/suggestion/{id} — 更新建议状态（P2 消费入口）
 #[derive(Deserialize)]
 pub struct SuggestionStatusRequest {
     pub status: String,

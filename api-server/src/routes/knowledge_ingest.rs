@@ -2,10 +2,10 @@
 //!
 //! - `POST /gec/knowledge/ingest` — 开启导入：注册知识源 + 分块 + 后台逐块 agent 挖掘
 //! - `GET /gec/knowledge/ingest` — 全部导入会话摘要
-//! - `GET /gec/knowledge/ingest/:source_id` — 会话详情（进度 / 草稿 / 错误）
-//! - `GET /gec/knowledge/ingest/:source_id/plan` — 发布预览（归并计划：新点 / 背书 / 已覆盖）
-//! - `POST /gec/knowledge/ingest/:source_id/publish` — 一键发布（热更新知识库；token 鉴权）
-//! - `POST /gec/knowledge/ingest/:source_id/discard` — 放弃会话（丢弃草稿）
+//! - `GET /gec/knowledge/ingest/{source_id}` — 会话详情（进度 / 草稿 / 错误）
+//! - `GET /gec/knowledge/ingest/{source_id}/plan` — 发布预览（归并计划：新点 / 背书 / 已覆盖）
+//! - `POST /gec/knowledge/ingest/{source_id}/publish` — 一键发布（热更新知识库；token 鉴权）
+//! - `POST /gec/knowledge/ingest/{source_id}/discard` — 放弃会话（丢弃草稿）
 //!
 //! 闭环与约束（与 `attribution_engine::ingest` 核心一致）：
 //! - agent 逐块抽取只进**草稿区**，发布前不影响运行时归因；
@@ -216,7 +216,7 @@ pub async fn list_ingests(
     Json(state.ingest.list())
 }
 
-/// GET /gec/knowledge/ingest/:source_id — 会话详情（含草稿）
+/// GET /gec/knowledge/ingest/{source_id} — 会话详情（含草稿）
 pub async fn get_ingest(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,
@@ -228,7 +228,7 @@ pub async fn get_ingest(
         .ok_or_else(|| ApiError::BadRequest(format!("导入会话不存在: {source_id}")))
 }
 
-/// GET /gec/knowledge/ingest/:source_id/plan — 发布预览（归并计划，不落库）
+/// GET /gec/knowledge/ingest/{source_id}/plan — 发布预览（归并计划，不落库）
 pub async fn get_ingest_plan(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,
@@ -257,7 +257,7 @@ pub struct IngestDraftItem {
     pub point_id: String,
 }
 
-/// GET /gec/knowledge/ingest/:source_id/drafts — 草稿明细（含逐条归并预判）
+/// GET /gec/knowledge/ingest/{source_id}/drafts — 草稿明细（含逐条归并预判）
 pub async fn get_ingest_drafts(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,
@@ -460,7 +460,7 @@ pub(crate) fn publish_session(
     Ok(report)
 }
 
-/// POST /gec/knowledge/ingest/:source_id/publish — 人工一键发布
+/// POST /gec/knowledge/ingest/{source_id}/publish — 人工一键发布
 pub async fn publish_ingest(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,
@@ -472,7 +472,7 @@ pub async fn publish_ingest(
         .map_err(ApiError::BadRequest)
 }
 
-/// POST /gec/knowledge/ingest/:source_id/discard — 放弃会话
+/// POST /gec/knowledge/ingest/{source_id}/discard — 放弃会话
 pub async fn discard_ingest(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,
@@ -698,7 +698,7 @@ pub async fn upload_ingest(
 // 归因规则派生（知识点挖掘完成后、发布前：按 error_type 分批跑 rules agent）
 // ---------------------------------------------------------------------------
 
-/// POST /gec/knowledge/ingest/:source_id/derive-rules — 开启规则派生（草稿只进会话草稿区）
+/// POST /gec/knowledge/ingest/{source_id}/derive-rules — 开启规则派生（草稿只进会话草稿区）
 pub async fn derive_rules(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,
@@ -837,7 +837,7 @@ async fn run_rules_batch(
     }
 }
 
-/// GET /gec/knowledge/ingest/:source_id/rules-plan — 规则归并预览（不落库）
+/// GET /gec/knowledge/ingest/{source_id}/rules-plan — 规则归并预览（不落库）
 pub async fn get_ingest_rules_plan(
     State(state): State<Arc<AppState>>,
     Path(source_id): Path<String>,

@@ -29,7 +29,12 @@ pub fn parse_epub(bytes: &[u8]) -> Result<EpubDoc, ParseError> {
     // 条目索引（精确 + 小写回退）
     let mut index: HashMap<String, usize> = HashMap::new();
     for i in 0..zip.len() {
-        if let Ok(name) = zip.by_index(i).map(|f| f.name().to_string()) {
+        // zip 新版 name() 返回 Result<Cow>，闭包内就地拥有化避免借闭包参数
+        let name = zip
+            .by_index(i)
+            .ok()
+            .and_then(|f| f.name().ok().map(|n| n.to_string()));
+        if let Some(name) = name {
             index.insert(name.clone(), i);
             index.entry(name.to_lowercase()).or_insert(i);
         }

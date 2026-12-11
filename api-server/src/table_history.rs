@@ -64,7 +64,7 @@ impl TableHistoryStore {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO table_versions (lang, saved_at, rule_count, content) VALUES (?1, datetime('now'), ?2, ?3)",
-            params![lang, rule_count, content],
+            params![lang, rule_count as i64, content],
         )?;
         Ok(conn.last_insert_rowid())
     }
