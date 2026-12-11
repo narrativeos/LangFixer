@@ -222,7 +222,9 @@ function tsText(t: number | null): string {
   return t ? new Date(t * 1000).toISOString().slice(0, 10) : '—'
 }
 function inviteUrl(code: string): string {
-  return `${window.location.origin}/?invite=${code}`
+  // 挂在 BASE_URL 下（服务器构建为 /app/，本地 dev 为 /）——InviteGate 只在 app 里挂载，
+  // 链接不能落在官网根路径，否则码不生效
+  return `${window.location.origin}${import.meta.env.BASE_URL}?invite=${code}`
 }
 
 onMounted(load)
