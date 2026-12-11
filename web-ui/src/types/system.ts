@@ -78,6 +78,18 @@ export interface L3Settings {
   enabled: boolean
 }
 
+/** ⑤ 流畅性复核通道视图（GET /gec/settings → fluency；2026-12-12 生产默认启用；
+ *  旧服务端可能缺失，用前先判空；只读：开关 / 边际经环境变量调整） */
+export interface FluencySettings {
+  /** 通道开关（GEC_FLUENCY_ENABLED，缺省开） */
+  enabled: boolean
+  /** 定案边际（nat，GEC_FLUENCY_MARGIN 或试验校准缺省 1.0） */
+  margin: number
+  /** 打分生效端点（GEC_FLUENCY_ENDPOINT 覆盖 > 主判臂） */
+  endpoint: string
+  model: string
+}
+
 
 /** GET /gec/settings 响应 */
 export interface AppSettings {
@@ -116,6 +128,8 @@ export interface AppSettings {
   db_backup?: DbBackupView
   /** 知识层运行状态：短路门开关 + zh/en/ja 积累条数（旧服务端可能缺失，用前先判空） */
   knowledge_status?: KnowledgeStatusView
+  /** ⑤ 流畅性复核通道（生产默认启用；只读展示，旧服务端可能缺失） */
+  fluency?: FluencySettings
 }
 
 /** 知识层运行状态（GET /gec/settings.knowledge_status） */

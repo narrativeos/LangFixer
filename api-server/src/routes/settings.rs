@@ -137,6 +137,19 @@ pub struct ModelView {
     pub enabled: bool,
 }
 
+/// ⑤ 流畅性复核通道视图（GET /gec/settings → fluency；2026-12-12 生产默认启用）：
+/// 开关与边际经环境变量驱动（`GEC_FLUENCY_ENABLED` / `GEC_FLUENCY_MARGIN`），
+/// 设置页只读展示（热改需重启）；打分端点 / 模型展示生效值（env 覆盖 > 主判臂）
+#[derive(Serialize)]
+pub struct FluencySettingsView {
+    pub enabled: bool,
+    /// 定案边际（nat）：env `GEC_FLUENCY_MARGIN` 或试验校准缺省 1.0
+    pub margin: f64,
+    /// 打分生效端点（`GEC_FLUENCY_ENDPOINT` 覆盖 > 主判臂 Base URL）
+    pub endpoint: String,
+    pub model: String,
+}
+
 /// 知识层运行状态视图（`GEC_KNOWLEDGE_LLM_GATE` 现值 + 学习知识按语言计数）
 #[derive(Serialize)]
 pub struct KnowledgeStatusView {
@@ -193,6 +206,8 @@ pub struct SettingsResponse {
     pub db_backup: DbBackupView,
     /// 可用纠错模型预设列表（选择器；仅含 enabled 条目）
     pub models: Vec<ModelView>,
+    /// ⑤ 流畅性复核通道（生产默认启用；只读，开关 / 边际经环境变量调整）
+    pub fluency: FluencySettingsView,
 }
 
 /// PUT /gec/settings 请求体（部分更新：仅提供要修改的字段）
@@ -392,6 +407,16 @@ fn to_response(
                 enabled: m.enabled,
             })
             .collect(),
+        fluency: {
+            let (endpoint, model) =
+                gec_core::fluency::effective_endpoint_model(&s.llm.base_url, &s.llm.model);
+            FluencySettingsView {
+                enabled: gec_core::fluency::enabled(),
+                margin: gec_core::fluency::env_margin().unwrap_or(gec_core::fluency::DEFAULT_MARGIN),
+                endpoint,
+                model,
+            }
+        },
     }
 }
 

@@ -1436,7 +1436,10 @@ impl GecEngine for CascadeDetector {
             if has_correction {
                 let scorer = llm
                     .expect("fluency_gate implies llm")
-                    .fluency_scorer(crate::fluency::env_margin().unwrap_or(0.0));
+                    .fluency_scorer(crate::fluency::env_margin().unwrap_or(0.0))
+                    // ⑤ 打分端点独立配置(GEC_FLUENCY_ENDPOINT/MODEL/API_KEY/TIMEOUT_SECS,
+                    // 文档口径:缺省回落主 LLM 端点):显式设置时覆盖引擎(设置面)基线
+                    .with_env_overrides();
                 let t = std::time::Instant::now();
                 let report = crate::fluency::review_errors(&scorer, text, &mut errors).await;
                 let ms = Some(t.elapsed().as_millis() as u64);

@@ -47,6 +47,21 @@ pub fn env_margin() -> Option<f64> {
         .filter(|v| *v > 0.0)
 }
 
+/// ⑤ 设置界面展示用的生效端点 / 模型(`GEC_FLUENCY_ENDPOINT / MODEL` 覆盖 >
+/// 主 LLM 端点基线;api-server 与桌面端设置屏共用,避免两端实现漂移)
+pub fn effective_endpoint_model(llm_base_url: &str, llm_model: &str) -> (String, String) {
+    let env_set = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    (
+        env_set("GEC_FLUENCY_ENDPOINT").unwrap_or_else(|| llm_base_url.to_string()),
+        env_set("GEC_FLUENCY_MODEL").unwrap_or_else(|| llm_model.to_string()),
+    )
+}
+
 /// 流畅性打分配置(环境变量驱动,回落主 LLM 端点)
 #[derive(Debug, Clone, Serialize)]
 pub struct FluencyConfig {
@@ -134,6 +149,35 @@ impl FluencyScorer {
     pub fn with_margin(mut self, margin: f64) -> Self {
         if margin > 0.0 {
             self.config.margin = margin;
+        }
+        self
+    }
+
+    /// ⑤ 打分端点独立配置(生产路径,2026-12-12 核查修复):基线是 LLM 引擎
+    /// (设置面)端点;`GEC_FLUENCY_ENDPOINT / MODEL / API_KEY / TIMEOUT_SECS`
+    /// 显式设置时覆盖对应字段,未设 / 空白 = 保持引擎配置(文档口径:缺省回落
+    /// 主 LLM 端点)。定案边际不在覆盖范围(调用方已用 [`env_margin`] 处理)。
+    pub fn with_env_overrides(mut self) -> Self {
+        let env_set = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        if let Some(v) = env_set("GEC_FLUENCY_ENDPOINT") {
+            self.config.endpoint = v;
+        }
+        if let Some(v) = env_set("GEC_FLUENCY_MODEL") {
+            self.config.model = v;
+        }
+        if let Some(v) = env_set("GEC_FLUENCY_API_KEY") {
+            self.config.api_key = v;
+        }
+        if let Some(t) = env_set("GEC_FLUENCY_TIMEOUT_SECS")
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v >= 5)
+        {
+            self.config.timeout = Duration::from_secs(t);
         }
         self
     }
@@ -616,6 +660,34 @@ mod tests {
         assert_eq!(report.failed, 1);
         assert_eq!(report.dropped, 0);
         assert_eq!(errors.len(), 1);
+    }
+
+    #[test]
+    fn env_overrides_prefer_fluency_vars() {
+        // 生产路径覆盖:显式设置覆盖引擎基线,未设字段保持基线
+        unsafe {
+            std::env::set_var("GEC_FLUENCY_MODEL", "f-model");
+            std::env::set_var("GEC_FLUENCY_TIMEOUT_SECS", "90");
+            std::env::remove_var("GEC_FLUENCY_ENDPOINT");
+            std::env::remove_var("GEC_FLUENCY_API_KEY");
+        }
+        let base = FluencyConfig {
+            endpoint: "http://engine-base/v1".into(),
+            model: "engine-model".into(),
+            api_key: "engine-key".into(),
+            timeout: Duration::from_secs(45),
+            margin: 2.0,
+        };
+        let s = FluencyScorer::new(base).with_env_overrides();
+        assert_eq!(s.config.endpoint, "http://engine-base/v1"); // 未设 → 保持基线
+        assert_eq!(s.config.model, "f-model");
+        assert_eq!(s.config.api_key, "engine-key");
+        assert_eq!(s.config.timeout, Duration::from_secs(90));
+        assert!((s.config.margin - 2.0).abs() < 1e-9); // 边际不被覆盖
+        unsafe {
+            std::env::remove_var("GEC_FLUENCY_MODEL");
+            std::env::remove_var("GEC_FLUENCY_TIMEOUT_SECS");
+        }
     }
 
     #[test]

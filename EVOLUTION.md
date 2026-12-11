@@ -693,6 +693,34 @@ gray380 366 对现跑：符号命中 88.5%（结论卡 89.1，−0.6pp）、纯�
 **遗留**：level 2/3 且 ③ LLM 被高置信定案跳过时 ⑤ 灰区不路由复查（维持保留，
 成本权衡）；复查路由目前只在 ③ 未跑的轮次触发。
 
+### 2026-12-12 · ⑤ 通道 UI 层对接核查（上生产前核查：修 4 处断点 + 1 处既有显示 bug）
+
+主人批「把 LangFixer 的 UI 层面的对接过一遍」。逐条核查配置 / 展示 / 触发 /
+文档四链，报告入库 `docs/UI-FLUENCY-PROD-AUDIT.md`。修复：
+
+- 配置链：`GEC_FLUENCY_ENDPOINT/MODEL/API_KEY/TIMEOUT_SECS` 此前在生产路径
+  是死配置（只有 CLI 的 `FluencyScorer::from_env` 读，生产 ⑤ 恒从 LLM 引擎
+  配置构建）——新增 `with_env_overrides()` 在引擎接线处生效（显式设覆盖，
+  未设回落主判臂，与文档承诺对齐）；`GET /gec/settings` 两端增 `fluency`
+  只读视图，设置页「AI 复查」段增 ⑤ 生效态 / 边际 / 回落端点展示行；
+- 展示链：`STAGE_META` / `PLAIN_LAYER_LABELS` 收录 ⑤（进度节点不再泄漏裸键
+  名 `fluency`）；顺带修 `6f6acca` 带上的既有 bug：⑤ 未定案时旧口径全量过滤
+  会阻塞 ③ 的 running 显示（level 2/3 计划序 ⑤ 在 ③ 后）——③-T / ③ 推进位
+  改按计划序判定，⑤ 增自身推进位；
+- 触发链：桌面端 level 1 此前恒不挂 ⑤（生产前旧行为，与 api-server 分叉）
+  ——改同口径（`fluency::enabled()` 时挂 LLM 引擎，③ / 灰区路由仍在引擎内
+  门控）；
+- 文档链：`docs/DETECT_PIPELINE.md` §5 契约枚举补 `fluency`、§7 增 ⑤ 事件
+  条目；env.example 打分端点注释改准。
+
+验收：gec-core 337 单测过（+1）；`tools/fluency-prod/selfcheck.py` 全量 PASS
+（gray380 89.3/86.3，结论卡容差内；CSCDNS 离线逐位一致）；api-server /
+desktop-app `cargo check` 过；web-ui typecheck 过 + 187 单测过（+6）。
+
+**建议清单**（结构性，未扩工，详见报告）：逐错误 ⑤ 结论标注（wire 扩展）、
+剔错汇总呈现、⑤ 设置卡热改、灰区复查结论呈现位、level 1 超时预算、蒸馏表
+接入后端点语义再核。
+
 ### 2026-12-12 · ③ 蒸馏标量表首版：管线入库，CSCDNS 双达标 / gray380 符号命中差 5.8pp
 
 同批任务阶段二：Qwen4-35B 教师的 fluency 判断蒸馏成字级标量表，让生产

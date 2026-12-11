@@ -16,7 +16,7 @@ import {
 } from '../ui'
 import { api, isTauri } from '../api/client'
 import { useGecStore } from '../stores/gec'
-import type { AppSettings, ModelView } from '../types'
+import type { AppSettings, FluencySettings, ModelView } from '../types'
 import { useOpsCaps } from '../composables/useOpsCaps'
 import { useProfile } from '../composables/useProfile'
 import { useProviderChannels } from '../composables/useProviderChannels'
@@ -128,6 +128,11 @@ const mediaWorkdir = ref('')
 const llmModes = ref<AppSettings['llm_modes'] | null>(null)
 /** 当前 LLM 是否已配置（api_key 非空） */
 const llmEnabled = ref(false)
+/** ⑤ 流畅性复核通道（只读；生产默认开，开关 / 边际经环境变量调整；旧服务端可能缺失 → null） */
+const fluencyView = ref<FluencySettings | null>(null)
+/** ⑤ 生效态：通道开 且 主判臂已配置（引擎门控 = 两者同时成立才挂 ⑤）；
+ *  服务端未上报 fluency 时按缺省开呈现（与生产默认一致） */
+const fluencyActive = computed(() => (fluencyView.value?.enabled ?? true) && llmEnabled.value)
 
 // ── 控件选项（值与提交契约保持原样；label 用词出自 lib/labels） ──
 const mediaModeOptions: { value: string; label: string }[] = [
@@ -194,6 +199,7 @@ async function load() {
     tablesDir.value = s.tables_dir
     lexiconsDir.value = s.lexicons_dir
     llmEnabled.value = s.llm.enabled
+    fluencyView.value = s.fluency ?? null
     llmModes.value = s.llm_modes
     if (s.decision) {
       decisionEndpoint.value = s.decision.endpoint
@@ -855,6 +861,17 @@ function setLlmModelId(v: string | number) {
           <div class="field__ctl">
             <LSwitch v-model="llmThinking" aria-label="思考模式" />
             <span class="hint">关闭（缺省）时检测请求显式关闭服务端思考，思考模型单次请求从分钟级降到秒级；think 块即契约的 COT 模型（cec3/cec4）不受影响</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field__label">流畅性复核 ⑤</span>
+          <div class="field__ctl">
+            <LTag :tone="fluencyActive ? 'ok' : 'neutral'">{{ fluencyActive ? '已启用' : '未生效' }}</LTag>
+            <span class="hint">
+              生产默认开：已配置 AI 复查时，带修正 / 带候选的错误做 fluency 剔错复核与候选排序，灰区送 AI 定向复查。
+              定案边际 <code>{{ fluencyView?.margin ?? 1.0 }}</code> nat，打分端点未单配时回落主判臂（`{{ fluencyView?.endpoint || '—' }}` / `{{ fluencyView?.model || '—' }}`）。
+              开关与边际经环境变量 `GEC_FLUENCY_ENABLED` / `GEC_FLUENCY_MARGIN` 调整，重启生效；未生效 = AI 复查未配置或通道已关。
+            </span>
           </div>
         </div>
         <div class="field">
