@@ -112,14 +112,21 @@ impl FluencyConfig {
                 .filter(|v| *v >= 5)
                 .unwrap_or(60),
         );
-        Self { endpoint, model, api_key, timeout, margin: env_margin().unwrap_or(DEFAULT_MARGIN) }
+        Self {
+            endpoint,
+            model,
+            api_key,
+            timeout,
+            margin: env_margin().unwrap_or(DEFAULT_MARGIN),
+        }
     }
 }
 
 /// 表路径缺省:仓库内 `tools/distill-fluency/table/fluency_edits_v1.bin`
 /// (编译期取本 crate 目录,运行时以 `.../gec-core/..` 解析;`none` 显式关表)。
 pub fn default_table_path() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/distill-fluency/table/fluency_edits_v1.bin")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tools/distill-fluency/table/fluency_edits_v1.bin")
 }
 
 /// 蒸馏标量表路径:`GEC_FLUENCY_TABLE_PATH`(值 `none` = 显式关表;
@@ -232,7 +239,10 @@ impl FluencyScorer {
     async fn logp(&self, text: &str) -> Result<f64, FluencyError> {
         let mut req = self
             .client
-            .post(format!("{}/completions", self.config.endpoint.trim_end_matches('/')))
+            .post(format!(
+                "{}/completions",
+                self.config.endpoint.trim_end_matches('/')
+            ))
             .json(&json!({
                 "model": self.config.model,
                 "prompt": text,
@@ -310,7 +320,10 @@ impl FluencyScorer {
                 .map(|(_, d)| *d)
                 .fold(f64::NEG_INFINITY, f64::max);
             if best - runner_up >= m / 2.0 {
-                return Ok(FluencyVerdict::Candidate { index: best_i, delta: best });
+                return Ok(FluencyVerdict::Candidate {
+                    index: best_i,
+                    delta: best,
+                });
             }
             return Ok(FluencyVerdict::Abstain);
         }
@@ -446,7 +459,9 @@ pub mod table {
         (0..=MAX_DEPTH).map(move |w| {
             let left = byte_range(src, ca.saturating_sub(w), ca);
             let right = byte_range(src, cb, cb + w);
-            let mut canonical = String::with_capacity(left.len() + right.len() + src_text.len() + ref_text.len() + 32);
+            let mut canonical = String::with_capacity(
+                left.len() + right.len() + src_text.len() + ref_text.len() + 32,
+            );
             canonical.push_str(&w.to_string());
             canonical.push('\0');
             canonical.push_str(&String::from_utf8_lossy(left));
@@ -529,15 +544,27 @@ pub mod table {
             match tag {
                 Op::Equal => pos += i2 - i1,
                 Op::Replace if i2 - i1 == 1 && j2 - j1 == 1 => {
-                    out.push(SubEdit { src_pos: pos, src: String::from(ac[i1]), ref_txt: String::from(bc[j1]) });
+                    out.push(SubEdit {
+                        src_pos: pos,
+                        src: String::from(ac[i1]),
+                        ref_txt: String::from(bc[j1]),
+                    });
                     pos += 1;
                 }
                 Op::Delete => {
-                    out.push(SubEdit { src_pos: pos, src: ac[i1..i2].iter().collect(), ref_txt: String::new() });
+                    out.push(SubEdit {
+                        src_pos: pos,
+                        src: ac[i1..i2].iter().collect(),
+                        ref_txt: String::new(),
+                    });
                     pos += i2 - i1;
                 }
                 Op::Insert => {
-                    out.push(SubEdit { src_pos: pos, src: String::new(), ref_txt: bc[j1..j2].iter().collect() });
+                    out.push(SubEdit {
+                        src_pos: pos,
+                        src: String::new(),
+                        ref_txt: bc[j1..j2].iter().collect(),
+                    });
                 }
                 // 不等长 replace / 其余:整体单子编辑(字级对齐不可靠)
                 _ => {
@@ -607,8 +634,7 @@ pub mod table {
             b2j.entry(c).or_default().push(j);
         }
         let mut out = Vec::new();
-        let mut queue: Vec<(usize, usize, usize, usize)> =
-            vec![(0, ac.len(), 0, bc.len())];
+        let mut queue: Vec<(usize, usize, usize, usize)> = vec![(0, ac.len(), 0, bc.len())];
         while let Some((alo, ahi, blo, bhi)) = queue.pop() {
             if alo >= ahi || blo >= bhi {
                 continue;
@@ -756,7 +782,9 @@ pub async fn review_errors_with_table(
             Some((sentence, s0, _)) => {
                 let snap_floor = |i: usize| {
                     let mut i = i.min(sentence.len());
-                    while i > 0 && !sentence.is_char_boundary(i) { i -= 1; }
+                    while i > 0 && !sentence.is_char_boundary(i) {
+                        i -= 1;
+                    }
                     i
                 };
                 let rel = snap_floor(err.span[0].saturating_sub(s0));
@@ -826,13 +854,21 @@ pub async fn review_errors_with_table(
             if table_only && table_delta.iter().any(|(c2, _)| c2 == &ci) {
                 continue;
             }
-            let Some((orig, fixed)) = sentence_pair(err, c) else { continue };
+            let Some((orig, fixed)) = sentence_pair(err, c) else {
+                continue;
+            };
             let key = (orig.clone(), fixed.clone());
             let delta = match cache.get(&key) {
                 Some(d) => *d,
                 None => match scorer.delta(&orig, &fixed).await {
-                    Ok(d) => { report.scored += 1; d }
-                    Err(_) => { report.failed += 1; continue }
+                    Ok(d) => {
+                        report.scored += 1;
+                        d
+                    }
+                    Err(_) => {
+                        report.failed += 1;
+                        continue;
+                    }
                 },
             };
             cache.insert(key, delta);
@@ -856,7 +892,11 @@ pub async fn review_errors_with_table(
                     .map(|(_, d)| *d)
                     .unwrap_or(f64::NEG_INFINITY)
             };
-            err.suggestions.sort_by(|a, b| delta_of(b).partial_cmp(&delta_of(a)).unwrap_or(std::cmp::Ordering::Equal));
+            err.suggestions.sort_by(|a, b| {
+                delta_of(b)
+                    .partial_cmp(&delta_of(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             if let Some(best) = err.suggestions.first() {
                 err.correction = Some(best.text.clone());
             }
@@ -867,7 +907,9 @@ pub async fn review_errors_with_table(
             .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .expect("non-empty");
         // 定案带归因:Δ̂ 来自表 → 纯查分定案计数(不再调网关);来自网关 → settled
-        let from_table = table_delta.iter().any(|(ci, d)| *ci == bi && (*d - bd).abs() < 1e-9);
+        let from_table = table_delta
+            .iter()
+            .any(|(ci, d)| *ci == bi && (*d - bd).abs() < 1e-9);
         if bd <= -margin {
             drop_mask[i] = true;
             report.dropped += 1;
@@ -986,7 +1028,10 @@ mod tests {
                     seen.lock().unwrap().push(prompt.chars().count());
                     // 每字 1 个 prompt token,固定 logprob;末尾 1 个生成 token 给 −99(应被丢弃)
                     let n = prompt.chars().count();
-                    let tokens: Vec<String> = (0..n).map(|i| format!("t{i}")).chain(["GEN".into()]).collect();
+                    let tokens: Vec<String> = (0..n)
+                        .map(|i| format!("t{i}"))
+                        .chain(["GEN".into()])
+                        .collect();
                     let mut lps: Vec<f64> = vec![per_tok_lp; n];
                     lps.push(-99.0);
                     lps[0] = 0.0; // 首 token 常为 None 的替身:给 0 不影响求和口径验证
@@ -1000,7 +1045,8 @@ mod tests {
                 }),
             )
             .layer(axum::middleware::from_fn(
-                move |req: axum::extract::Request<axum::body::Body>, next: axum::middleware::Next| {
+                move |req: axum::extract::Request<axum::body::Body>,
+                      next: axum::middleware::Next| {
                     let auth_seen = auth_seen.clone();
                     async move {
                         let auth = req
@@ -1034,12 +1080,16 @@ mod tests {
     #[tokio::test]
     async fn delta_uses_sum_drops_generated_token() {
         let seen: std::sync::Arc<Mutex<Vec<usize>>> = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let auth_seen: std::sync::Arc<Mutex<Vec<String>>> = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let auth_seen: std::sync::Arc<Mutex<Vec<String>>> =
+            std::sync::Arc::new(Mutex::new(Vec::new()));
         let endpoint = mock_scorer(-1.5, seen.clone(), auth_seen.clone()).await;
         let scorer = FluencyScorer::new(scorer_config(endpoint));
         // 原文 4 字:logP = -1.5 × 4;修正 6 字:logP = -1.5 × 6
         let d = scorer.delta("abcd", "abcdef").await.unwrap();
-        assert!((d - (-3.0)).abs() < 1e-9, "Δ = {d},应为 -3.0(切分无关的总和口径)");
+        assert!(
+            (d - (-3.0)).abs() < 1e-9,
+            "Δ = {d},应为 -3.0(切分无关的总和口径)"
+        );
         assert_eq!(seen.lock().unwrap().len(), 2);
         let auths = auth_seen.lock().unwrap();
         assert_eq!(auths.len(), 2);
@@ -1061,9 +1111,18 @@ mod tests {
         // 端点固定每 token 分:rank 的判定逻辑单独测(见下)
         let _ = scorer;
         // 判定逻辑单测:
-        assert_eq!(verdict_for(&[2.0, 0.1], 1.0), FluencyVerdict::Candidate { index: 0, delta: 2.0 });
+        assert_eq!(
+            verdict_for(&[2.0, 0.1], 1.0),
+            FluencyVerdict::Candidate {
+                index: 0,
+                delta: 2.0
+            }
+        );
         assert_eq!(verdict_for(&[2.0, 1.8], 1.0), FluencyVerdict::Abstain); // 领先不足半边际
-        assert_eq!(verdict_for(&[-2.0, -1.5], 1.0), FluencyVerdict::OriginalPreferred { best_delta: -1.5 });
+        assert_eq!(
+            verdict_for(&[-2.0, -1.5], 1.0),
+            FluencyVerdict::OriginalPreferred { best_delta: -1.5 }
+        );
         assert_eq!(verdict_for(&[0.2, -0.1], 1.0), FluencyVerdict::Abstain);
     }
 
@@ -1075,9 +1134,17 @@ mod tests {
             .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
             .unwrap();
         if best >= m {
-            let runner = deltas.iter().enumerate().filter(|(i, _)| *i != best_i).map(|(_, d)| *d).fold(f64::NEG_INFINITY, f64::max);
+            let runner = deltas
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != best_i)
+                .map(|(_, d)| *d)
+                .fold(f64::NEG_INFINITY, f64::max);
             return if best - runner >= m / 2.0 {
-                FluencyVerdict::Candidate { index: best_i, delta: best }
+                FluencyVerdict::Candidate {
+                    index: best_i,
+                    delta: best,
+                }
             } else {
                 FluencyVerdict::Abstain
             };
@@ -1098,9 +1165,14 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.ok(); });
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
         let scorer = FluencyScorer::new(scorer_config(format!("http://{addr}/v1")));
-        assert!(matches!(scorer.delta("a", "b").await, Err(FluencyError::NoLogprobs)));
+        assert!(matches!(
+            scorer.delta("a", "b").await,
+            Err(FluencyError::NoLogprobs)
+        ));
     }
 
     #[tokio::test]
@@ -1118,16 +1190,26 @@ mod tests {
         let mut errors = vec![
             // 2 字换 6 字 → 句多 4 token → Δ=-4 剔错
             shared_model::Error::new(
-                "zh", "spelling", 0.9, [0, 2], "ab", Some("xxxxxx".into()), "加长修正",
+                "zh",
+                "spelling",
+                0.9,
+                [0, 2],
+                "ab",
+                Some("xxxxxx".into()),
+                "加长修正",
             ),
             // 等长替换 → Δ=0 → 灰区保留
             shared_model::Error::new(
-                "zh", "spelling", 0.9, [8, 9], "i", Some("k".into()), "替换修正",
+                "zh",
+                "spelling",
+                0.9,
+                [8, 9],
+                "i",
+                Some("k".into()),
+                "替换修正",
             ),
             // 无修正 → 不参与复核
-            shared_model::Error::new(
-                "zh", "grammar", 0.9, [4, 5], "e", None, "无修正",
-            ),
+            shared_model::Error::new("zh", "grammar", 0.9, [4, 5], "e", None, "无修正"),
         ];
         let report = review_errors(&scorer, text, &mut errors).await;
         assert_eq!(report.dropped, 1);
@@ -1154,12 +1236,22 @@ mod tests {
         let scorer = FluencyScorer::new(scorer_config(endpoint));
         let text = "abcdef ghij.";
         let mut errors = vec![shared_model::Error::new(
-            "zh", "spelling", 0.9, [0, 2], "ab", Some("cdef".into()), "加长候选(A,应沉底)",
+            "zh",
+            "spelling",
+            0.9,
+            [0, 2],
+            "ab",
+            Some("cdef".into()),
+            "加长候选(A,应沉底)",
         )];
         // 追加两个候选(与 correction 同文的首建议 + 等长替换 Δ=0 更顺者):
         // 候选表去重后 ["cdef"(correction/suggestions[0]), "cd"]
-        errors[0].suggestions.push(shared_model::Suggestion::new("cdef", 0.7));
-        errors[0].suggestions.push(shared_model::Suggestion::new("cd", 0.5));
+        errors[0]
+            .suggestions
+            .push(shared_model::Suggestion::new("cdef", 0.7));
+        errors[0]
+            .suggestions
+            .push(shared_model::Suggestion::new("cd", 0.5));
         let report = review_errors(&scorer, text, &mut errors).await;
         assert_eq!(report.dropped, 0);
         assert_eq!(report.ranked, 1, "两候选均打分成功应计入重排");
@@ -1180,10 +1272,18 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.ok(); });
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
         let scorer = FluencyScorer::new(scorer_config(format!("http://{addr}/v1")));
         let mut errors = vec![shared_model::Error::new(
-            "zh", "spelling", 0.9, [0, 2], "ab", Some("cd".into()), "替换修正",
+            "zh",
+            "spelling",
+            0.9,
+            [0, 2],
+            "ab",
+            Some("cd".into()),
+            "替换修正",
         )];
         let report = review_errors(&scorer, "abcdef", &mut errors).await;
         assert_eq!(report.failed, 1);
@@ -1242,7 +1342,12 @@ mod tests {
         // 同进程内并发单测共享 process id:再加条目数 + 原子计数器防重名
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = dir.join(format!("t{}-{}-{}.bin", std::process::id(), entries.len(), n));
+        let path = dir.join(format!(
+            "t{}-{}-{}.bin",
+            std::process::id(),
+            entries.len(),
+            n
+        ));
         let mut buf = Vec::new();
         buf.extend_from_slice(b"LFTAB01\0");
         buf.extend_from_slice(&(entries.len() as u32).to_le_bytes());
@@ -1318,7 +1423,9 @@ mod tests {
         let t = temp_table(&[(k, 2.0)]);
         let src = "他有过分的喜欢。".as_bytes();
         // 「过分的喜欢」字符 [2,7) 字节 [6,21);分解出 的→地 单字替换命中
-        let d = t.predict_edit(src, (6, 21), "R", "过分的喜欢", "过分地喜欢").unwrap();
+        let d = t
+            .predict_edit(src, (6, 21), "R", "过分的喜欢", "过分地喜欢")
+            .unwrap();
         assert!((d - 2.0).abs() < 1e-6, "词组分解应命中字级表,实得 {d}");
     }
 
@@ -1401,7 +1508,10 @@ mod live_tests {
         cfg.model = "Qwen4-35B-A3B".into();
         let scorer = FluencyScorer::new(cfg);
         let d = scorer
-            .delta("完善检剑检测体系，加强检验检测公共服务平台建设。", "完善检测体系，加强检验检测公共服务平台建设。")
+            .delta(
+                "完善检剑检测体系，加强检验检测公共服务平台建设。",
+                "完善检测体系，加强检验检测公共服务平台建设。",
+            )
             .await
             .unwrap();
         assert!(d > 0.5, "剑→检 修正应显著更顺,Δ = {d}");
@@ -1415,7 +1525,10 @@ mod live_tests {
         fn language(&self) -> &str {
             "zh"
         }
-        async fn detect(&self, _text: &str) -> Result<Vec<shared_model::Error>, crate::detector::DetectorError> {
+        async fn detect(
+            &self,
+            _text: &str,
+        ) -> Result<Vec<shared_model::Error>, crate::detector::DetectorError> {
             Ok(self.0.clone())
         }
     }
@@ -1426,27 +1539,34 @@ mod live_tests {
         let base = std::env::var("GEC_FLUENCY_ENDPOINT")
             .unwrap_or_else(|_| "http://192.168.1.130:4000/v1".into());
         let key = std::env::var("GEC_FLUENCY_API_KEY").unwrap_or_default();
-        let llm_cfg = crate::llm::LlmDetectConfig::from_parts(
-            base, key, "Qwen4-35B-A3B", 60, "s", "u",
-        );
+        let llm_cfg =
+            crate::llm::LlmDetectConfig::from_parts(base, key, "Qwen4-35B-A3B", 60, "s", "u");
         let llm = crate::llm::LlmGecEngine::new("zh", llm_cfg);
         let text = "完善检剑检测体系，加强检验检测公共服务平台建设。";
         // 完善=bytes 0..6 检剑=6..12 检测=12..18
         let rule = FixedRule(vec![
             // 检剑→检测:试验验证 Δ 为正 → 应保留
             shared_model::Error::new(
-                "zh", "spelling", 0.9, [6, 12], "检剑", Some("检测".into()), "剑→测",
+                "zh",
+                "spelling",
+                0.9,
+                [6, 12],
+                "检剑",
+                Some("检测".into()),
+                "剑→测",
             ),
             // 检测→检测检测:句加长 2 字 → Δ 显著为负 → 应被 ⑤ 剔错
             shared_model::Error::new(
-                "zh", "spelling", 0.9, [12, 18], "检测", Some("检测检测".into()), "加长对照",
+                "zh",
+                "spelling",
+                0.9,
+                [12, 18],
+                "检测",
+                Some("检测检测".into()),
+                "加长对照",
             ),
         ]);
-        let engine = crate::engine::CascadeDetector::new(
-            "zh",
-            std::sync::Arc::new(rule),
-            None,
-        );
+        let engine = crate::engine::CascadeDetector::new("zh", std::sync::Arc::new(rule), None);
         use crate::engine::GecEngine;
         let outcome = engine
             .detect_level(text, 1, false, Some(&llm))
@@ -1463,10 +1583,11 @@ mod live_tests {
             "差修正应被 ⑤ 剔错,实得 {kept:?}"
         );
         assert!(
-            outcome.layers.iter().any(|l| l.layer == shared_model::sources::FLUENCY),
+            outcome
+                .layers
+                .iter()
+                .any(|l| l.layer == shared_model::sources::FLUENCY),
             "⑤ 应入 layers 账本"
         );
     }
 }
-
-

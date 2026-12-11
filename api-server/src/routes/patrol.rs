@@ -721,7 +721,7 @@ pub async fn start_run(domain: &str, deep: bool) -> Result<String, ApiError> {
     let mut cmdx = match cmd {
         PatrolCmd::Bin(p) => {
             let mut c = tokio::process::Command::new(p);
-            c.arg("run").arg("--domain").arg(&domain);
+            c.arg("run").arg("--domain").arg(domain);
             c
         }
         PatrolCmd::DevCargo => {
@@ -737,7 +737,7 @@ pub async fn start_run(domain: &str, deep: bool) -> Result<String, ApiError> {
                 "run",
                 "--domain",
             ]);
-            c.arg(&domain);
+            c.arg(domain);
             c
         }
     };

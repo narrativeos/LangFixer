@@ -272,9 +272,10 @@ pub(crate) async fn run_detection(
             // 不入缓存，杜绝降级结果被缓存放大）；⑤ fluency 实打分过的运行
             // 网关依赖（剔错/排序/复查路由随网关可用性变化）→ 不入 LRU；
             // 历史复用仍允许（⑤ 结果非 LLM 来源，同口径判定）
-            let fluency_ran = outcome.layers.iter().any(
-                |l| l.layer == shared_model::sources::FLUENCY && l.status == "ran",
-            );
+            let fluency_ran = outcome
+                .layers
+                .iter()
+                .any(|l| l.layer == shared_model::sources::FLUENCY && l.status == "ran");
             if let Some(k) = cache_k
                 && !fluency_ran
                 && outcome.quality.as_ref().is_none_or(|q| q.cacheable())

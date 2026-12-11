@@ -412,7 +412,8 @@ fn to_response(
                 gec_core::fluency::effective_endpoint_model(&s.llm.base_url, &s.llm.model);
             FluencySettingsView {
                 enabled: gec_core::fluency::enabled(),
-                margin: gec_core::fluency::env_margin().unwrap_or(gec_core::fluency::DEFAULT_MARGIN),
+                margin: gec_core::fluency::env_margin()
+                    .unwrap_or(gec_core::fluency::DEFAULT_MARGIN),
                 endpoint,
                 model,
             }

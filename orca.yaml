@@ -1,6 +1,11 @@
 # Orca worktree 设置:新工作树创建后自动运行(见 docs/model/orca-yaml)
 scripts:
   setup: |
+    # 本机共享 cargo target 配置（已 gitignore，绝对路径不进 CI）：从主检出复制
+    common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    if [ ! -f .cargo/config.toml ] && [ -f "$common/../.cargo/config.toml" ]; then
+      mkdir -p .cargo && cp "$common/../.cargo/config.toml" .cargo/config.toml
+    fi
     # 预热依赖下载,agent 启动前完成(wait-for-setup)
     cargo fetch
 setupAgentStartupPolicy: wait-for-setup
