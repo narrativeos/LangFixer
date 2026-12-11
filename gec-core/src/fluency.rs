@@ -21,7 +21,7 @@
 //! - `GEC_FLUENCY_TIMEOUT_SECS`:请求超时(缺省 60)
 //! - `GEC_FLUENCY_MARGIN`:定案边际,nat(缺省 1.0,试验校准值)
 //! - `GEC_FLUENCY_TABLE_PATH`:蒸馏标量表路径(LFTAB01;缺省 `$CARGO_MANIFEST_DIR/
-//!   ../tools/distill-fluency/table/fluency_edits_v1.bin`,随仓库分发;`none` 显式关表)
+//!   ../tools/distill-fluency/table/fluency_edits_v2.bin`,随仓库分发;`none` 显式关表)
 //! - `GEC_FLUENCY_TABLE_ONLY`:1 = 查表独占——定案/剔错纯查分,灰区/落空仍走 ⑤ 复查路由,
 //!   定案带不再调 35B 网关(缺省 0 = 灰区先查表、表判不了再走网关)
 //!
@@ -122,11 +122,12 @@ impl FluencyConfig {
     }
 }
 
-/// 表路径缺省:仓库内 `tools/distill-fluency/table/fluency_edits_v1.bin`
-/// (编译期取本 crate 目录,运行时以 `.../gec-core/..` 解析;`none` 显式关表)。
+/// 表路径缺省:仓库内 `tools/distill-fluency/table/fluency_edits_v2.bin`
+/// (2026-12-12 扩容轮定稿:v1 留档不删,回退指 v1 即可;
+/// 编译期取本 crate 目录,运行时以 `.../gec-core/..` 解析;`none` 显式关表)。
 pub fn default_table_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tools/distill-fluency/table/fluency_edits_v1.bin")
+        .join("../tools/distill-fluency/table/fluency_edits_v2.bin")
 }
 
 /// 蒸馏标量表路径:`GEC_FLUENCY_TABLE_PATH`(值 `none` = 显式关表;
