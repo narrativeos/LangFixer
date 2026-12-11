@@ -1,5 +1,0 @@
-# 全仓库(主检出 + 所有 worktree)共享一份 target/,避免每棵树重复占空间
-[build]
-target-dir = "/Users/futuremeng/.cargo-shared/LangFixer"
-# 只保留行号表:回溯仍有行号,target/ 体积约省一半以上
-debug = "line-tables-only"
