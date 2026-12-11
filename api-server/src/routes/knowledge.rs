@@ -3,7 +3,7 @@
 //! - `GET /gec/knowledge/sources` — 知识源注册表（含关联知识点数统计）
 //! - `GET /gec/knowledge/points?lang=&source_id=` — 知识点列表（可按知识源过滤）
 //! - `PUT /gec/knowledge/sources` — 热更新知识源注册表（校验失败保留旧数据）
-//! - `PUT /gec/knowledge/points/:lang` — 热更新某语言知识点集合
+//! - `PUT /gec/knowledge/points/{lang}` — 热更新某语言知识点集合
 //!
 //! 知识内容涉及知识产权，不随产品内置发布：目录缺失（`GEC_KNOWLEDGE_DIR`）
 //! 时列表为空、归因结果优雅降级为纯表级结果。
@@ -63,7 +63,7 @@ pub async fn update_sources(
     Ok(Json(sources))
 }
 
-/// PUT /gec/knowledge/points/:lang — 热更新某语言知识点集合（body 为数组或 JSON 字符串）
+/// PUT /gec/knowledge/points/{lang} — 热更新某语言知识点集合（body 为数组或 JSON 字符串）
 pub async fn update_points(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

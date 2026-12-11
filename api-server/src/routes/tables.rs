@@ -1,12 +1,12 @@
 //! 决策表管理 API
 //!
 //! - `GET /gec/tables` — 列表（真实元数据：规则数 + 加载/更新时间）
-//! - `GET /gec/tables/:lang` — 原始 JDM JSON
-//! - `PUT /gec/tables/:lang` — 热更新（校验失败保留旧表；成功后自动存版本）
-//! - `POST /gec/tables/:lang/validate` — dry-run 校验（不替换表，返回具体错误）
-//! - `POST /gec/tables/:lang/try` — 用给定上下文对当前内存表试算（验证行行为）
-//! - `GET /gec/tables/:lang/versions` — 版本历史（新 → 旧）
-//! - `POST /gec/tables/:lang/rollback` — 回滚到指定版本（重新走校验 + 原子替换）
+//! - `GET /gec/tables/{lang}` — 原始 JDM JSON
+//! - `PUT /gec/tables/{lang}` — 热更新（校验失败保留旧表；成功后自动存版本）
+//! - `POST /gec/tables/{lang}/validate` — dry-run 校验（不替换表，返回具体错误）
+//! - `POST /gec/tables/{lang}/try` — 用给定上下文对当前内存表试算（验证行行为）
+//! - `GET /gec/tables/{lang}/versions` — 版本历史（新 → 旧）
+//! - `POST /gec/tables/{lang}/rollback` — 回滚到指定版本（重新走校验 + 原子替换）
 
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Json<Vec<DecisionTableM
     Json(state.tables.list())
 }
 
-/// GET /gec/tables/:lang — 获取指定语言决策表（真实元数据）
+/// GET /gec/tables/{lang} — 获取指定语言决策表（真实元数据）
 pub async fn get(
     State(state): State<Arc<AppState>>,
     Path(lang): Path<String>,
@@ -43,7 +43,7 @@ pub async fn get(
     Ok(Json(DecisionTableView { meta, raw }))
 }
 
-/// PUT /gec/tables/:lang — 更新决策表（热加载；校验失败时保留旧表）
+/// PUT /gec/tables/{lang} — 更新决策表（热加载；校验失败时保留旧表）
 ///
 /// 设置了 `GEC_TABLES_UPDATE_TOKEN` 时，请求必须携带匹配的
 /// `X-Tables-Update-Token` 头，否则返回 401。
@@ -85,7 +85,7 @@ fn check_token(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// POST /gec/tables/:lang/validate — dry-run 校验（不替换当前表）
+/// POST /gec/tables/{lang}/validate — dry-run 校验（不替换当前表）
 ///
 /// body 为待校验的 JDM JSON（字符串或对象均可）。
 /// 返回 `{ ok, errors }`：前端保存前调用，把「校验失败保留旧表」提前为可见错误。
@@ -114,7 +114,7 @@ pub struct ValidateResponse {
     pub errors: Vec<String>,
 }
 
-/// POST /gec/tables/:lang/try — 用给定上下文对**当前内存表**试算
+/// POST /gec/tables/{lang}/try — 用给定上下文对**当前内存表**试算
 ///
 /// body 为 [`AttributionContext`]（`lang` 字段以路径 `:lang` 为准）。
 /// 返回完整归因结果（含 `trace.matched_rule`），供「改行 → 试算 → 确认」闭环。
@@ -132,7 +132,7 @@ pub async fn try_(
     Ok(Json(result))
 }
 
-/// GET /gec/tables/:lang/versions — 版本历史（新 → 旧，默认最多 50 条）
+/// GET /gec/tables/{lang}/versions — 版本历史（新 → 旧，默认最多 50 条）
 pub async fn versions(
     State(state): State<Arc<AppState>>,
     Path(lang): Path<String>,
@@ -156,7 +156,7 @@ fn default_version_limit() -> usize {
     50
 }
 
-/// POST /gec/tables/:lang/rollback — 回滚到指定版本
+/// POST /gec/tables/{lang}/rollback — 回滚到指定版本
 ///
 /// 把历史版本内容重新走 `TableStore::update`（校验 + 原子替换），
 /// 回滚本身也会产生新版本。需要与 PUT 相同的 token 鉴权。

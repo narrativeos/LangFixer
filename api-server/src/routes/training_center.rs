@@ -9,10 +9,10 @@
 //! - `POST /gec/train/lexicon/apply` — 词表条件化入库：条件化排除条目
 //!   （`append_rule_exclude`；入库前先过测评消融——`check_ablation=true` 时
 //!   拉取测评证据附入作业 result，测评服务不可达时降级为直接入库）
-//! - `POST /gec/train/suggestion/:id/run` — **P1 → P2 消费入口**：读反思建议 →
+//! - `POST /gec/train/suggestion/{id}/run` — **P1 → P2 消费入口**：读反思建议 →
 //!   `plan_from_suggestion` 分派到对应训练动作 → 成功后建议标记 `consumed`
 //!   （`rule_tune` 是人工操作，返回 400）
-//! - `GET /gec/train/jobs` / `GET /gec/train/job/:id` — 作业列表 / 详情
+//! - `GET /gec/train/jobs` / `GET /gec/train/job/{id}` — 作业列表 / 详情
 //!
 //! 闭环定位见 `EVOLUTION.md`：测评发现弱层 → 反思聚成建议 → 训练消费 →
 //! 测评 A/B 验证（「训练后」A/B 是 P2 验收标准）。
@@ -415,7 +415,7 @@ pub async fn apply_lexicon(
     }))
 }
 
-/// POST /gec/train/suggestion/:id/run 响应
+/// POST /gec/train/suggestion/{id}/run 响应
 #[derive(Serialize)]
 pub struct RunSuggestionResponse {
     /// 派生作业 id
@@ -648,7 +648,7 @@ pub async fn jobs(
     Ok(Json(JobsResponse { jobs }))
 }
 
-/// GET /gec/train/job/:id 响应
+/// GET /gec/train/job/{id} 响应
 #[derive(Serialize)]
 pub struct JobResponse {
     pub job: lexicon_store::TrainingJobRow,

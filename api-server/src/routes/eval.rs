@@ -6,11 +6,11 @@
 //! - `POST /gec/eval/offline/export` / `POST /gec/eval/offline/ingest` /
 //!   `GET /gec/eval/offline/runs` — 离线臂（文件臂）：任务包导出 / 交付物回收 /
 //!   台账（docs/EVAL_PROVIDERS.md §9）
-//! - `GET /gec/eval/offline/package/:orun_id` — 任务包下载（task.docx 字节透传，
+//! - `GET /gec/eval/offline/package/{orun_id}` — 任务包下载（task.docx 字节透传，
 //!   走 `forward_file` 而非 `forward`：后者 text() 读 JSON 会损坏二进制）
-//! - `GET /gec/eval/job/:id` — 任务进度（轮询；`status` = pending/running/done/error）
+//! - `GET /gec/eval/job/{id}` — 任务进度（轮询；`status` = pending/running/done/error）
 //! - `GET /gec/eval/reports` — 历史报告列表（含各臂 Fβ / 召回 / LLM 触达率摘要）
-//! - `GET /gec/eval/report/:id` — 报告详情（overall + 层级归因 + 漏斗）
+//! - `GET /gec/eval/report/{id}` — 报告详情（overall + 层级归因 + 漏斗）
 //! - `GET /gec/eval/layers` — 各层贡献度报告（**不转发**：api-server 直读报告
 //!   档案，生产无测评实例也可用；评审密钥白名单内，见 `middleware/auth.rs`）
 //!
@@ -155,7 +155,7 @@ pub async fn offline_runs(State(_state): State<Arc<AppState>>) -> Response {
     forward("GET", "/eval/offline/runs", None).await
 }
 
-/// GET /gec/eval/offline/package/:orun_id — 离线任务包下载（task.docx 字节透传）
+/// GET /gec/eval/offline/package/{orun_id} — 离线任务包下载（task.docx 字节透传）
 pub async fn offline_package(
     State(_state): State<Arc<AppState>>,
     Path(orun_id): Path<String>,
@@ -170,7 +170,7 @@ pub async fn compare(Query(q): Query<HashMap<String, String>>) -> Response {
     forward("GET", &format!("/eval/compare?ids={ids}"), None).await
 }
 
-/// GET /gec/eval/job/:id — 任务进度
+/// GET /gec/eval/job/{id} — 任务进度
 pub async fn job(State(_state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     forward("GET", &format!("/eval/job/{id}"), None).await
 }
@@ -180,7 +180,7 @@ pub async fn reports(State(_state): State<Arc<AppState>>) -> Response {
     forward("GET", "/eval/reports", None).await
 }
 
-/// GET /gec/eval/report/:id — 报告详情
+/// GET /gec/eval/report/{id} — 报告详情
 pub async fn report(State(_state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     forward("GET", &format!("/eval/report/{id}"), None).await
 }

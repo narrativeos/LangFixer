@@ -216,7 +216,8 @@ impl FeedbackLogStore {
         if let Some(s) = since {
             p.push(Box::new(s.to_string()));
         }
-        p.push(Box::new(limit));
+        // rusqlite 10+ 不再为 usize 实现 ToSql，显式收窄为 i64
+        p.push(Box::new(limit as i64));
         let rows = stmt.query_map(rusqlite::params_from_iter(p.iter()), map_row)?;
         rows.collect()
     }

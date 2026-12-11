@@ -143,11 +143,11 @@ pub fn router(state: Arc<AppState>) -> Router {
                     "/jobs",
                     axum::routing::post(media::create_job).get(media::jobs),
                 )
-                .route("/jobs/:id", axum::routing::get(media::job))
-                .route("/jobs/:id/preview", axum::routing::get(media::preview))
-                .route("/jobs/:id/apply", axum::routing::post(media::apply))
+                .route("/jobs/{id}", axum::routing::get(media::job))
+                .route("/jobs/{id}/preview", axum::routing::get(media::preview))
+                .route("/jobs/{id}/apply", axum::routing::post(media::apply))
                 .route("/report", axum::routing::post(media::report))
-                .route("/reports/:id", axum::routing::get(media::report_file))
+                .route("/reports/{id}", axum::routing::get(media::report_file))
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         // ── 文档级审校作业（10 万字+：请求变作业，块级 checkpoint/断点续跑）──
@@ -158,11 +158,11 @@ pub fn router(state: Arc<AppState>) -> Router {
                     "/",
                     axum::routing::post(doc_jobs::create).get(doc_jobs::list),
                 )
-                .route("/:id", axum::routing::get(doc_jobs::get))
-                .route("/:id/results", axum::routing::get(doc_jobs::results))
-                .route("/:id/events", axum::routing::get(doc_jobs::events))
-                .route("/:id/cancel", axum::routing::post(doc_jobs::cancel))
-                .route("/:id/retry", axum::routing::post(doc_jobs::retry))
+                .route("/{id}", axum::routing::get(doc_jobs::get))
+                .route("/{id}/results", axum::routing::get(doc_jobs::results))
+                .route("/{id}/events", axum::routing::get(doc_jobs::events))
+                .route("/{id}/cancel", axum::routing::post(doc_jobs::cancel))
+                .route("/{id}/retry", axum::routing::post(doc_jobs::retry))
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route("/gec/eval/run", axum::routing::post(eval::run))
@@ -182,13 +182,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(eval::offline_runs),
         )
         .route(
-            "/gec/eval/offline/package/:orun_id",
+            "/gec/eval/offline/package/{orun_id}",
             axum::routing::get(eval::offline_package),
         )
-        .route("/gec/eval/job/:id", axum::routing::get(eval::job))
+        .route("/gec/eval/job/{id}", axum::routing::get(eval::job))
         .route("/gec/eval/reports", axum::routing::get(eval::reports))
         .route("/gec/eval/compare", axum::routing::get(eval::compare))
-        .route("/gec/eval/report/:id", axum::routing::get(eval::report))
+        .route("/gec/eval/report/{id}", axum::routing::get(eval::report))
         .route("/gec/eval/layers", axum::routing::get(eval::layers))
         // ── 站点巡检（site-patrol 数据文件；登记/发起走写守卫，巡检本体由
         // 后台 spawn CLI 执行；视图只出元数据，不产正文）──
@@ -201,8 +201,8 @@ pub fn router(state: Arc<AppState>) -> Router {
                 )
                 .route("/run", axum::routing::post(patrol::run))
                 .route("/jobs", axum::routing::get(patrol::jobs_view))
-                .route("/job/:id", axum::routing::get(patrol::job))
-                .route("/job/:id/cancel", axum::routing::post(patrol::job_cancel))
+                .route("/job/{id}", axum::routing::get(patrol::job))
+                .route("/job/{id}/cancel", axum::routing::post(patrol::job_cancel))
                 .route("/state", axum::routing::get(patrol::state))
                 .route("/page-issues", axum::routing::get(patrol::page_issues))
                 .route("/reports", axum::routing::get(patrol::reports))
@@ -229,11 +229,11 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .post(provider_channel::run),
         )
         .route(
-            "/gec/providers/endpoints/:id/enabled",
+            "/gec/providers/endpoints/{id}/enabled",
             axum::routing::post(providers::set_enabled),
         )
         .route(
-            "/gec/providers/endpoints/:id",
+            "/gec/providers/endpoints/{id}",
             axum::routing::delete(providers::delete_endpoint),
         )
         .route("/gec/deps", axum::routing::get(deps::list))
@@ -261,21 +261,21 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(optimization::evaluate),
         )
         .route("/gec/rounds", axum::routing::get(optimization::rounds))
-        .route("/gec/round/:id", axum::routing::get(optimization::round))
+        .route("/gec/round/{id}", axum::routing::get(optimization::round))
         .route(
-            "/gec/round/:id/confirm",
+            "/gec/round/{id}/confirm",
             axum::routing::post(optimization::confirm_round),
         )
         .route(
-            "/gec/round/:id/reject",
+            "/gec/round/{id}/reject",
             axum::routing::post(optimization::reject_round),
         )
         .route(
-            "/gec/round/:id/execute",
+            "/gec/round/{id}/execute",
             axum::routing::post(optimization::execute_round),
         )
         .route(
-            "/gec/round/:id/report",
+            "/gec/round/{id}/report",
             axum::routing::get(optimization::round_report),
         )
         .route("/gec/attribute", axum::routing::post(attribute::attribute))
@@ -291,20 +291,20 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/gec/tables", axum::routing::get(tables::list))
         .route(
-            "/gec/tables/:lang",
+            "/gec/tables/{lang}",
             axum::routing::get(tables::get).put(tables::update),
         )
         .route(
-            "/gec/tables/:lang/validate",
+            "/gec/tables/{lang}/validate",
             axum::routing::post(tables::validate),
         )
-        .route("/gec/tables/:lang/try", axum::routing::post(tables::try_))
+        .route("/gec/tables/{lang}/try", axum::routing::post(tables::try_))
         .route(
-            "/gec/tables/:lang/versions",
+            "/gec/tables/{lang}/versions",
             axum::routing::get(tables::versions),
         )
         .route(
-            "/gec/tables/:lang/rollback",
+            "/gec/tables/{lang}/rollback",
             axum::routing::post(tables::rollback),
         )
         .route(
@@ -316,7 +316,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(knowledge::list_points),
         )
         .route(
-            "/gec/knowledge/points/:lang",
+            "/gec/knowledge/points/{lang}",
             axum::routing::put(knowledge::update_points),
         )
         .route(
@@ -324,39 +324,39 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(knowledge_ingest::list_ingests).post(knowledge_ingest::start_ingest),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id",
+            "/gec/knowledge/ingest/{source_id}",
             axum::routing::get(knowledge_ingest::get_ingest),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id/plan",
+            "/gec/knowledge/ingest/{source_id}/plan",
             axum::routing::get(knowledge_ingest::get_ingest_plan),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id/drafts",
+            "/gec/knowledge/ingest/{source_id}/drafts",
             axum::routing::get(knowledge_ingest::get_ingest_drafts),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id/publish",
+            "/gec/knowledge/ingest/{source_id}/publish",
             axum::routing::post(knowledge_ingest::publish_ingest),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id/discard",
+            "/gec/knowledge/ingest/{source_id}/discard",
             axum::routing::post(knowledge_ingest::discard_ingest),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id/derive-rules",
+            "/gec/knowledge/ingest/{source_id}/derive-rules",
             axum::routing::post(knowledge_ingest::derive_rules),
         )
         .route(
-            "/gec/knowledge/ingest/:source_id/rules-plan",
+            "/gec/knowledge/ingest/{source_id}/rules-plan",
             axum::routing::get(knowledge_ingest::get_ingest_rules_plan),
         )
         .route(
-            "/gec/knowledge/dataset/:source_id",
+            "/gec/knowledge/dataset/{source_id}",
             axum::routing::get(knowledge_dataset::summary),
         )
         .route(
-            "/gec/knowledge/dataset/:source_id/export",
+            "/gec/knowledge/dataset/{source_id}/export",
             axum::routing::post(knowledge_dataset::export),
         )
         // 资源包导入请求体 = zip 压缩包 / 完整资源包 JSON（含 aux 决策数据），
@@ -381,25 +381,25 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
-            "/gec/knowledge/dataset/:source_id/clean",
+            "/gec/knowledge/dataset/{source_id}/clean",
             axum::routing::post(knowledge_dataset::clean),
         )
         .route("/gec/rules", axum::routing::get(rules::list_rules))
         .route(
-            "/gec/rules/:lang/toggles",
+            "/gec/rules/{lang}/toggles",
             axum::routing::put(rules::put_toggles),
         )
         .route(
-            "/gec/rules/:id/examples",
+            "/gec/rules/{id}/examples",
             axum::routing::get(rules::list_examples),
         )
         .route("/gec/languages", axum::routing::get(languages::list))
         .route(
-            "/gec/rules/:id/toggle",
+            "/gec/rules/{id}/toggle",
             axum::routing::put(rules::toggle_rule),
         )
         .route(
-            "/gec/:lang/detect",
+            "/gec/{lang}/detect",
             axum::routing::post(detect::detect_lang),
         )
         .route(
@@ -407,7 +407,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(custom_words::list_words).post(custom_words::add_word),
         )
         .route(
-            "/gec/custom-words/:id",
+            "/gec/custom-words/{id}",
             axum::routing::delete(custom_words::remove_word),
         )
         .route(
@@ -438,35 +438,35 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(session::create).delete(session::remove_all),
         )
         .route(
-            "/gec/sessions/:id",
+            "/gec/sessions/{id}",
             axum::routing::get(session::get).delete(session::remove),
         )
         .route(
-            "/gec/sessions/:id/record",
+            "/gec/sessions/{id}/record",
             axum::routing::post(session::record),
         )
         .route(
-            "/gec/sessions/:id/profile",
+            "/gec/sessions/{id}/profile",
             axum::routing::put(session::update_profile),
         )
         .route(
-            "/gec/sessions/:id/mistakes",
+            "/gec/sessions/{id}/mistakes",
             axum::routing::get(session::mistakes),
         )
         .route(
-            "/gec/sessions/:id/review",
+            "/gec/sessions/{id}/review",
             axum::routing::get(session::review_queue),
         )
         .route(
-            "/gec/sessions/:id/mistakes/:mid/review",
+            "/gec/sessions/{id}/mistakes/{mid}/review",
             axum::routing::post(session::review_mistake),
         )
         .route(
-            "/gec/sessions/:id/mistakes/:mid/review/undo",
+            "/gec/sessions/{id}/mistakes/{mid}/review/undo",
             axum::routing::post(session::undo_review_mistake),
         )
         .route(
-            "/gec/sessions/:id/analysis",
+            "/gec/sessions/{id}/analysis",
             axum::routing::get(session::analysis),
         )
         .route(
@@ -474,11 +474,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(session::global_mistakes),
         )
         .route(
-            "/gec/mistakes/:gid/review",
+            "/gec/mistakes/{gid}/review",
             axum::routing::post(session::review_global_mistake),
         )
         .route(
-            "/gec/mistakes/:gid/review/undo",
+            "/gec/mistakes/{gid}/review/undo",
             axum::routing::post(session::undo_global_review),
         )
         .route("/gec/stats", axum::routing::get(session::learning_stats))
@@ -491,11 +491,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(session::global_analysis),
         )
         .route(
-            "/gec/sessions/:id/archive",
+            "/gec/sessions/{id}/archive",
             axum::routing::put(session::archive),
         )
         .route(
-            "/gec/sessions/:id/restore",
+            "/gec/sessions/{id}/restore",
             axum::routing::put(session::restore),
         )
         .route(
@@ -504,7 +504,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/gec/cache/clear", axum::routing::post(detect::clear_cache))
         .route(
-            "/gec/history/:id",
+            "/gec/history/{id}",
             axum::routing::get(history::get).delete(history::remove),
         )
         .route(
@@ -518,7 +518,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(learned_knowledge::list).post(learned_knowledge::add),
         )
         .route(
-            "/gec/learned-knowledge/:id",
+            "/gec/learned-knowledge/{id}",
             axum::routing::delete(learned_knowledge::remove),
         )
         .route(
@@ -537,7 +537,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(reflection_center::reports),
         )
         .route(
-            "/gec/reflect/report/:id",
+            "/gec/reflect/report/{id}",
             axum::routing::get(reflection_center::report),
         )
         .route(
@@ -545,7 +545,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::get(reflection_center::suggestions),
         )
         .route(
-            "/gec/reflect/suggestion/:id",
+            "/gec/reflect/suggestion/{id}",
             axum::routing::put(reflection_center::update_suggestion),
         )
         .route(
@@ -565,12 +565,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             axum::routing::post(training_center::apply_lexicon),
         )
         .route(
-            "/gec/train/suggestion/:id/run",
+            "/gec/train/suggestion/{id}/run",
             axum::routing::post(training_center::run_suggestion),
         )
         .route("/gec/train/jobs", axum::routing::get(training_center::jobs))
         .route(
-            "/gec/train/job/:id",
+            "/gec/train/job/{id}",
             axum::routing::get(training_center::job),
         )
         .with_state(state)

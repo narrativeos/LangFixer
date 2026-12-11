@@ -6,10 +6,10 @@
 //! - `POST /gec/round/evaluate` — **自动评估**：反馈增量（上次轮次之后）+
 //!   飞轮池规模 + 上次重训练时间 + 测评证据 → 阈值判定 →
 //!   提案轮次（`proposed`）或「无需行动」（含各指标离阈值的差距）
-//! - `GET /gec/rounds` / `GET /gec/round/:id` — 轮次列表 / 详情
-//! - `POST /gec/round/:id/confirm` / `reject` — **人工确认门**
+//! - `GET /gec/rounds` / `GET /gec/round/{id}` — 轮次列表 / 详情
+//! - `POST /gec/round/{id}/confirm` / `reject` — **人工确认门**
 //!   （`proposed` → `confirmed` / `rejected`；P2 作业自动确认，轮次必须人工过门）
-//! - `POST /gec/round/:id/execute` — 执行轮次动作（`confirmed` → `running` →
+//! - `POST /gec/round/{id}/execute` — 执行轮次动作（`confirmed` → `running` →
 //!   `completed` / `failed`）：可自动动作（l3_retrain / lexicon_condition / llm_data）
 //!   各派生一个 P2 训练作业走完整状态机；`rule_tune` 标记 `human_required`
 //!   （人工在规则面板操作，不阻断轮次完成）
@@ -444,7 +444,7 @@ pub async fn rounds(
     Ok(Json(serde_json::json!({ "rounds": rows })))
 }
 
-/// GET /gec/round/:id — 轮次详情
+/// GET /gec/round/{id} — 轮次详情
 pub async fn round(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -457,7 +457,7 @@ pub async fn round(
     Ok(Json(serde_json::json!({ "round": row })))
 }
 
-/// POST /gec/round/:id/confirm — 人工确认门（`proposed` → `confirmed`）
+/// POST /gec/round/{id}/confirm — 人工确认门（`proposed` → `confirmed`）
 pub async fn confirm_round(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -488,7 +488,7 @@ pub async fn confirm_round(
     Ok(Json(serde_json::json!({ "round": row })))
 }
 
-/// POST /gec/round/:id/reject — 人工拒绝（`proposed` → `rejected`）
+/// POST /gec/round/{id}/reject — 人工拒绝（`proposed` → `rejected`）
 pub async fn reject_round(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -519,7 +519,7 @@ pub async fn reject_round(
     Ok(Json(serde_json::json!({ "round": row })))
 }
 
-/// POST /gec/round/:id/execute — 执行轮次动作（`confirmed` → `running` → 终态）
+/// POST /gec/round/{id}/execute — 执行轮次动作（`confirmed` → `running` → 终态）
 ///
 /// 每个可自动动作（`l3_retrain` / `lexicon_condition` / `llm_data`）派生一个
 /// P2 训练作业（走完整状态机）；`rule_tune` 标记 `human_required`（不阻断完成）。
@@ -663,7 +663,7 @@ pub async fn execute_round(
 
 /// 轮次报告（聚合视图：背景 + 各动作完整作业结果 + 执行后测评证据）
 ///
-/// `GET /gec/round/:id/report`
+/// `GET /gec/round/{id}/report`
 ///
 /// 任何状态都可查看：`proposed` / `confirmed` 显示计划；`completed` / `failed`
 /// 附各派生作业的完整 `result`（池规模 / SFT 样本数 / 入库条目 / L3 指标）

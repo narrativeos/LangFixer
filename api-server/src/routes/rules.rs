@@ -162,7 +162,7 @@ fn default_true() -> bool {
     true
 }
 
-/// PUT /gec/rules/:id/toggle?enabled=false — 切换单条规则开关
+/// PUT /gec/rules/{id}/toggle?enabled=false — 切换单条规则开关
 ///
 /// 规则 id 全局唯一（命名约定带语言前缀），无需再传 `lang`。
 pub async fn toggle_rule(
@@ -191,7 +191,7 @@ pub async fn toggle_rule(
     ))
 }
 
-/// PUT /gec/rules/:lang/toggles — 批量设置规则开关
+/// PUT /gec/rules/{lang}/toggles — 批量设置规则开关
 ///
 /// body：`{ toggles: { "<rule_id>": true|false, ... } }`
 /// 每个 id 必须存在于该语言词表（否则 404）。返回该语言全部规则的当前开关状态。
@@ -257,7 +257,7 @@ pub struct ExamplesQuery {
     pub page_size: Option<usize>,
 }
 
-/// GET /gec/rules/:id/examples?lang=zh[&page=1&page_size=50]
+/// GET /gec/rules/{id}/examples?lang=zh[&page=1&page_size=50]
 pub async fn list_examples(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,

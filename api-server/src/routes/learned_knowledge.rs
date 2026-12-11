@@ -2,7 +2,7 @@
 //!
 //! - `GET /gec/learned-knowledge?lang=` — 列出某语言所有知识条目
 //! - `POST /gec/learned-knowledge` — 手动添加知识条目（自动调嵌入引擎生成向量）
-//! - `DELETE /gec/learned-knowledge/:id` — 删除指定条目
+//! - `DELETE /gec/learned-knowledge/{id}` — 删除指定条目
 
 use std::sync::Arc;
 
@@ -89,7 +89,7 @@ pub async fn add(
     Ok(Json(AddResponse { id }))
 }
 
-/// DELETE /gec/learned-knowledge/:id
+/// DELETE /gec/learned-knowledge/{id}
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,

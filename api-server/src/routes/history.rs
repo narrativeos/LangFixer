@@ -2,8 +2,8 @@
 //!
 //! - GET  /gec/history?session_id=&lang=&limit=&offset=&q= — 分页列出历史
 //!   （响应 `{ items, total, offset, limit }`；q = 全文关键词字面子串匹配）
-//! - GET  /gec/history/:id                       — 查看单条详情
-//! - DELETE /gec/history/:id                     — 删除单条
+//! - GET  /gec/history/{id}                       — 查看单条详情
+//! - DELETE /gec/history/{id}                     — 删除单条
 //! - DELETE /gec/history                         — 清空全部
 
 use std::sync::Arc;
@@ -156,7 +156,7 @@ fn to_list_item(h: crate::detect_history::DetectHistory) -> HistoryListItem {
     }
 }
 
-/// GET /gec/history/:id
+/// GET /gec/history/{id}
 pub async fn get(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,
@@ -174,7 +174,7 @@ pub async fn get(
     Ok(axum::Json(item))
 }
 
-/// DELETE /gec/history/:id
+/// DELETE /gec/history/{id}
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     Extension(tenant): Extension<Tenant>,

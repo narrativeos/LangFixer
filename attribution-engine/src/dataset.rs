@@ -561,8 +561,10 @@ pub fn pack_from_zip(bytes: &[u8]) -> Result<ResourcePack, String> {
         (0..archive.len())
             .find_map(|i| {
                 archive.by_index(i).ok().and_then(|f| {
-                    if f.is_file() && f.name().ends_with(".json") {
-                        Some(f.name().to_string())
+                    // zip 新版 name() 返回 Result<Cow>
+                    let name = f.name().ok()?;
+                    if f.is_file() && name.ends_with(".json") {
+                        Some(name.to_string())
                     } else {
                         None
                     }
