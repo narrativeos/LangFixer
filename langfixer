@@ -498,7 +498,7 @@ cmd_skill() { # $1 = install|... ; rest
   else
     case "$agent" in
       "" ) lf_die_human "用法: langfixer skill install <agent|all|--dir D> [--json]" ;;
-      all ) targets="$(printf '%s\n' "$rows" | grep -v '^$' | awk -F'|' '$4==1 || $2!="" {print $2\"|\"$3}')" ;;
+      all ) targets="$(printf '%s\n' "$rows" | grep -v '^$' | awk -F'|' '$4==1 || $2!="" {print $2 "|" $3}')" ;;
       agents|claude|windsurf|openclaw )
         match="$(printf '%s\n' "$rows" | grep "^|$agent|" || true)"
         # claude/windsurf/openclaw 未探测到 dotfolder 也允许显式安装（mkdir -p 建出来）
@@ -509,7 +509,7 @@ cmd_skill() { # $1 = install|... ; rest
             openclaw) match="|openclaw|$home/.openclaw/skills|0" ;;
           esac
         fi
-        targets="$(printf '%s' "$match" | awk -F'|' 'NF>=3 {print $2\"|\"$3}')"
+        targets="$(printf '%s' "$match" | awk -F'|' 'NF>=3 {print $2 "|" $3}')"
         ;;
       * ) lf_die_human "未知 agent: $agent（可选: agents|claude|windsurf|openclaw|all，或 --dir 自定义目录）" ;;
     esac

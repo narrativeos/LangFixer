@@ -85,6 +85,12 @@ jobs:
             | python3 -c 'import json,sys,os.path; d=json.load(sys.stdin); \
              assert d["status"]=="ok" and d["detail"]["targets"][0]["status"]=="installed", d; \
              p=d["detail"]["targets"][0]["path"]; assert os.path.isfile(p+"/SKILL.md"), p'
+      - name: skill install agents（无 --dir：目标表拼装不崩，HOME 隔离到临时目录）
+        run: |
+          HOME="$RUNNER_TEMP/fakehome" ./langfixer skill install agents --json \
+            | python3 -c 'import json,sys,os.path; d=json.load(sys.stdin); \
+             assert d["status"]=="ok", d; \
+             p=d["detail"]["targets"][0]["path"]; assert os.path.isfile(p+"/SKILL.md"), p'
 
   web-ui:
     name: Web UI（typecheck / test / build）
