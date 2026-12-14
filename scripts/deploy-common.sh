@@ -300,23 +300,29 @@ local_web_start() { # vite（:4805，反代 /gec /auth /admin /patrol → 4801�
     say "4805 已有前端在跑，沿用（不重复起，避免 Vite 换端口到 4806）"
     return 0
   fi
-  if command -v pnpm >/dev/null 2>&1; then
-    (
-      cd "$REPO_ROOT/web-ui"
-      [ -d node_modules ] || pnpm install --frozen-lockfile
-      nohup pnpm dev >"$DEV_WEB_LOG" 2>&1 &
-      echo $! >"$DEV_WEB_PID"
-    )
-  elif command -v npm >/dev/null 2>&1; then
-    (
-      cd "$REPO_ROOT/web-ui"
-      [ -d node_modules ] || npm install --no-audit --no-fund
-      nohup npm run dev >"$DEV_WEB_LOG" 2>&1 &
-      echo $! >"$DEV_WEB_PID"
-    )
-  else
-    die "找不到 pnpm/npm，无法起前端"
+  if ! command -v pnpm >/dev/null 2>&1 && ! command -v npm >/dev/null 2>&1; then
+    warn "找不到 pnpm/npm：前端（:4805）跳过——API :4801 与 langfixer 命令不受影响"
+    warn "想要前端：装 Node 22 后重跑 ./setup.sh local（幂等，不会重复起后端）"
+    return 0
   fi
+  # 锁文件定包管：仓里只有 package-lock.json（CI 走 npm ci），装了 pnpm 的机器
+  # 原先会硬走 pnpm install --frozen-lockfile 直接 ERR_PNPM_NO_LOCKFILE 崩掉首装。
+  (
+    cd "$REPO_ROOT/web-ui"
+    if [ ! -d node_modules ]; then
+      if command -v pnpm >/dev/null 2>&1 && [ -f pnpm-lock.yaml ]; then
+        pnpm install --frozen-lockfile
+      else
+        npm install --no-audit --no-fund
+      fi
+    fi
+    if command -v pnpm >/dev/null 2>&1 && [ -f pnpm-lock.yaml ]; then
+      nohup pnpm dev >"$DEV_WEB_LOG" 2>&1 &
+    else
+      nohup npm run dev >"$DEV_WEB_LOG" 2>&1 &
+    fi
+    echo $! >"$DEV_WEB_PID"
+  )
   sleep 5
   say "前端已起：http://localhost:4805（pid $(cat "$DEV_WEB_PID")，日志 .dev/web.log）"
 }
