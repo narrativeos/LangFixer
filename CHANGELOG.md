@@ -13,6 +13,12 @@
   分步绿红 + 稳定码、`skill install` 装捆绑技能进 `~/.agents/skills` 等智能体目录、
   `detect` 一行打本机 API）；新增捆绑技能 `skills/langfixer/SKILL.md`（安装源）；
   `setup.sh local` 在缺 node 时前端降级为跳过而非中断（API 与 CLI 不受影响）。
+- **官网下载区新增「命令行 / 智能体」小节**（`site/index.html` 与 `site/en.html` 同步）：
+  沿用 `guard` 区块与既有 token，给出 `install.sh` 的两条 curl|sh 命令（atomgit 与
+  github raw 面，并注明 Gitea 事实源侧匿名 HTTP 只读已关闭）、`langfixer config apply`
+  的最小配置示例（LiteLLM `base_url` + 打码 `api_key` + `model`）、`doctor` 自检一句
+  带过与捆绑技能安装命令；样式只新增 `pre.cmd` / `.c-note` / `.g-grid>div{min-width:0}`
+  三条规则，不引框架依赖。
 - **测评中心升为顶层视图**（与进化中心平级）：原进化中心内「测评」tab 拆出为独立
   组件 `web-ui/src/components/EvaluationCenter.vue`，运营台侧栏新增「测评中心」条目
   （紧随进化中心，同受 ops 能力位门控），支持深链 `?view=eval` 与桌面 View 菜单

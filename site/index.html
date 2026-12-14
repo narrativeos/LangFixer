@@ -123,6 +123,10 @@ h2{margin-top:12px;font-size:clamp(25px,3.4vw,38px);max-width:780px}
 .g-grid ol{margin:0;padding-left:20px;color:var(--ink-2);font-size:14.5px}
 .g-grid li{margin-top:8px}
 .guard code,section code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
+pre.cmd{margin:12px 0 0;max-width:100%;background:#fff;border:1px solid var(--hairline);border-radius:8px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.75 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);tab-size:4}
+pre.cmd code{border:0;background:transparent;padding:0;font:inherit;color:inherit}
+.c-note{margin-top:10px;font-size:13.5px;color:var(--ink-3)}
+.g-grid>div{min-width:0}
 @media (max-width:900px){.g-grid{grid-template-columns:1fr}}
 
 /* footer */
@@ -425,6 +429,40 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
             <li>运行时弹出蓝色 SmartScreen 栏「Windows 已保护你的电脑」：点左下角「<b>更多信息</b>」→「<b>仍要运行</b>」。</li>
             <li>公司管控的电脑若被 IT 策略禁止运行未签名程序，不会出现上述按钮，需要走公司的软件白名单流程。</li>
           </ol>
+        </div>
+      </div>
+    </div>
+    <div class="guard reveal" id="agent-cli">
+      <h3>命令行 / 智能体：不装桌面端也能把引擎跑起来，一条命令起步、装完自证可用。</h3>
+      <p class="g-why">不想点安装包，或者要让编码智能体自己装、自己配、自己验证——走 <code>install.sh</code>：它按顺序做「clone 仓库 → 缺 Rust 工具链就装 rustup → <code>./setup.sh local</code> 起本机形态 → 把 <code>langfixer</code> 命令软链进 <code>~/.local/bin</code> 并补 PATH → <code>langfixer doctor</code> 自检收尾」，每一步都幂等，重复执行只补不重装。仓库里还随源码捆绑了一份智能体技能，<code>langfixer skill install all</code> 会把它装进本机各智能体的技能目录。</p>
+      <div class="g-grid">
+        <div>
+          <h4>一条命令起步</h4>
+<pre class="cmd"><code>curl -fsSL https://atomgit.com/futuremeng/LangFixer/raw/branch/main/install.sh | bash
+
+# 或走 GitHub raw 面（两份内容完全相同）
+curl -fsSL https://raw.githubusercontent.com/narrativeos/LangFixer/main/install.sh | bash</code></pre>
+          <p class="c-note">国内网络走 AtomGit 直连更快，失败时脚本会自动回退另一个镜像面。仓库其实还有第三条 Gitea raw 地址（事实源侧），但它的<b>匿名 HTTP 只读已关闭</b>，公网与匿名用户走上面这两条即可。</p>
+        </div>
+        <div>
+          <h4>配置、自检与冒烟</h4>
+<pre class="cmd"><code># 最小配置：只接 LLM 兜底层（LiteLLM 网关）
+langfixer config apply config.json
+
+# 自检：逐层报红绿与建议，退出码 0 = 全绿
+langfixer doctor
+
+# 冒烟：一行打本机 API 纠错
+langfixer detect "他做事很任信。" --json</code></pre>
+<pre class="cmd"><code>// config.json —— 深合并写入 langfixer-settings.json，未知键原样保留
+{
+  "llm": {
+    "base_url": "https://&lt;你的 LiteLLM 网关&gt;/v1",
+    "api_key": "sk-••••••••",
+    "model": "&lt;模型名&gt;"
+  }
+}</code></pre>
+          <p class="c-note"><code>config apply</code> 只合并不覆盖：写入前校验必填字段，回显时把 <code>api_key</code> 打码；没配 LLM 也能跑 level 1 纯离线规则层。脚本零依赖：bash 3.2 + python3 标准库 + curl，不要求 jq / node / Rust。</p>
         </div>
       </div>
     </div>

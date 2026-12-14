@@ -123,6 +123,10 @@ h2{margin-top:12px;font-size:clamp(25px,3.4vw,38px);max-width:780px}
 .g-grid ol{margin:0;padding-left:20px;color:var(--ink-2);font-size:14.5px}
 .g-grid li{margin-top:8px}
 .guard code{background:#fff;border:1px solid var(--hairline);border-radius:6px;padding:1px 7px;font-size:13px}
+pre.cmd{margin:12px 0 0;max-width:100%;background:#fff;border:1px solid var(--hairline);border-radius:8px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.75 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);tab-size:4}
+pre.cmd code{border:0;background:transparent;padding:0;font:inherit;color:inherit}
+.c-note{margin-top:10px;font-size:13.5px;color:var(--ink-3)}
+.g-grid>div{min-width:0}
 @media (max-width:900px){.g-grid{grid-template-columns:1fr}}
 
 /* footer */
@@ -420,6 +424,40 @@ footer{border-top:1px solid var(--hairline);padding:56px 0 64px;color:var(--ink-
             <li>On the blue SmartScreen bar “Windows protected your PC”, click “<b>More info</b>” at the bottom left → “<b>Run anyway</b>”.</li>
             <li>On company-managed machines, IT policy may block unsigned programs and hide those buttons — you'll need a whitelisting request instead.</li>
           </ol>
+        </div>
+      </div>
+    </div>
+    <div class="guard reveal" id="agent-cli">
+      <h3>Command line / agents: run the engine without the desktop app — one command to install, then it proves itself.</h3>
+      <p class="g-why">Prefer no installer, or want a coding agent to install, configure and verify on its own? Use <code>install.sh</code>: it runs "clone the repo → install rustup if no Rust toolchain is present → <code>./setup.sh local</code> for the local form → symlink <code>langfixer</code> into <code>~/.local/bin</code> and patch your PATH → finish with a <code>langfixer doctor</code> self-check", and every step is idempotent — rerunning it only fills gaps instead of reinstalling. The repository also ships an agent skill next to the source; <code>langfixer skill install all</code> copies it into the skill directories of the agents found on that machine.</p>
+      <div class="g-grid">
+        <div>
+          <h4>One command to start</h4>
+<pre class="cmd"><code>curl -fsSL https://atomgit.com/futuremeng/LangFixer/raw/branch/main/install.sh | bash
+
+# or via the GitHub raw mirror (identical file)
+curl -fsSL https://raw.githubusercontent.com/narrativeos/LangFixer/main/install.sh | bash</code></pre>
+          <p class="c-note">The mainland-China mirror connects faster and the script falls back to the other mirror if one fails. There is a third raw address on the Gitea side (the source of truth), but its <b>anonymous HTTP read access is closed</b> — public and anonymous users should use the two above.</p>
+        </div>
+        <div>
+          <h4>Configure, self-check, smoke test</h4>
+<pre class="cmd"><code># minimal config: LLM fallback layer only
+langfixer config apply config.json
+
+# self-check; exit code 0 = all green
+langfixer doctor
+
+# smoke test against the local API
+langfixer detect "She go to school yesterday." --json</code></pre>
+<pre class="cmd"><code>// config.json — deep-merged, unknown keys kept as-is
+{
+  "llm": {
+    "base_url": "https://&lt;your-litellm-gateway&gt;/v1",
+    "api_key": "sk-••••••••",
+    "model": "&lt;model-name&gt;"
+  }
+}</code></pre>
+          <p class="c-note"><code>config apply</code> merges instead of overwriting: required fields are validated before the write, and <code>api_key</code> comes back masked. Level 1 rules run fully offline with no LLM configured at all. Zero dependencies: bash 3.2 + the python3 standard library + curl — no jq, node or Rust needed.</p>
         </div>
       </div>
     </div>
