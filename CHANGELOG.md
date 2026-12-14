@@ -6,6 +6,13 @@
 
 ### 新增
 
+- **智能体友好改造（一条命令起步）**：仓根新增 `install.sh`（curl|sh 可跑，三面
+  raw 可达：atomgit 优先、github 回退；选镜像 clone → 缺 Rust 自装 rustup →
+  `setup.sh local` → `langfixer` 命令进 PATH → doctor 自检，全程幂等）与
+  `langfixer` 命令行门面（`config apply/show` 合并写入 + 打码回显、`doctor --json`
+  分步绿红 + 稳定码、`skill install` 装捆绑技能进 `~/.agents/skills` 等智能体目录、
+  `detect` 一行打本机 API）；新增捆绑技能 `skills/langfixer/SKILL.md`（安装源）；
+  `setup.sh local` 在缺 node 时前端降级为跳过而非中断（API 与 CLI 不受影响）。
 - **测评中心升为顶层视图**（与进化中心平级）：原进化中心内「测评」tab 拆出为独立
   组件 `web-ui/src/components/EvaluationCenter.vue`，运营台侧栏新增「测评中心」条目
   （紧随进化中心，同受 ops 能力位门控），支持深链 `?view=eval` 与桌面 View 菜单

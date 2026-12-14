@@ -1,0 +1,665 @@
+#!/usr/bin/env bash
+# langfixer — LangFixer 的命令行门面（智能体友好：一条命令起步、装好、配好、自证可用）
+#
+#   langfixer config apply <file.json|--stdin> [--json]   合并写入 langfixer-settings.json
+#   langfixer config show [--json]                        打码视图
+#   langfixer doctor [--json]                             安装 / 配置 / 可达性 / 冒烟 自检
+#   langfixer skill install <agent|all> [--dir D] [--json] 把捆绑技能装进各智能体目录
+#   langfixer detect <text> [--lang zh|en|ja] [--level n] [--json]  一行打本机 API 纠错
+#
+# 设计约束：
+#   · 零依赖：bash 3.2（macOS 自带）+ python3 标准库 + curl 级网络栈（python urllib），
+#     不要求 jq / node / rust——装完就能用；
+#   · --json 信封统一：成功 {"status":"ok","command":…,"summary":…,"detail":{…}}，
+#     失败 {"status":"error","code":…,"message":…,"suggestion":…,"detail":{…}}；
+#     code 是稳定机器码（见 skills/langfixer/SKILL.md 的码表），message 只给人读；
+#   · 退出码：0 = ok / doctor 全绿；1 = error（用法、校验、doctor 有红）；
+#   · 不改任何端点默认值：配置以仓内 langfixer-settings.json 现有约定为准，
+#     本脚本只读写它（或 GEC_SETTINGS_FILE 指向的文件）。
+set -euo pipefail
+
+# ── 仓库定位 ─────────────────────────────────────────────────────────────
+# 顺序：$LANGFIXER_HOME → 脚本自身 realpath 向上找 → cwd 向上找。
+lf_find_repo() {
+  if [ -n "${LANGFIXER_HOME:-}" ] && [ -f "$LANGFIXER_HOME/setup.sh" ] && [ -f "$LANGFIXER_HOME/Cargo.toml" ]; then
+    printf '%s' "$LANGFIXER_HOME"; return 0
+  fi
+  src="$0"
+  i=0
+  while [ -L "$src" ] && [ "$i" -lt 20 ]; do
+    tgt="$(readlink "$src")"
+    case "$tgt" in /*) src="$tgt" ;; *) src="$(dirname "$src")/$tgt" ;; esac
+    i=$((i + 1))
+  done
+  d="$(cd "$(dirname "$src")" 2>/dev/null && pwd)" || return 1
+  n=0
+  while [ "$n" -lt 8 ]; do
+    if [ -f "$d/setup.sh" ] && [ -f "$d/Cargo.toml" ] && [ -d "$d/skills/langfixer" ]; then
+      printf '%s' "$d"; return 0
+    fi
+    [ "$d" = "/" ] && break
+    d="$(dirname "$d")"; n=$((n + 1))
+  done
+  d="$(pwd)"
+  n=0
+  while [ "$n" -lt 8 ]; do
+    if [ -f "$d/setup.sh" ] && [ -f "$d/Cargo.toml" ] && [ -d "$d/skills/langfixer" ]; then
+      printf '%s' "$d"; return 0
+    fi
+    [ "$d" = "/" ] && break
+    d="$(dirname "$d")"; n=$((n + 1))
+  done
+  return 1
+}
+
+lf_repo="$(lf_find_repo || true)"
+lf_version() {
+  [ -n "$lf_repo" ] && grep -m1 '^version' "$lf_repo/Cargo.toml" 2>/dev/null | sed 's/.*"\(.*\)"/\1/' || true
+}
+
+# ── 用法 ────────────────────────────────────────────────────────────────
+usage() {
+  cat <<'EOF'
+langfixer — LangFixer 命令行门面
+
+用法:
+  langfixer config apply <file.json|--stdin> [--json]   合并写入 langfixer-settings.json
+  langfixer config show [--json]                        打码视图（apiKey 不打明文）
+  langfixer doctor [--json]                             分步自检（安装/配置/可达性/冒烟）
+  langfixer skill install <agent|all> [--dir D] [--json] 装捆绑技能进智能体目录
+  langfixer detect <text> [--lang zh|en|ja] [--level n] [--json]  打本机 API 纠错
+  langfixer version | --help
+
+agent 取值: agents（~/.agents/skills，Codex/OpenCode/Cursor/Gemini/Copilot/dsh 共读）
+            claude（~/.claude/skills）· windsurf · openclaw
+退出码: 0 ok / doctor 全绿 · 1 error（含 doctor 有红）
+JSON 信封见 skills/langfixer/SKILL.md；码表同处。
+EOF
+}
+
+# ── 信封辅助（人读输出） ────────────────────────────────────────────────
+lf_die_human() { printf 'langfixer: %s\n' "$1" >&2; exit 1; }
+
+# ── python3 在位 ────────────────────────────────────────────────────────
+command -v python3 >/dev/null 2>&1 || lf_die_human "需要 python3（macOS: xcode-select --install）"
+
+export LANGFIXER_REPO="${lf_repo:-}"
+export LANGFIXER_VERSION="$(lf_version)"
+
+PY_COMMON='
+import json, os, re, sys
+
+def repo_root():
+    r = os.environ.get("LANGFIXER_REPO", "")
+    return r if r and os.path.isdir(r) else ""
+
+def settings_path():
+    p = os.environ.get("GEC_SETTINGS_FILE", "")
+    if p:
+        return p if os.path.isabs(p) else os.path.join(repo_root() or os.getcwd(), p)
+    r = repo_root()
+    return os.path.join(r, "langfixer-settings.json") if r else os.path.join(os.getcwd(), "langfixer-settings.json")
+
+MASK_KEYS = {"api_key", "apikey"}
+
+def mask_value(v):
+    if not isinstance(v, str) or not v:
+        return v
+    return v[:3] + "\u2026" + v[-4:] if len(v) > 10 else "\u2022" * min(len(v), 8)
+
+def masked(obj):
+    """深拷贝并把 api_key 类字段打码（config show / apply 回显共用）。"""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k.lower() in MASK_KEYS and isinstance(v, str) and v:
+                out[k] = mask_value(v)
+            else:
+                out[k] = masked(v)
+        return out
+    if isinstance(obj, list):
+        return [masked(v) for v in obj]
+    return obj
+
+def deep_merge(base, patch):
+    """patch 覆盖 base：dict 递归合并（未知键全部保留），其余类型整体替换。"""
+    if isinstance(base, dict) and isinstance(patch, dict):
+        out = dict(base)
+        for k, v in patch.items():
+            out[k] = deep_merge(base[k], v) if k in base else v
+        return out
+    return patch
+
+def emit(payload):
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+def die(code, message, suggestion="", detail=None, json_mode=True, command=""):
+    if json_mode:
+        emit({"status": "error", "command": command, "code": code,
+              "message": message, "suggestion": suggestion, "detail": detail or {}})
+    else:
+        print("langfixer: %s" % message, file=sys.stderr)
+        if suggestion:
+            print("  建议: %s" % suggestion, file=sys.stderr)
+    sys.exit(1)
+'
+
+# ══════════════════════════════════════════════════════ config apply ══
+cmd_config_apply() { # $1 = file|--stdin  $2.. = flags
+  local src="${1:-}" json=0; shift || true
+  for a in "$@"; do case "$a" in --json) json=1 ;; *) lf_die_human "config apply: 未知参数 $a" ;; esac; done
+  [ -n "$src" ] || lf_die_human "用法: langfixer config apply <file.json|--stdin> [--json]"
+  local input
+  if [ "$src" = "--stdin" ]; then
+    input="$(cat)"
+  elif [ -f "$src" ]; then
+    input="$(cat "$src")"
+  else
+    lf_die_human "输入文件不存在: $src"
+  fi
+  LF_INPUT="$input" LF_JSON="$json" python3 - <<'PY'
+import os, sys
+exec(os.environ["_LF_PY_COMMON"])
+
+command = "config apply"
+json_mode = os.environ.get("LF_JSON") == "1"
+path = settings_path()
+
+raw = os.environ.get("LF_INPUT", "")
+try:
+    patch = json.loads(raw)
+except Exception as e:
+    die("invalid_json", "输入不是合法 JSON: %s" % e,
+        "校验你的 JSON（尾逗号 / 引号 / 注释都不合法）后重跑", json_mode=json_mode, command=command)
+if not isinstance(patch, dict):
+    die("invalid_json", "顶层必须是 JSON 对象（各层配置段）",
+        "例: {\"llm\": {\"base_url\": …, \"api_key\": …, \"model\": …}}", json_mode=json_mode, command=command)
+
+# 读旧配置（缺失 / 损坏按空对象起步——损坏时提示但不阻断：合并写入本来就重建它）
+existing, existed = {}, False
+if os.path.isfile(path):
+    existed = True
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing = json.load(f)
+        if not isinstance(existing, dict):
+            existing = {}
+    except Exception:
+        existing = {}
+
+merged = deep_merge(existing, patch)
+
+# 校验：各层 enabled 时 base_url/api_key/model 必填
+missing = []
+llm = merged.get("llm") or {}
+if isinstance(llm, dict) and (llm.get("api_key") or "").strip():  # api_key 非空 = 服务启用
+    for k in ("base_url", "model"):
+        if not str(llm.get(k, "")).strip():
+            missing.append("llm.%s" % k)
+emb = merged.get("embedding") or {}
+if isinstance(emb, dict) and (emb.get("endpoint") or "").strip():  # endpoint 非空 = 已配置
+    for k in ("api_key", "model"):
+        if not str(emb.get(k, "")).strip():
+            missing.append("embedding.%s" % k)
+for layer in ("decision", "l3"):
+    cfg = merged.get(layer) or {}
+    # 只在层被显式配置过（非空段）时验：整段缺失时 Rust 默认 endpoint 会接管
+    if isinstance(cfg, dict) and cfg and cfg.get("enabled", True) and not str(cfg.get("endpoint", "")).strip():
+        missing.append("%s.endpoint" % layer)
+
+if missing:
+    die("missing_required_field",
+        "层已启用但必填字段为空: %s" % ", ".join(missing),
+        "补齐后重跑 config apply（各层 enabled 时 base_url/endpoint、api_key、model 必填）",
+        detail={"missing": missing, "path": path}, json_mode=json_mode, command=command)
+
+# 原子写：同目录临时文件 + os.replace；已有文件的权限位沿用
+d = os.path.dirname(os.path.abspath(path)) or "."
+os.makedirs(d, exist_ok=True)
+import tempfile
+fd, tmp = tempfile.mkstemp(prefix=".langfixer-settings.", suffix=".tmp", dir=d)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(merged, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    if existed:
+        os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+except Exception:
+    os.unlink(tmp)
+    raise
+
+changed = sorted(patch.keys())
+emit({"status": "ok", "command": command,
+      "summary": "已写入 %s（%s）" % (path, "更新 %d 个段: %s" % (len(changed), ", ".join(changed))),
+      "detail": {"path": path, "changed_sections": changed, "settings_masked": masked(merged)}})
+PY
+}
+
+# ══════════════════════════════════════════════════════ config show ══
+cmd_config_show() {
+  local json=0
+  for a in "$@"; do case "$a" in --json) json=1 ;; *) lf_die_human "config show: 未知参数 $a" ;; esac; done
+  LF_JSON="$json" python3 - <<'PY'
+import json, os, sys
+exec(os.environ["_LF_PY_COMMON"])
+
+command = "config show"
+json_mode = os.environ.get("LF_JSON") == "1"
+path = settings_path()
+
+if not os.path.isfile(path):
+    emit({"status": "ok", "command": command,
+          "summary": "尚无 settings 文件（%s 不存在）——服务按内置默认 + 环境变量跑" % path,
+          "detail": {"path": path, "exists": False,
+                     "note": "用 langfixer config apply <file.json|--stdin> 写入你的配置"}})
+    sys.exit(0)
+
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except Exception as e:
+    die("settings_invalid", "settings 文件不是合法 JSON: %s" % e,
+        "修复 %s 或删掉它重来（内置默认会接管）" % path,
+        detail={"path": path}, json_mode=json_mode, command=command)
+
+emit({"status": "ok", "command": command,
+      "summary": "%s（%d 个顶层段；apiKey 已打码）" % (path, len(data) if isinstance(data, dict) else 0),
+      "detail": {"path": path, "exists": True, "settings_masked": masked(data)}})
+PY
+}
+
+# ══════════════════════════════════════════════════════ doctor ══
+cmd_doctor() {
+  local json=0
+  for a in "$@"; do case "$a" in --json) json=1 ;; *) lf_die_human "doctor: 未知参数 $a" ;; esac; done
+  LF_JSON="$json" python3 - <<'PY'
+import json, os, sys, urllib.request, urllib.error
+exec(os.environ["_LF_PY_COMMON"])
+
+command = "doctor"
+json_mode = os.environ.get("LF_JSON") == "1"
+steps = []
+
+def add(name, status, message, code="", suggestion="", reason="", **detail):
+    steps.append({"name": name, "status": status, "code": code, "message": message,
+                  "suggestion": suggestion, "reason": reason, "detail": detail})
+
+def http(url, timeout=5, headers=None, body=None):
+    """返回 (status_code, 全量 body) 或 (None, 异常文本)。4xx 也算「可达」。
+    body 读全量不截断：smoke 要 json.loads 整个 /gec/detect 响应。"""
+    data = body.encode() if isinstance(body, str) else body
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    try:
+        r = urllib.request.urlopen(req, timeout=timeout)
+        return r.status, r.read(1 << 20)
+    except urllib.error.HTTPError as e:
+        try:
+            payload = e.read(1 << 20)
+        except Exception:
+            payload = b""
+        return e.code, payload
+    except Exception as e:
+        return None, str(e)
+
+# 1) 安装 / 仓库在位
+repo = repo_root()
+if repo and os.path.isfile(os.path.join(repo, "setup.sh")) and os.path.isfile(os.path.join(repo, "skills", "langfixer", "SKILL.md")):
+    add("repo", "ok", "仓库在位: %s（version %s）" % (repo, os.environ.get("LANGFIXER_VERSION") or "?"),
+        repo=repo, version=os.environ.get("LANGFIXER_VERSION") or "")
+else:
+    add("repo", "fail", "找不到 LangFixer 仓库（缺 setup.sh / Cargo.toml / skills/langfixer）",
+        code="repo_missing", suggestion="重跑 install.sh，或设 LANGFIXER_HOME=<仓库路径>")
+
+# 2) settings 齐全性
+spath = settings_path()
+settings, offline = None, False
+if os.path.isfile(spath):
+    try:
+        with open(spath, encoding="utf-8") as f:
+            settings = json.load(f)
+        offline = bool((settings or {}).get("offline_mode"))
+        add("settings", "ok", "settings 在位且可解析: %s%s" % (spath, "（offline_mode=true：只探规则层）" if offline else ""))
+    except Exception as e:
+        settings = None
+        add("settings", "fail", "settings 文件损坏: %s" % e, code="settings_invalid",
+            suggestion="修复或删掉 %s（内置默认接管），再 langfixer config apply 重建" % spath)
+else:
+    add("settings", "ok", "尚无 settings 文件（%s）——按内置默认 + 环境变量跑" % spath,
+        suggestion="需要自定义端点时: langfixer config apply <file.json|--stdin>")
+
+S = settings if isinstance(settings, dict) else {}
+
+def layer(cfg_name, field):
+    return str(((S.get(cfg_name) or {}).get(field)) or "") if isinstance(S.get(cfg_name), dict) else ""
+
+# 3) api-server :4801
+api = os.environ.get("LANGFIXER_API_URL") or "http://127.0.0.1:%s" % (os.environ.get("LF_PORT") or "4801")
+code, _ = http(api + "/auth/whoami", timeout=4)
+if code == 200:
+    add("api", "ok", "api-server 可达: %s" % api, url=api)
+else:
+    add("api", "fail", "api-server 不可达: %s" % api, code="api_unreachable",
+        suggestion="./setup.sh local 起本机实例（或 ./update.sh local 重启），再重跑 doctor", url=api)
+
+# 4) 冒烟：固定样例句 POST /gec/detect
+token = ""
+dev_env = os.path.join(repo, ".dev", "gateway.env") if repo else ""
+if dev_env and os.path.isfile(dev_env):
+    for line in open(dev_env, encoding="utf-8", errors="ignore"):
+        if line.startswith("LANGFIXER_ADMIN_TOKEN="):
+            token = line.split("=", 1)[1].strip()
+            break
+headers = {"content-type": "application/json"}
+if token:
+    headers["authorization"] = "Bearer " + token
+body = json.dumps({"lang": "en", "text": "She go to school yesterday.", "level": 1})
+code, payload = http(api + "/gec/detect", timeout=40, headers=headers, body=body)
+if code == 200:
+    try:
+        r = json.loads(payload.decode("utf-8", "replace"))
+        if isinstance(r, dict) and "errors" in r:
+            add("smoke", "ok", "POST /gec/detect 返回结构正确（样例句检出 %d 处）" % len(r.get("errors") or []),
+                errors_found=len(r.get("errors") or []))
+        else:
+            add("smoke", "fail", "/gec/detect 返回 200 但缺 errors 字段", code="smoke_bad_response",
+                suggestion="版本可能过旧：./update.sh local 后重跑", response_keys=sorted(r.keys()) if isinstance(r, dict) else [])
+    except Exception as e:
+        add("smoke", "fail", "/gec/detect 返回不是 JSON: %s" % e, code="smoke_bad_response",
+            suggestion="./update.sh local 后重跑")
+elif code in (401, 403):
+    add("smoke", "fail", "api 存活但 detect 被鉴权门拦下（无超管密钥）", code="smoke_gated",
+        suggestion="本机形态密钥在 <repo>/.dev/gateway.env（setup.sh local 生成）；服务器形态见 docs/GATEWAY_AUTH.md")
+else:
+    add("smoke", "fail", "POST /gec/detect 失败（HTTP %s）" % code, code="smoke_unreachable",
+        suggestion="先让 api 步变绿再重跑 smoke" )
+
+# 5) 外部层探测：hanlp / decision / l3 / llm / embedding
+#    offline_mode=true → 只探规则层：这些全标 skipped 而非 fail
+if offline:
+    for name, hint in (("hanlp", "HANLP sidecar"), ("llm", "LLM 端点"), ("embedding", "嵌入端点"),
+                       ("decision", "决策模型 :4804"), ("l3", "L3 特征模型 :4806")):
+        add(name, "skipped", "offline_mode=true：跳过（%s）" % hint, reason="offline_mode")
+else:
+    hanlp = (S.get("hanlp_endpoint") if isinstance(S.get("hanlp_endpoint"), str) else "") or "http://127.0.0.1:8000"
+    code, _ = http(hanlp + "/", timeout=4)
+    if code is not None:
+        add("hanlp", "ok", "HanLP/NLP 服务可达: %s" % hanlp, url=hanlp)
+    else:
+        add("hanlp", "fail", "HanLP/NLP 服务不可达: %s" % hanlp, code="hanlp_unreachable",
+            suggestion="起 sidecar（deploy/gateway/README.md「中文 NLP sidecar」），或 config apply 设 offline_mode=true 走纯规则")
+
+    dec = layer("decision", "endpoint") or "http://127.0.0.1:4804"
+    if (S.get("decision") or {}).get("enabled", True):
+        code, _ = http(dec + "/health", timeout=4)
+        if code is not None:
+            add("decision", "ok", "决策模型服务可达: %s" % dec, url=dec)
+        else:
+            add("decision", "fail", "决策模型服务不可达: %s" % dec, code="decision_unreachable",
+                suggestion="VEGAML_MOCK=1 python3 decision-model/server.py（离线 mock 即可过门）")
+    else:
+        add("decision", "skipped", "decision.enabled=false", reason="disabled")
+
+    l3 = layer("l3", "endpoint") or "http://127.0.0.1:4806"
+    if (S.get("l3") or {}).get("enabled", True):
+        code, _ = http(l3 + "/health", timeout=4)
+        if code is not None:
+            add("l3", "ok", "L3 特征模型服务可达: %s" % l3, url=l3)
+        else:
+            add("l3", "fail", "L3 特征模型服务不可达: %s" % l3, code="l3_unreachable",
+                suggestion="FEATURE_MOCK=1 python3 feature-model/server.py（离线 mock 即可过门）")
+    else:
+        add("l3", "skipped", "l3.enabled=false", reason="disabled")
+
+    llm = S.get("llm") if isinstance(S.get("llm"), dict) else {}
+    base = str(llm.get("base_url") or "").rstrip("/")
+    key = str(llm.get("api_key") or "")
+    if base and key:
+        code, _ = http(base + "/models", timeout=6, headers={"authorization": "Bearer " + key})
+        if code == 200:
+            add("llm", "ok", "LLM 端点可用: %s" % base, url=base)
+        elif code in (401, 403):
+            add("llm", "fail", "LLM 端点可达但密钥被拒（%s）" % base, code="llm_key_rejected",
+                suggestion="langfixer config apply 更新 llm.api_key")
+        elif code is not None:
+            add("llm", "ok", "LLM 端点可达（HTTP %s）: %s" % (code, base), url=base)
+        else:
+            add("llm", "fail", "LLM 端点不可达: %s" % base, code="llm_unreachable",
+                suggestion="检查网络 / 端点地址；纯离线可 config apply 设 offline_mode=true")
+    else:
+        add("llm", "skipped", "LLM 未配置（api_key 空）——讲解与 level 2/3 兜底不可用，规则层不受影响",
+            reason="not_configured")
+
+    emb = S.get("embedding") if isinstance(S.get("embedding"), dict) else {}
+    ebase = str(emb.get("endpoint") or "").rstrip("/")
+    ekey = str(emb.get("api_key") or "")
+    if ebase and ekey:
+        code, _ = http(ebase + "/models", timeout=6, headers={"authorization": "Bearer " + ekey})
+        if code is not None:
+            add("embedding", "ok", "嵌入端点可达: %s" % ebase, url=ebase)
+        else:
+            add("embedding", "fail", "嵌入端点不可达: %s" % ebase, code="embedding_unreachable",
+                suggestion="知识召回会静默禁用——要它可用就修端点，不要就在 config 里清空该段")
+    else:
+        add("embedding", "skipped", "嵌入未配置——知识向量召回静默禁用（不报红）", reason="not_configured")
+
+# 总红绿：任一步 fail 即红；skipped 中性
+fails = [s for s in steps if s["status"] == "fail"]
+overall_ok = not fails
+summary = "全绿（%d 步）" % len(steps) if overall_ok else "%d/%d 步红: %s" % (
+    len(fails), len(steps), ", ".join(s["name"] for s in fails))
+if json_mode:
+    emit({"status": "ok" if overall_ok else "error", "command": command,
+          "code": "" if overall_ok else (fails[0]["code"] or "doctor_failed"),
+          "message": summary,
+          "suggestion": "" if overall_ok else "按红步的 suggestion 逐个修复后重跑 langfixer doctor --json",
+          "detail": {"overall": {"ok": overall_ok}, "offline_mode": offline,
+                     "settings_path": spath, "repo": repo, "steps": steps}})
+else:
+    icons = {"ok": "\u2713", "fail": "\u2717", "skipped": "\u2013"}
+    for s in steps:
+        line = "  %s %-10s %s" % (icons[s["status"]], s["name"], s["message"])
+        print(line)
+        if s["status"] == "fail" and s.get("suggestion"):
+            print("      \u2192 %s" % s["suggestion"])
+    print("\n  overall: %s" % ("GREEN" if overall_ok else "RED — " + summary))
+sys.exit(0 if overall_ok else 1)
+PY
+}
+
+# ══════════════════════════════════════════════════════ skill ══
+cmd_skill() { # $1 = install|... ; rest
+  local sub="${1:-}"; shift || true
+  local json=0 dir="" agent=""
+  for a in "$@"; do
+    case "$a" in
+      --json) json=1 ;;
+      --dir) dir_pending=1 ;;
+      *) if [ "${dir_pending:-0}" = 1 ]; then dir="$a"; dir_pending=0; else agent="$a"; fi ;;
+    esac
+  done
+  [ "$sub" = "install" ] || lf_die_human "用法: langfixer skill install <agent|all> [--dir D] [--json]"
+  [ -n "$lf_repo" ] || lf_die_human "找不到仓库根（skills/langfixer 不在位）——LANGFIXER_HOME 指向仓库"
+  local src="$lf_repo/skills/langfixer"
+  [ -f "$src/SKILL.md" ] || lf_die_human "捆绑技能缺失: $src/SKILL.md"
+
+  local home="$HOME"
+  # 目标表：agents 恒装（Codex/OpenCode/Cursor/Gemini/Copilot/dsh 共读）；
+  # claude/windsurf/openclaw 按各自 dotfolder 探测，all 只装探测到的 + 共享行。
+  local rows=""
+  rows="$rows|agents|$home/.agents/skills|1"
+  [ -d "${CLAUDE_CONFIG_DIR:-$home/.claude}" ] && rows="$rows|claude|${CLAUDE_CONFIG_DIR:-$home/.claude}/skills|0"
+  [ -d "$home/.codeium/windsurf" ] && rows="$rows|windsurf|$home/.codeium/windsurf/skills|0"
+  [ -d "$home/.openclaw" ] && rows="$rows|openclaw|$home/.openclaw/skills|0"
+
+  local targets=""
+  if [ -n "$dir" ]; then
+    targets="custom|$dir/skills"
+  else
+    case "$agent" in
+      "" ) lf_die_human "用法: langfixer skill install <agent|all|--dir D> [--json]" ;;
+      all ) targets="$(printf '%s\n' "$rows" | grep -v '^$' | awk -F'|' '$4==1 || $2!="" {print $2\"|\"$3}')" ;;
+      agents|claude|windsurf|openclaw )
+        match="$(printf '%s\n' "$rows" | grep "^|$agent|" || true)"
+        # claude/windsurf/openclaw 未探测到 dotfolder 也允许显式安装（mkdir -p 建出来）
+        if [ -z "$match" ]; then
+          case "$agent" in
+            claude) match="|claude|$home/.claude/skills|0" ;;
+            windsurf) match="|windsurf|$home/.codeium/windsurf/skills|0" ;;
+            openclaw) match="|openclaw|$home/.openclaw/skills|0" ;;
+          esac
+        fi
+        targets="$(printf '%s' "$match" | awk -F'|' 'NF>=3 {print $2\"|\"$3}')"
+        ;;
+      * ) lf_die_human "未知 agent: $agent（可选: agents|claude|windsurf|openclaw|all，或 --dir 自定义目录）" ;;
+    esac
+  fi
+  [ -n "$targets" ] || lf_die_human "没有可装的智能体目录——用 all 或 --dir"
+
+  local installed="" failed=""
+  while IFS='|' read -r name tdir; do
+    [ -n "$name" ] || continue
+    mkdir -p "$tdir/langfixer" 2>/dev/null || { failed="$failed $name"; continue; }
+    cp -R "$src/." "$tdir/langfixer/" || { failed="$failed $name"; continue; }
+    installed="$installed|$name=$tdir/langfixer"
+  done <<EOF
+$targets
+EOF
+
+  if [ "$json" = 1 ]; then
+    LF_INSTALLED="$installed" LF_FAILED="$failed" LF_VERSION="$(lf_version)" python3 - <<'PY'
+import json, os, sys
+command = "skill install"
+installed = [p for p in os.environ.get("LF_INSTALLED", "").split("|") if p]
+failed = os.environ.get("LF_FAILED", "").split()
+targets = [{"agent": p.split("=", 1)[0], "path": p.split("=", 1)[1], "status": "installed"} for p in installed]
+summary = "已装入 %d 个目标（技能版本 %s）" % (len(targets), os.environ.get("LF_VERSION") or "?")
+payload = {"status": "ok" if not failed else "error", "command": command, "summary": summary,
+           "detail": {"skill_version": os.environ.get("LF_VERSION") or "", "targets": targets}}
+if failed:
+    payload["code"] = "copy_failed"
+    payload["message"] = "部分目标失败: %s" % ", ".join(failed)
+    payload["suggestion"] = "检查目录权限后重跑"
+else:
+    payload["code"] = ""
+sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+sys.exit(1 if failed else 0)
+PY
+  else
+    n=0
+    IFS='|' read -ra parts <<<"$installed"
+    for p in "${parts[@]}"; do [ -n "$p" ] && { printf '  ✓ %s → %s\n' "${p%%=*}" "${p#*=}"; n=$((n+1)); }; done
+    [ -n "$failed" ] && { printf '  ✗ 失败:%s\n' "$failed" >&2; exit 1; }
+    printf 'langfixer skill: 已装入 %d 个目标\n' "$n"
+  fi
+}
+
+# ══════════════════════════════════════════════════════ detect ══
+cmd_detect() {
+  local json=0 lang="" level=1 text=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --lang) lang="${2:-}"; shift; if [ $# -gt 0 ]; then shift; fi ;;
+      --level) level="${2:-1}"; shift; if [ $# -gt 0 ]; then shift; fi ;;
+      *) text="$text${text:+ }$1"; shift ;;
+    esac
+  done
+  [ -n "$text" ] || lf_die_human "用法: langfixer detect <text> [--lang zh|en|ja] [--level n] [--json]"
+  LF_TEXT="$text" LF_LANG="$lang" LF_LEVEL="$level" LF_JSON="$json" python3 - <<'PY'
+import json, os, re, sys, urllib.request, urllib.error
+exec(os.environ["_LF_PY_COMMON"])
+
+command = "detect"
+json_mode = os.environ.get("LF_JSON") == "1"
+text = os.environ.get("LF_TEXT") or ""
+lang = os.environ.get("LF_LANG") or ""
+level = os.environ.get("LF_LEVEL") or "1"
+
+def guess(t):
+    if re.search(r"[\u3040-\u30ff]", t):
+        return "ja"
+    if re.search(r"[\u4e00-\u9fff]", t):
+        return "zh"
+    return "en"
+
+if lang and lang not in ("zh", "en", "ja"):
+    die("bad_lang", "未知 lang: %s" % lang, "可选 zh / en / ja", json_mode=json_mode, command=command)
+lang = lang or guess(text)
+
+repo = repo_root()
+api = os.environ.get("LANGFIXER_API_URL") or "http://127.0.0.1:%s" % (os.environ.get("LF_PORT") or "4801")
+token = ""
+dev_env = os.path.join(repo, ".dev", "gateway.env") if repo else ""
+if dev_env and os.path.isfile(dev_env):
+    for line in open(dev_env, encoding="utf-8", errors="ignore"):
+        if line.startswith("LANGFIXER_ADMIN_TOKEN="):
+            token = line.split("=", 1)[1].strip()
+            break
+
+headers = {"content-type": "application/json"}
+if token:
+    headers["authorization"] = "Bearer " + token
+body = json.dumps({"lang": lang, "text": text, "level": int(level)})
+req = urllib.request.Request(api + "/gec/detect", data=body.encode(), headers=headers)
+try:
+    r = urllib.request.urlopen(req, timeout=60)
+    code, payload = r.status, r.read()
+except urllib.error.HTTPError as e:
+    code, payload = e.code, e.read(4096)
+except Exception as e:
+    die("api_unreachable", "api-server 不可达: %s（%s）" % (api, e),
+        "./setup.sh local 起本机实例后重试", detail={"url": api}, json_mode=json_mode, command=command)
+
+if code == 401:
+    die("gated", "api 存活但需要凭证（401）",
+        "本机形态：确认 <repo>/.dev/gateway.env 在位（setup.sh local 生成）",
+        detail={"url": api}, json_mode=json_mode, command=command)
+if code != 200:
+    die("detect_failed", "POST /gec/detect 回 HTTP %s" % code,
+        payload[:300].decode("utf-8", "replace"), detail={"url": api}, json_mode=json_mode, command=command)
+
+try:
+    result = json.loads(payload.decode("utf-8", "replace"))
+except Exception:
+    die("detect_failed", "返回不是合法 JSON", payload[:300].decode("utf-8", "replace"),
+        json_mode=json_mode, command=command)
+
+errors = result.get("errors") or []
+summary = ("lang=%s：检出 %d 处错误" % (lang, len(errors))) if errors else ("lang=%s：未检出错误" % lang)
+if json_mode:
+    emit({"status": "ok", "command": command, "summary": summary,
+          "detail": {"lang": lang, "level": int(level), "url": api,
+                     "errors": errors[:20], "errors_truncated": max(0, len(errors) - 20),
+                     "layers": result.get("layers"), "quality": result.get("quality")}})
+else:
+    print(summary)
+    # span 是 [start, end] 下标对；人读行直接用 original / correction 字段
+    for e in errors[:20]:
+        print("  · [%s] %r → %r  (%s)" % (e.get("error_type", "?"), e.get("original", ""), e.get("correction", ""), e.get("source", "")))
+    if len(errors) > 20:
+        print("  …另 %d 处" % (len(errors) - 20))
+PY
+}
+
+# ══════════════════════════════════════════════════════ dispatch ══
+# 把公共 python 段传给子进程（避免每个 heredoc 重复内联）
+export _LF_PY_COMMON="$PY_COMMON"
+
+CMD="${1:-}"; [ $# -eq 0 ] && { usage; exit 0; }
+case "$CMD" in
+  -h | --help | help) usage ;;
+  version | --version) printf 'langfixer %s\n' "$(lf_version)" ;;
+  config)
+    sub="${2:-}"
+    if [ $# -ge 2 ]; then shift 2; else shift; fi
+    case "$sub" in
+      apply) cmd_config_apply "$@" ;;
+      show) cmd_config_show "$@" ;;
+      *) usage; lf_die_human "config 子命令: apply|show" ;;
+    esac ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  skill) shift; cmd_skill "$@" ;;
+  detect) shift; cmd_detect "$@" ;;
+  *) usage; lf_die_human "未知命令: $CMD" ;;
+esac

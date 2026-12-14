@@ -48,6 +48,44 @@ jobs:
       - name: 测评中心自检（合成数据；含 digest 篡改即拒 + 句级 diff 断言）
         run: python3 datasets/eval_server.py --selftest
 
+  agent-cli:
+    name: langfixer CLI（bash 语法 + 离线自测）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shell 语法
+        run: bash -n install.sh langfixer setup.sh update.sh scripts/deploy-common.sh
+      - name: config show（无 settings 文件 → exists:false 不报错）
+        run: |
+          ./langfixer config show --json | python3 -c \
+            'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["detail"]["exists"] is False, d'
+      - name: config apply（合并写入 + 未知键保留 + 必填校验）
+        run: |
+          echo '{"offline_mode": true, "my_custom": {"x": 1}}' | ./langfixer config apply --stdin --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d["detail"]["settings_masked"]; assert d["status"]=="ok" and s["offline_mode"] is True and s["my_custom"]["x"]==1, d'
+          ./langfixer config show --json | python3 -c \
+            'import json,sys; d=json.load(sys.stdin); assert d["detail"]["exists"] is True and d["detail"]["settings_masked"]["my_custom"]["x"]==1, d'
+          if echo '{"llm": {"api_key": "sk-test-key-0123456789"}}' | ./langfixer config apply --stdin --json > /tmp/miss.json; then
+            echo 'llm 缺 base_url 竟 exit 0'; exit 1
+          fi
+          python3 -c 'import json; d=json.load(open("/tmp/miss.json")); assert d["code"]=="missing_required_field" and "llm.base_url" in d["detail"]["missing"], d'
+          if printf '%s\n' '{bad json' | ./langfixer config apply --stdin > /dev/null 2>&1; then echo '坏 JSON 竟 exit 0'; exit 1; fi
+      - name: doctor（api 未起 → 红是预期；验 steps 结构与稳定码）
+        run: |
+          ./langfixer doctor --json > /tmp/doctor.json || true
+          python3 -c \
+            'import json; d=json.load(open("/tmp/doctor.json")); names={s["name"]:s for s in d["detail"]["steps"]}; \
+             assert names["repo"]["status"]=="ok", d; \
+             assert names["api"]["status"]=="fail" and names["api"]["code"]=="api_unreachable", d; \
+             assert names["hanlp"]["status"]=="skipped" and names["hanlp"]["reason"]=="offline_mode", d; \
+             assert d["detail"]["overall"]["ok"] is False, d'
+      - name: skill install（--dir 临时目录：捆绑技能落盘 + 信封结构）
+        run: |
+          ./langfixer skill install all --dir "$RUNNER_TEMP/skilltest" --json \
+            | python3 -c 'import json,sys,os.path; d=json.load(sys.stdin); \
+             assert d["status"]=="ok" and d["detail"]["targets"][0]["status"]=="installed", d; \
+             p=d["detail"]["targets"][0]["path"]; assert os.path.isfile(p+"/SKILL.md"), p'
+
   web-ui:
     name: Web UI（typecheck / test / build）
     runs-on: ubuntu-latest

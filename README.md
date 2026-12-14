@@ -109,6 +109,18 @@ curl -s http://127.0.0.1:4801/gec/detect \
 ./update.sh server    # 日常更新（后端二进制 + 前端 dist + 运行时资产，失败自动回滚）
 ```
 
+**一条命令起步**（智能体接入；新机器零前置，幂等）：
+
+```bash
+curl -fsSL https://atomgit.com/futuremeng/LangFixer/raw/branch/main/install.sh | bash
+```
+
+同文件的另两面：[GitHub](https://raw.githubusercontent.com/narrativeos/LangFixer/main/install.sh) ·
+[Gitea](https://gitea.jiulu.ltd/narrativeos/LangFixer/raw/branch/main/install.sh)。install.sh 选镜像面
+clone → 缺 Rust 自动装 rustup → `./setup.sh local` → `langfixer` 命令进 PATH → doctor 自检。
+装完得到 `langfixer config / doctor / skill / detect` 命令与捆绑智能体技能，
+接入说明与 JSON 码表见 [skills/langfixer/SKILL.md](skills/langfixer/SKILL.md)。
+
 部署脚本的目标地址、服务名等可用 `LF_SSH / LF_URL / LF_DIR / LF_SRC / LF_WEB_ROOT /
 LF_SERVICE / LF_PORT` 覆盖；两条命令的落地约定与红线见
 [`deploy/gateway/README.md`](deploy/gateway/README.md)。VS Code 调试配置见
