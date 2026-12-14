@@ -281,20 +281,21 @@ command = "doctor"
 json_mode = os.environ.get("LF_JSON") == "1"
 steps = []
 
-def add(name, status, message, code="", suggestion="", **detail):
+def add(name, status, message, code="", suggestion="", reason="", **detail):
     steps.append({"name": name, "status": status, "code": code, "message": message,
-                  "suggestion": suggestion, "detail": detail})
+                  "suggestion": suggestion, "reason": reason, "detail": detail})
 
 def http(url, timeout=5, headers=None, body=None):
-    """返回 (status_code, 前 512 字节) 或 (None, 异常文本)。4xx 也算「可达」。"""
+    """返回 (status_code, 全量 body) 或 (None, 异常文本)。4xx 也算「可达」。
+    body 读全量不截断：smoke 要 json.loads 整个 /gec/detect 响应。"""
     data = body.encode() if isinstance(body, str) else body
     req = urllib.request.Request(url, data=data, headers=headers or {})
     try:
         r = urllib.request.urlopen(req, timeout=timeout)
-        return r.status, r.read(512)
+        return r.status, r.read(1 << 20)
     except urllib.error.HTTPError as e:
         try:
-            payload = e.read(512)
+            payload = e.read(1 << 20)
         except Exception:
             payload = b""
         return e.code, payload
@@ -363,8 +364,9 @@ if code == 200:
         else:
             add("smoke", "fail", "/gec/detect 返回 200 但缺 errors 字段", code="smoke_bad_response",
                 suggestion="版本可能过旧：./update.sh local 后重跑", response_keys=sorted(r.keys()) if isinstance(r, dict) else [])
-    except Exception:
-        add("smoke", "fail", "/gec/detect 返回不是 JSON", code="smoke_bad_response", suggestion="./update.sh local 后重跑")
+    except Exception as e:
+        add("smoke", "fail", "/gec/detect 返回不是 JSON: %s" % e, code="smoke_bad_response",
+            suggestion="./update.sh local 后重跑")
 elif code in (401, 403):
     add("smoke", "fail", "api 存活但 detect 被鉴权门拦下（无超管密钥）", code="smoke_gated",
         suggestion="本机形态密钥在 <repo>/.dev/gateway.env（setup.sh local 生成）；服务器形态见 docs/GATEWAY_AUTH.md")
