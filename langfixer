@@ -634,9 +634,9 @@ if json_mode:
                      "layers": result.get("layers"), "quality": result.get("quality")}})
 else:
     print(summary)
+    # span 是 [start, end] 下标对；人读行直接用 original / correction 字段
     for e in errors[:20]:
-        span = e.get("span") or {}
-        print("  · [%s] %r → %r  (%s)" % (e.get("error_type", "?"), span.get("text", ""), e.get("correction", ""), e.get("source", "")))
+        print("  · [%s] %r → %r  (%s)" % (e.get("error_type", "?"), e.get("original", ""), e.get("correction", ""), e.get("source", "")))
     if len(errors) > 20:
         print("  …另 %d 处" % (len(errors) - 20))
 PY

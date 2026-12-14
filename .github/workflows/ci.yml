@@ -79,6 +79,12 @@ jobs:
              assert names["api"]["status"]=="fail" and names["api"]["code"]=="api_unreachable", d; \
              assert names["hanlp"]["status"]=="skipped" and names["hanlp"]["reason"]=="offline_mode", d; \
              assert d["detail"]["overall"]["ok"] is False, d'
+      - name: skill install（--dir 临时目录：捆绑技能落盘 + 信封结构）
+        run: |
+          ./langfixer skill install all --dir "$RUNNER_TEMP/skilltest" --json \
+            | python3 -c 'import json,sys,os.path; d=json.load(sys.stdin); \
+             assert d["status"]=="ok" and d["detail"]["targets"][0]["status"]=="installed", d; \
+             p=d["detail"]["targets"][0]["path"]; assert os.path.isfile(p+"/SKILL.md"), p'
 
   web-ui:
     name: Web UI（typecheck / test / build）
