@@ -7,7 +7,7 @@
 #
 # 做什么：
 #   1. 选镜像面 clone（国内 atomgit 优先，失败回退 github；gitea 是事实源侧，
-#      匿名 HTTP 只读，需要凭证的场合走 ssh 面）→ ${LANGFIXER_DIR:-~/LangFixer}
+#      匿名 HTTP 只读关闭，故镜像列表不含它——需要时走 ssh 面）→ ${LANGFIXER_DIR:-~/LangFixer}
 #   2. 缺 Rust 工具链就装 rustup（minimal + stable；已装则跳过）
 #   3. ./setup.sh local（默认本机形态；LANGFIXER_SERVER=1 时走 ./setup.sh server，
 #      目标机等 LF_SSH / LF_URL 等环境变量照常透传，见 scripts/deploy-common.sh）

@@ -116,7 +116,8 @@ curl -fsSL https://atomgit.com/futuremeng/LangFixer/raw/branch/main/install.sh |
 ```
 
 同文件的另两面：[GitHub](https://raw.githubusercontent.com/narrativeos/LangFixer/main/install.sh) ·
-[Gitea](https://gitea.jiulu.ltd/narrativeos/LangFixer/raw/branch/main/install.sh)。install.sh 选镜像面
+[Gitea](https://gitea.jiulu.ltd/narrativeos/LangFixer/raw/branch/main/install.sh)（Gitea 面是事实源侧，
+匿名 HTTP 只读关闭：匿名/公网用户走前两条）。install.sh 选镜像面
 clone → 缺 Rust 自动装 rustup → `./setup.sh local` → `langfixer` 命令进 PATH → doctor 自检。
 装完得到 `langfixer config / doctor / skill / detect` 命令与捆绑智能体技能，
 接入说明与 JSON 码表见 [skills/langfixer/SKILL.md](skills/langfixer/SKILL.md)。

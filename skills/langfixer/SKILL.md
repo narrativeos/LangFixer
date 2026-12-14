@@ -12,7 +12,8 @@ LangFixer 是「会教你为什么做错的语法检查器」：中 / 英 / 日�
 
 ## 新机器从零
 
-三条 raw 面任选（内容同一份；国内网络 atomgit 直连快）：
+三条 raw 面任选（内容同一份；国内网络 atomgit 直连快；Gitea 面是事实源侧，
+匿名 HTTP 只读关闭，公网/匿名用户走前两条）：
 
 ```bash
 curl -fsSL https://atomgit.com/futuremeng/LangFixer/raw/branch/main/install.sh | bash
