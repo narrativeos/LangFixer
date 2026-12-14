@@ -92,7 +92,7 @@ jobs:
             -exec cp -p {} packages/ \;
           ls -l packages
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages-github-${{ matrix.osLabel }}
           path: packages/
@@ -148,7 +148,7 @@ jobs:
             \( -name 'LangFixer*.AppImage.sig' -o -name 'LangFixer*-setup.exe.sig' -o -name 'LangFixer*.msi.sig' \) \
             -exec cp -p {} packages/ \;
           ls -l packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages-atomgit-${{ matrix.osLabel }}
           path: packages/
