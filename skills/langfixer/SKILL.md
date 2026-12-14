@@ -97,6 +97,25 @@ curl -s http://127.0.0.1:4801/gec/detect -H 'content-type: application/json' \
   `GET /gec/languages`、`POST /gec/explain`（讲解）、`GET /gec/deps`（外部依赖监督）、
   `GET /auth/whoami`（最轻探活）。全表见 `docs/API.md`。
 
+## 网关鉴权与令牌（OneDesk 审校通道 / MCP 客户端）
+
+外部调用方（OneDesk 的 AI 审校通道、MCP 客户端）访问 LangFixer 用**评审令牌**
+`lf_<40hex>`：超管经 `POST /admin/tokens` 按调用方签发，**明文令牌只在签发响应出现
+一次**，库中只存 SHA-256 摘要——抄丢了只能吊销重发（revoke 连带踢掉该令牌全部在途
+会话，吊销即断）。**OneDesk 审校通道与 MCP（`POST /mcp`）共用同一枚令牌**：web 与
+MCP 面挂同一套鉴权 middleware、同一张令牌表与同一本配额账，不必为两边各备一份凭证。
+
+- **登录门默认开**：单机形态登录门开启时，未验证的业务请求一律 401 + `login_required`；
+  设 `LANGFIXER_LOGIN=0` 回「零变化」直通——业务端点全开放，**只有设置写入**在 owner
+  认领后仍要求已验证凭证；`/admin/*` 不受直通影响，永远只认超管 Bearer。网关形态
+  （`LANGFIXER_GATEWAY=1`）则是全部业务端点要求评审令牌。桌面端 `invoke` 不走 HTTP，
+  两种形态都完全不受门禁影响。
+- **签发**：「给外部调用方发令牌」的等价段落（含 curl 示例与 `label` / `quota_chars`
+  参数）见 `docs/GATEWAY_AUTH.md` 的「管理面速查」，此处不复制；签发后把响应里那唯一
+  一次出现的明文抄进分发记录。
+- **调用**：带 `Authorization: Bearer lf_<40hex>` 请求业务端点即可（超管密钥 Bearer
+  与评审令牌走同一校验；超管只达 `/admin/*`，评审令牌打 admin 一律 403）。
+
 ## 三级响应（level 1 / 2 / 3）
 
 `level 1` 规则层（+ 决策模型，若启用）——纯离线可用；`level 2` = 1 + 决策模型明确

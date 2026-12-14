@@ -6,6 +6,13 @@
 
 ### 新增
 
+- **`skills/langfixer/SKILL.md` 增「网关鉴权与令牌」小节**：写明 OneDesk 的 AI 审校
+  通道与 MCP 客户端访问 LangFixer 的令牌发放路径——鉴权是 `lf_<40hex>` 评审令牌
+  （超管经 `POST /admin/tokens` 签发，明文只在签发响应出现一次、库中只存 SHA-256
+  摘要），登录门默认开、`LANGFIXER_LOGIN=0` 回零变化直通（设置写入与 `/admin/*`
+  不受直通影响），Bearer 调用一句带过，并注明审校通道与 MCP 共用同一枚令牌与配额账；
+  签发 curl 示例引用 `docs/GATEWAY_AUTH.md`「管理面速查」等价段落，不复制。
+
 - **智能体友好改造（一条命令起步）**：仓根新增 `install.sh`（curl|sh 可跑，三面
   raw 可达：atomgit 优先、github 回退；选镜像 clone → 缺 Rust 自装 rustup →
   `setup.sh local` → `langfixer` 命令进 PATH → doctor 自检，全程幂等）与
