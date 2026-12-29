@@ -12,19 +12,19 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@tanstack/vue-table": "^9.3.1",
-    "@tanstack/vue-virtual": "^3.13.58",
-    "axios": "^1.7.9",
-    "pinia": "^3.0.2",
-    "reka-ui": "^2.12.0",
-    "vue": "^3.5.13"
+    "@tanstack/vue-table": "^9.3.8",
+    "@tanstack/vue-virtual": "^3.14.4",
+    "axios": "^1.23.0",
+    "pinia": "^4.1.1",
+    "reka-ui": "^2.13.0",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "@vitejs/plugin-vue": "^5.2.3",
-    "typescript": "~5.6.3",
-    "vite": "^6.3.5",
-    "vitest": "^5.0.3",
-    "vue-tsc": "^2.1.10"
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.4"
   }
 }
